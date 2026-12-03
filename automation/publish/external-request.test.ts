@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ACCEPTED_FORMS,
   type ExternalRequestEvidence,
   type ExternalRequestInput,
   authorizeCommand,
@@ -14,7 +15,9 @@ import type { AuthorizationEvidence } from '../review/authorization';
 
 const request = (over: Partial<ExternalRequestEvidence> = {}): ExternalRequestEvidence => ({
   linked: [558],
-  external: [{ chain: [558], source: 558, author: 'mattordev', via: 'Refs #558' }],
+  external: [
+    { chain: [558], source: 558, sourceIsPull: false, author: 'mattordev', via: 'Refs #558' },
+  ],
   unresolved: [],
   error: null,
   ...over,
@@ -74,6 +77,35 @@ describe('PR body links', () => {
     expect(parseLinks('Follows #604, see #571; prefixes #3; Closes other/repo#4')).toEqual([]);
   });
 
+  it('reads emphasis around the keyword, a same-repo Markdown link and a space-separated list', () => {
+    expect(parseLinks('**Closes** #5').map((l) => l.number)).toEqual([5]);
+    expect(parseLinks('_Refs_: #6').map((l) => l.number)).toEqual([6]);
+    expect(parseLinks('**Closes:** #7').map((l) => l.number)).toEqual([7]);
+    expect(
+      parseLinks('Closes [#8](https://github.com/gymcoach-app/gymcoach/issues/8)').map(
+        (l) => l.number,
+      ),
+    ).toEqual([8]);
+    // Both numbers of a link whose text and target disagree are read.
+    expect(
+      parseLinks('Refs [#9](https://github.com/gymcoach-app/gymcoach/pull/10)').map(
+        (l) => l.number,
+      ),
+    ).toEqual([9, 10]);
+    expect(parseLinks('Closes #1 #2').map((l) => l.number)).toEqual([1, 2]);
+    // Another repository's link is not read, nor a title or "Part of".
+    expect(parseLinks('Closes [#3](https://github.com/other/repo/issues/3)')).toEqual([]);
+    expect(parseLinks('Part of #4; feat: thing (#5)')).toEqual([]);
+    expect(ACCEPTED_FORMS).toContain('Adopted from #n');
+  });
+
+  it('keeps the derivation marker when the same number is also named by Refs', () => {
+    const body = 'Refs #331 for the context.\n\nAdopted from #331 (proposed by @SHAREN)';
+    expect(parseLinks(body)).toEqual([{ number: 331, via: 'Refs #331' }]);
+    expect(parseAdoptedFrom(body)).toEqual([331]);
+    expect(parseAdoptedFrom('**Adopted from** #12')).toEqual([12]);
+  });
+
   it('reads the derivation marker of an issue body', () => {
     expect(parseAdoptedFrom('Adopted from #331 (proposed by @SHAREN - thanks)')).toEqual([331]);
     expect(parseAdoptedFrom('adopted from #7\nRefs #8')).toEqual([7]);
@@ -127,7 +159,7 @@ describe('external request on a hard-block path (#596 part B)', () => {
       ok: false,
       code: 'external-request-unauthorized',
       detail:
-        'PR #42 implements an external request: #558 by mattordev, linked by `Refs #558`. It touches hard-block paths with no recorded authorization: prisma/schema.prisma, messages/en/programs.ts. By rule 2 of "External issues", docs/loops/10-external-contributions.md, that makes it a human task; only `messages/**` alone is exempt. If the operator agrees, record their words, then run the merge gate again: ' +
+        'PR #42 implements an external request: #558 by mattordev, linked by `Refs #558`. It touches hard-block paths with no recorded authorization: prisma/schema.prisma, messages/en/programs.ts. By rule 2 of "External issues", docs/loops/10-external-contributions.md, that makes it a human task; only `messages/**` alone, for an external issue (not a contributor\'s PR), is exempt. If the operator agrees, record their words, then run the merge gate again: ' +
         authorizeCommand(42, ['prisma/schema.prisma', 'messages/en/programs.ts']),
     });
   });
@@ -197,6 +229,23 @@ describe('external request on a hard-block path (#596 part B)', () => {
     );
     expect(result).toMatchObject({ ok: true, report: { required: 'lenses' } });
     if (result.ok) expect(result.report.reason).toContain('egress/backdoor and threat-model');
+  });
+
+  it('keeps the exception to external issues: a contributor PR among the requests refuses', () => {
+    const result = evaluateExternalRequest(
+      input({
+        changedPaths: ['messages/en/a.ts'],
+        requests: request({
+          linked: [544, 542],
+          external: [
+            { chain: [544], source: 544, sourceIsPull: true, author: 'f1dot4', via: 'Refs #544' },
+            { chain: [542], source: 542, sourceIsPull: false, author: 'f1dot4', via: 'Refs #542' },
+          ],
+        }),
+      }),
+    );
+    expect(result).toMatchObject({ ok: false, code: 'external-request-unauthorized' });
+    if (!result.ok) expect(result.detail).toContain('PR #544 by f1dot4, linked by `Refs #544`');
   });
 
   it('keeps the exception to messages/ alone: i18n/** or a group B path next to it refuses', () => {
@@ -275,16 +324,22 @@ describe('external request on a hard-block path (#596 part B)', () => {
       input({
         requests: request({
           linked: [333],
-          external: [{ chain: [333, 331], source: 331, author: 'SHAREN', via: 'Closes #333' }],
+          external: [
+            {
+              chain: [333, 331],
+              source: 331,
+              sourceIsPull: false,
+              author: 'SHAREN',
+              via: 'Closes #333',
+            },
+          ],
         }),
         changedPaths: ['messages/en/a.ts', 'lib/mcp/server.ts'],
       }),
     );
     expect(result.ok).toBe(false);
     if (!result.ok) {
-      expect(result.detail).toContain(
-        '#331 by SHAREN (via #333, adopted from it), linked by `Closes #333`',
-      );
+      expect(result.detail).toContain('#331 by SHAREN (via #333), linked by `Closes #333`');
     }
   });
 });

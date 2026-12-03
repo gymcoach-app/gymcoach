@@ -282,16 +282,24 @@ anything that takes deliberate effort to hide.
   went through without this check). A maintainer-authored PR that implements an
   external author's request and touches a hard-block path (group A or B) merges only
   when an operator authorization is recorded on it for every such path, or when every
-  such path is under `messages/` (the 2026-11-25 exception).
-  - **The link to a request.** The PR body's `Closes`, `Fixes`, `Resolves` (any tense),
-    `Refs` and `Adopted from` links (`#n`, `gymcoach-app/gymcoach#n` or the issue URL; a
-    list after one keyword counts). Each linked issue or PR is read from the issues API:
+  such path is under `messages/` and every request is an external issue (the
+  2026-11-25 exception).
+  - **The link to a request.** Only these forms are read, so write them: `Closes #n`,
+    `Fixes #n`, `Resolves #n` (any tense), `Refs #n` and `Adopted from #n`. The keyword
+    may be bold or italic (`**Closes** #n`) and take a colon; the reference may be
+    `#n`, `gymcoach-app/gymcoach#n`, the issue or PR URL, or a Markdown link
+    `[#n](https://github.com/gymcoach-app/gymcoach/issues/n)`, and one keyword may take a
+    list (`#1, #2 and #3`, `#1 #2`). Titles, "Part of #n" and bare mentions are not
+    read. Each linked issue or PR is read from the issues API:
     an author who is not a maintainer (`MAINTAINERS`, numeric id; a deleted author
     counts as external) makes it an external request. A maintainer issue is followed to
     its source when its body carries the **derivation marker**, a line
     `Adopted from #n` (up to 3 hops; #333 already read "Adopted from #331"). A
     maintainer issue's own `Refs` links are not followed: a batch issue names many
-    issues, and only the marker says "this came from that request". A maintainer issue
+    issues, and only the marker says "this came from that request" (the marker is
+    scanned on its own, so `Refs #331` next to `Adopted from #331` keeps it). A PR of
+    ours that the body links (a follow-up, `Refs #604`) is followed one hop through its
+    own body's links, so #604's `Refs #601` reaches #601's author. A maintainer issue
     labelled `adopted` with no marker refuses (`external-request-unresolved`) when the PR
     touches a hard-block path: add the marker, never guess. A GitHub error refuses
     (`external-request-unverified`), and so do unknown changed paths on a PR that links
@@ -307,14 +315,19 @@ anything that takes deliberate effort to hide.
     fenced JSON block (`review/authorization.ts`): the PR number, the authorized paths
     (exact paths or `dir/**`), the operator's words verbatim and the date they were
     said. It counts under the review-record rules: a maintainer author (numeric id),
-    never edited, one marker, valid for this PR; a comment that does not count is named
-    in the refusal. It binds paths, not a head: the operator agrees to a scope, so a
+    never edited, one marker, valid for this PR; and, stricter than a review record, the
+    whole body must be exactly what `authorize.ts` writes for that record (the words a
+    reader sees above the JSON are the recorded ones), and every path must be a
+    hard-block path or a `dir/**` under which every file is one (`lib/**` never counts).
+    A comment that does not count is named in the refusal. It binds paths, not a head: the operator agrees to a scope, so a
     fixup that stays inside it keeps the authorization and one that adds another
     hard-block path is refused until that path is authorized too. Every hard-block path
     the PR touches must be covered, `messages/` ones included when other hard-block
     paths sit next to them.
   - **The `messages/**` exception** keeps the conditions of rule 2: when every
-    hard-block path is under `messages/`, no authorization is needed, and the gate
+    hard-block path is under `messages/` and every request is an issue, no authorization
+    is needed. Rule 2 is about adopted issues: a request that is a contributor's own PR
+    (a maintainer follow-up such as #548 to #544) gets no exception. The gate
     passes `externalRequest` to lens routing, which then requires `security` (the
     egress/backdoor lens; `egress-backdoor` is an alias) and `threat-model` on group A
     paths instead of advising them. That applies to every PR of ours that links an
@@ -335,7 +348,9 @@ anything that takes deliberate effort to hide.
     cannot tell whether the operator or the loop wrote an authorization: the check
     prevents slips (a merge nobody asked the operator about), not forgery. A request
     that no PR body link and no marker names (a contributor credited only in prose, a
-    batch issue with no marker) is not seen; the marker is the remedy.
+    batch issue with no marker) is not seen; the marker is the remedy. The PR body is
+    read live when the gate runs, so an edit that drops the link before the merge
+    bypasses the check; that is within the same limit (slips, not forgery).
 - `publish/checks.ts` - the allowlist (the five jobs of `.github/workflows/ci.yml`) and
   the pinned CI app (`CI_APP_ID`, GitHub Actions). The gate refuses when either
   disagrees with the repository's required status checks; when the rules cannot be

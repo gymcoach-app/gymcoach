@@ -1058,9 +1058,15 @@ describe('merge gate', () => {
 
   describe('external request on a hard-block path (#596 part B)', () => {
     const MATT = 'mattordev';
-    const external = (source: number, via: string, chain: number[] = [source], author = MATT) => ({
+    const external = (
+      source: number,
+      via: string,
+      chain: number[] = [source],
+      author = MATT,
+      sourceIsPull = false,
+    ) => ({
       linked: [chain[0]!],
-      external: [{ chain, source, author, via }],
+      external: [{ chain, source, sourceIsPull, author, via }],
       unresolved: [],
       error: null,
     });
@@ -1138,6 +1144,14 @@ describe('merge gate', () => {
       expect(codes({ ...over, reviews: records(['correctness', 'tests', 'security']) })).toEqual([
         'review-lens-missing',
       ]);
+      // Not for a contributor's PR: rule 2 is about adopted issues.
+      expect(
+        codes({
+          ...over,
+          externalRequest: external(544, 'Refs #544', [544], 'f1dot4', true),
+          reviews: records(['correctness'], ['security', 'threat-model']),
+        }),
+      ).toEqual(['external-request-unauthorized']);
     });
 
     it('changes nothing for a PR that links no external request', () => {
@@ -1173,7 +1187,7 @@ describe('merge gate', () => {
       const msgs = (first: string) => [first, 'messages/fr/programs.ts'];
       const cases: {
         pr: number;
-        externalRequest: ReturnType<typeof external>;
+        externalRequest: GateInput['externalRequest'];
         files: string[];
         lenses: string[][];
         expected: RefusalCode[] | 'mergeable';
@@ -1270,6 +1284,28 @@ describe('merge gate', () => {
             ['security', 'threat-model'],
           ],
           expected: ['external-request-unauthorized'],
+        },
+        {
+          // "Refs #544, #542, #484": #544 is f1dot4's PR, #542 his issue, #484
+          // ours. messages/** only, but a follow-up to a contributor's PR is
+          // not an adopted issue, so the exception does not apply.
+          pr: 548,
+          externalRequest: {
+            linked: [544, 542, 484],
+            external: [
+              { chain: [544], source: 544, sourceIsPull: true, author: 'f1dot4', via: 'Refs #544' },
+              { chain: [542], source: 542, sourceIsPull: false, author: 'f1dot4', via: 'Refs #542' },
+            ],
+            unresolved: [],
+            error: null,
+          },
+          files: [
+            ...msgs('messages/de/session.ts'),
+            'components/session/session-runner.tsx',
+          ],
+          // Its records also lack the two security lenses now required.
+          lenses: [['correctness', 'tests'], ['translation-quality']],
+          expected: ['review-lens-missing', 'review-lens-missing', 'external-request-unauthorized'],
         },
         {
           // messages/** only, both security lenses: the 2026-11-25 exception.

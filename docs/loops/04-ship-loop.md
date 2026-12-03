@@ -176,7 +176,8 @@ The rule lived in prose: #346, #565 and #568 were merged without it being checke
   or `dir/**`). Every hard-block path the PR touches must be covered. It binds paths, not
   a head, so a fixup inside the scope keeps it and one that adds a hard-block path does
   not.
-- **`messages/**` alone** needs no authorization (operator, 2026-11-25), and, as on every
+- **`messages/**` alone**, for an external issue (not a contributor's PR), needs no
+  authorization (operator, 2026-11-25), and, as on every
   PR of ours that implements an external request, lens routing then requires the
   egress/backdoor (`security`) and `threat-model` lenses on the group A diff instead of
   advising them. The rollback tag before the merge stays a step of the skill.
@@ -184,12 +185,14 @@ The rule lived in prose: #346, #565 and #568 were merged without it being checke
   the hard-block paths not covered, and the exact `authorize.ts` command to run once the
   operator has said yes. Ask first; never record an answer the operator did not give.
 
-Replayed on the history: #568 and, without a recorded authorization, #597, #603 and #604
-are refused (their OKs were given in conversation, not on GitHub); #346 and #565
-(`messages/**` only) are refused by the now-required security lenses (#346 has no review
-record, #565's has no threat-model lens); #591 and #605 (`messages/**` only, both
-security lenses) pass. The replay is a test in `automation/publish/gate.test.ts`. The loop and the operator share one
-GitHub account, so the check prevents slips, not forgery. Details in
+Replayed on the history (a test in `automation/publish/gate.test.ts`): #568, and without
+a recorded authorization #597, #603 and #604, are refused (their OKs were given in
+conversation, not on GitHub); so is #548 (`messages/**` only, but a follow-up to f1dot4's
+PR #544, not an adopted issue). #346 and #565 (`messages/**` only) are refused by the
+now-required security lenses (#346 has no review record, #565's has no threat-model
+lens); #591 and #605 (`messages/**` only, both security lenses) pass. The loop and the
+operator share one GitHub account, so the check prevents slips, not forgery, and the PR
+body is read live at merge time, so an edit that drops the link bypasses it. Details in
 [`automation/README.md`](../../automation/README.md), "Merge gate"; the code is
 [`external-request.ts`](../../automation/publish/external-request.ts).
 

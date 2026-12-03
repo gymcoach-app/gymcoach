@@ -497,11 +497,17 @@ the author's text - it re-derives the work itself.
    quoting the operator's words verbatim and the day they said them, for the paths
    they agreed to. Record only what the operator said, for this PR and these paths;
    never turn a broader or older answer into one. The `messages/**` exception above
-   needs no authorization; its lens condition is enforced by lens routing, which
+   needs no authorization when every request is an issue (a contributor's own PR is not
+   an adopted issue, so a follow-up to one, like #548 to #544, needs an authorization); its lens condition is enforced by lens routing, which
    requires both security lenses on the group A diff of any PR of ours that
    implements an external request; the rollback tag stays a step of `ship-pr`. **The
    loop and the operator share one GitHub account**, so the gate cannot tell who
-   posted an authorization: the check prevents slips, not forgery.
+   posted an authorization: the check prevents slips, not forgery. Within that limit,
+   a request that no PR body link and no `Adopted from` marker names (a contributor
+   credited only in prose, a batch issue with no marker) is not seen, and the PR body is
+   read live when the gate runs, so an edit that drops the link before the merge
+   bypasses the check. The accepted link forms are listed in `automation/README.md`
+   ("Merge gate").
 3. **Adoption**: for a clean, in-scope issue, the loop verifies the claim
    against the code, re-derives the requirement in its own words (never
    copying text verbatim), then implements it through the normal pipeline -

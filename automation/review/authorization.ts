@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { Maintainer } from '@/automation/publish/checks';
 import type { IssueComment } from '@/automation/review/comment';
+import { isHardBlock } from '@/automation/review/lenses';
 
 // A recorded operator authorization for hard-block paths (#596 part B). Rule 2
 // of "External issues" (docs/loops/10-external-contributions.md) makes a PR of
@@ -63,6 +64,13 @@ export function coversPath(pattern: string, path: string): boolean {
   return pattern === path;
 }
 
+// Whether an authorized entry names a hard-block path: an exact path that is
+// one, or a `dir/**` pattern under which any file would be one. A broader
+// pattern (`lib/**`) would authorize paths the operator was never asked about.
+export function isHardBlockPattern(pattern: string): boolean {
+  return isHardBlock(pattern.endsWith('/**') ? `${pattern.slice(0, -2)}x` : pattern);
+}
+
 export function formatAuthorizationComment(a: Authorization): string {
   return [
     `**Operator authorization** for hard-block paths on PR #${a.pr} (said ${a.operatorDate})`,
@@ -101,6 +109,9 @@ const FENCE = /```json\n([\s\S]*?)\n```/;
 // Reads the authorizations out of a PR's comments, with the rules of
 // parseReviewComments: a maintainer author (numeric user id), never edited,
 // exactly one marker, a fenced JSON block after it that validates for this PR.
+// Stricter than a review record: the whole body must be exactly what
+// authorize.ts posts for that record (so the quoted words a reader sees are
+// the recorded ones), and every path must be a hard-block one.
 export function parseAuthorizationComments(
   comments: IssueComment[],
   pr: number,
@@ -143,6 +154,15 @@ export function parseAuthorizationComments(
     }
     if (parsed.data.pr !== pr) {
       bad(`authorization is for PR #${parsed.data.pr}, not #${pr}`);
+      continue;
+    }
+    const broad = parsed.data.paths.filter((p) => !isHardBlockPattern(p));
+    if (broad.length > 0) {
+      bad(`not hard-block path(s): ${broad.join(', ')}`);
+      continue;
+    }
+    if (comment.body.replace(/\r\n/g, '\n') !== formatAuthorizationComment(parsed.data)) {
+      bad('the body is not the one authorize.ts writes for this record');
       continue;
     }
     records.push({ commentId: comment.id, author: maintainer.login, authorization: parsed.data });

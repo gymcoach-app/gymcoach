@@ -9,8 +9,10 @@ import {
 
 // Reads from GitHub which external requests a PR of ours implements (#596
 // part B). The decision is external-request.ts's; this module only follows
-// the links the PR body names and the `Adopted from #n` markers of maintainer
-// issues, reading each item's author and labels through the injected fetch.
+// the links the PR body names, the `Adopted from #n` markers of maintainer
+// issues and, one hop, the links of a maintainer PR the body names (a
+// follow-up), reading each item's author and labels through the injected
+// fetch.
 
 // An issue or a PR as the issues API returns it, reduced to what the check
 // reads.
@@ -69,15 +71,17 @@ export function collectExternalRequests(
     item.author !== null && maintainers.some((m) => m.id === item.author!.id);
   try {
     for (const link of links) {
-      // Depth-first along `Adopted from`, each chain ending at an external
-      // item, at a maintainer item with no marker, or at the depth limit.
-      const walk = (chain: number[]) => {
+      // Depth-first along `Adopted from` (and a maintainer PR's own links,
+      // once per chain), each chain ending at an external item, at a
+      // maintainer item with nothing to follow, or at the depth limit.
+      const walk = (chain: number[], pullHopUsed: boolean) => {
         const n = chain[chain.length - 1]!;
         const item = read(n);
         if (!isMaintainer(item)) {
           const found: ExternalLink = {
             chain,
             source: n,
+            sourceIsPull: item.isPull,
             author: item.author?.login ?? null,
             via: link.via,
           };
@@ -86,9 +90,12 @@ export function collectExternalRequests(
           }
           return;
         }
-        const sources = parseAdoptedFrom(item.body).filter((s) => !chain.includes(s) && s !== pr);
+        const followPull = item.isPull && !pullHopUsed;
+        const sources = (
+          followPull ? parseLinks(item.body).map((l) => l.number) : parseAdoptedFrom(item.body)
+        ).filter((s) => !chain.includes(s) && s !== pr);
         if (sources.length === 0) {
-          if (item.labels.includes('adopted')) {
+          if (!item.isPull && item.labels.includes('adopted')) {
             evidence.unresolved.push({
               number: n,
               reason: 'is labelled `adopted` but names no source (`Adopted from #<n>`)',
@@ -103,9 +110,9 @@ export function collectExternalRequests(
           });
           return;
         }
-        for (const s of sources) walk([...chain, s]);
+        for (const s of sources) walk([...chain, s], pullHopUsed || followPull);
       };
-      walk([link.number]);
+      walk([link.number], false);
     }
   } catch (err) {
     return { ...evidence, error: err instanceof Error ? err.message : String(err) };

@@ -48,7 +48,9 @@ describe('external request collection', () => {
     const { fetch } = api([issue(557, MATT)]);
     expect(collectExternalRequests(565, 'Refs #557', fetch, MAINTAINERS)).toEqual({
       linked: [557],
-      external: [{ chain: [557], source: 557, author: 'mattordev', via: 'Refs #557' }],
+      external: [
+        { chain: [557], source: 557, sourceIsPull: false, author: 'mattordev', via: 'Refs #557' },
+      ],
       unresolved: [],
       error: null,
     });
@@ -60,7 +62,7 @@ describe('external request collection', () => {
       issue(331, { login: 'SHAREN', id: 6128858 }),
     ]);
     expect(collectExternalRequests(346, 'Closes #333', fetch, MAINTAINERS).external).toEqual([
-      { chain: [333, 331], source: 331, author: 'SHAREN', via: 'Closes #333' },
+      { chain: [333, 331], source: 331, sourceIsPull: false, author: 'SHAREN', via: 'Closes #333' },
     ]);
   });
 
@@ -82,6 +84,48 @@ describe('external request collection', () => {
     const e = collectExternalRequests(578, 'Refs #576', fetch, MAINTAINERS);
     expect(e.external).toEqual([]);
     expect(calls).toEqual([576]);
+  });
+
+  it('follows a maintainer PR to the request its own body links, one hop', () => {
+    const pull = (number: number, user: RawIssue['user'], body: string): RawIssue => ({
+      ...issue(number, user, body),
+      pull_request: { url: 'x' },
+    });
+    const { fetch } = api([
+      pull(606, JULIEN, 'Refs #604 (follow-up)'),
+      pull(604, JULIEN, 'Refs #601 (part 1 of 2)'),
+      issue(601, MATT),
+      pull(544, { login: 'f1dot4', id: 7 }, 'Closes #542'),
+    ]);
+    expect(collectExternalRequests(607, 'Refs #604', fetch, MAINTAINERS).external).toEqual([
+      {
+        chain: [604, 601],
+        source: 601,
+        sourceIsPull: false,
+        author: 'mattordev',
+        via: 'Refs #604',
+      },
+    ]);
+    // One hop only: a PR linked by a PR is not followed further.
+    expect(collectExternalRequests(607, 'Refs #606', fetch, MAINTAINERS)).toMatchObject({
+      external: [],
+      unresolved: [],
+      error: null,
+    });
+    // A contributor's PR is itself the request, marked as a PR.
+    expect(collectExternalRequests(548, 'Refs #544', fetch, MAINTAINERS).external).toEqual([
+      { chain: [544], source: 544, sourceIsPull: true, author: 'f1dot4', via: 'Refs #544' },
+    ]);
+  });
+
+  it('follows the marker of an issue that also names its source with Refs', () => {
+    const { fetch } = api([
+      issue(333, JULIEN, 'Refs #331\nAdopted from #331'),
+      issue(331, { login: 'SHAREN', id: 6128858 }),
+    ]);
+    expect(collectExternalRequests(346, 'Closes #333', fetch, MAINTAINERS).external).toHaveLength(
+      1,
+    );
   });
 
   it('flags a maintainer issue labelled adopted that names no source', () => {

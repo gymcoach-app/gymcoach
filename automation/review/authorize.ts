@@ -6,8 +6,8 @@ import {
   type Authorization,
   authorizationSchema,
   formatAuthorizationComment,
+  isHardBlockPattern,
 } from '@/automation/review/authorization';
-import { isHardBlock } from '@/automation/review/lenses';
 
 // Records the operator's authorization for hard-block paths on a PR of ours
 // that implements an external request (#596 part B, rule 2 of "External
@@ -113,9 +113,7 @@ export function checkAuthorization(
     }
   }
   for (const p of args.paths) {
-    // A `dir/**` pattern is a hard-block one when any file under it would be.
-    const probe = p.endsWith('/**') ? `${p.slice(0, -2)}x` : p;
-    if (!isHardBlock(probe)) {
+    if (!isHardBlockPattern(p)) {
       refusals.push({
         code: 'not-hard-block',
         detail: `${p} is not a hard-block path: the gate never asks to authorize it`,

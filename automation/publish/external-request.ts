@@ -19,20 +19,28 @@ import {
 //
 // How the link is found (deterministic, from GitHub):
 // - the PR body's `Closes`, `Fixes`, `Resolves` (any tense) and `Refs` links,
-//   and `Adopted from`: `#n`, `gymcoach-app/gymcoach#n` or the issue URL;
+//   and `Adopted from`. The keyword may be bold or italic (`**Closes**`) and
+//   take a colon; it is followed by `#n`, `gymcoach-app/gymcoach#n`, the issue
+//   or PR URL, or a Markdown link `[#n](<that URL>)`, or a list of them
+//   (`#1, #2 and #3`, `#1 #2`). Nothing else is read: no titles, no "Part of",
+//   no bare mention; ACCEPTED_FORMS lists the forms for the docs;
 // - each linked issue (or PR) is read from the API. Its author decides: not a
 //   maintainer account (matched on the numeric id, like every trust check of
 //   the gate; a deleted author counts as external) means an external request;
 // - an issue by a maintainer is followed to its source when its body carries
 //   the derivation marker, a line `Adopted from #n` (#333 already reads
 //   "Adopted from #331"). Up to MAX_DEPTH hops;
+// - a PR by a maintainer (a follow-up such as `Refs #604`) is followed through
+//   its own body's links, one hop: #604's `Refs #601` reaches #601's author;
 // - an issue by a maintainer labelled `adopted` that names no source is not
 //   guessed at: the gate refuses until the marker is added.
 // A maintainer issue's own `Refs` links are not followed: a batch issue names
 // many issues, and only the marker says "this came from that request".
 //
 // The `messages/**` exception (operator, 2026-11-25) keeps its conditions: when
-// every hard-block path is under `messages/`, no authorization is needed, and
+// every hard-block path is under `messages/` and every external request is an
+// issue (rule 2 is about adopted issues; a contributor's PR is not one, so a
+// follow-up to it, like #548 to #544, needs an authorization), none is needed, and
 // the egress/backdoor and threat-model lenses become required through lens
 // routing (lenses.ts, `externalRequest`), not here. The rollback tag before the
 // merge stays a step of the ship-pr skill, as for every group A merge; the gate
@@ -49,9 +57,12 @@ export const MAX_DEPTH = 3;
 
 // One linked item that leads to an external author.
 export interface ExternalLink {
-  // The PR body's link, then each `Adopted from` hop, ending at the source.
+  // The PR body's link, then each hop (`Adopted from`, or a link of a
+  // maintainer PR), ending at the source.
   chain: number[];
   source: number;
+  // Whether the source is a PR (a contributor's own work) rather than an issue.
+  sourceIsPull: boolean;
   // The external author's login; null when GitHub no longer knows the user.
   author: string | null;
   // How the PR body names the first item, e.g. `Closes #557`.
@@ -117,32 +128,57 @@ export function messagesOnly(hardBlock: readonly string[]): boolean {
   return hardBlock.length > 0 && hardBlock.every((p) => p.startsWith(MESSAGES));
 }
 
-const ISSUE_REF = String.raw`(?:https://github\.com/gymcoach-app/gymcoach/(?:issues|pull)/|gymcoach-app/gymcoach#|#)(\d+)\b`;
-const KEYWORD = String.raw`\b(close[sd]?|fix(?:e[sd])?|resolve[sd]?|refs?|adopted\s+from)\b:?\s+`;
-const LIST_SEP = String.raw`\s*(?:,|\band\b)\s*`;
+// The forms a link must take to be read (README, ship-pr skill).
+export const ACCEPTED_FORMS = [
+  'Closes #n',
+  'Fixes #n',
+  'Resolves #n',
+  'Refs #n',
+  'Adopted from #n',
+];
 
-// Pure: the links of a body, in order, each with the phrase that made it.
-// A keyword may take a list (`Refs #1, #2 and #3`).
-export function parseLinks(body: string): { number: number; via: string }[] {
+const REPO_URL = String.raw`https://github\.com/gymcoach-app/gymcoach/(?:issues|pull)/`;
+// One reference; every number it names is captured (a Markdown link names
+// two, which should agree; both are read).
+const ISSUE_REF = String.raw`(?:\[#(\d+)\]\(${REPO_URL}(\d+)\)|${REPO_URL}(\d+)\b|gymcoach-app/gymcoach#(\d+)\b|#(\d+)\b)`;
+const LIST_SEP = String.raw`\s*(?:,|\band\b)?\s*`;
+const LINK_KEYWORDS = String.raw`close[sd]?|fix(?:e[sd])?|resolve[sd]?|refs?|adopted\s+from`;
+const ADOPTED_KEYWORD = String.raw`adopted\s+from`;
+
+// The links one keyword class makes in a body, in order, once per number.
+// Emphasis around the keyword (`**Closes**`, `_Refs_`) and a colon are
+// allowed; the keyword must not be part of a longer word.
+function scanLinks(body: string, keywords: string): { number: number; via: string }[] {
   const out: { number: number; via: string }[] = [];
-  const re = new RegExp(`${KEYWORD}(${ISSUE_REF}(?:${LIST_SEP}${ISSUE_REF})*)`, 'gi');
+  const re = new RegExp(
+    String.raw`(?<![\w])[*_]{0,3}(${keywords})(?![A-Za-z0-9])[*_]{0,3}:?[*_]{0,3}\s+(${ISSUE_REF}(?:${LIST_SEP}${ISSUE_REF})*)`,
+    'gi',
+  );
   for (const match of body.matchAll(re)) {
     const keyword = match[1]!.replace(/\s+/g, ' ');
+    // match[2] is the whole list; scan it for each reference's numbers.
     for (const ref of match[2]!.matchAll(new RegExp(ISSUE_REF, 'gi'))) {
-      const number = Number(ref[1]);
-      if (!out.some((l) => l.number === number)) {
-        out.push({ number, via: `${keyword} #${number}` });
+      for (const n of ref.slice(1).filter((g): g is string => g !== undefined)) {
+        const number = Number(n);
+        if (!out.some((l) => l.number === number)) {
+          out.push({ number, via: `${keyword} #${number}` });
+        }
       }
     }
   }
   return out;
 }
 
-// Pure: the derivation marker of an issue body, `Adopted from #n`.
+// Pure: the links of a PR body, in order, once per number, each with the
+// phrase that made it.
+export function parseLinks(body: string): { number: number; via: string }[] {
+  return scanLinks(body, LINK_KEYWORDS);
+}
+
+// Pure: the derivation marker of an issue body, `Adopted from #n`, scanned on
+// its own, so a body that also names the same number with `Refs` keeps it.
 export function parseAdoptedFrom(body: string): number[] {
-  return parseLinks(body)
-    .filter((l) => /^adopted from/i.test(l.via))
-    .map((l) => l.number);
+  return scanLinks(body, ADOPTED_KEYWORD).map((l) => l.number);
 }
 
 export function describeRequest(r: ExternalLink): string {
@@ -151,9 +187,9 @@ export function describeRequest(r: ExternalLink): string {
       ? ` (via ${r.chain
           .slice(0, -1)
           .map((n) => `#${n}`)
-          .join(' -> ')}, adopted from it)`
+          .join(' -> ')})`
       : '';
-  return `#${r.source} by ${r.author ?? 'a deleted account'}${hops}, linked by \`${r.via}\``;
+  return `${r.sourceIsPull ? 'PR ' : ''}#${r.source} by ${r.author ?? 'a deleted account'}${hops}, linked by \`${r.via}\``;
 }
 
 // The scope to put to the operator: a path under a hard-block directory as
@@ -241,7 +277,7 @@ export function evaluateExternalRequest(input: ExternalRequestInput): ExternalRe
     );
   }
   const who = requests.external.map(describeRequest).join('; ');
-  if (messagesOnly(hardBlock)) {
+  if (messagesOnly(hardBlock) && requests.external.every((r) => !r.sourceIsPull)) {
     return {
       ok: true,
       report: {
@@ -265,7 +301,7 @@ export function evaluateExternalRequest(input: ExternalRequestInput): ExternalRe
     return no(
       'external-request-unauthorized',
       `PR #${pr} implements an external request: ${who}. It touches hard-block paths with no recorded authorization: ${uncovered.join(', ')}. ` +
-        `By ${POLICY}, that makes it a human task; only \`messages/**\` alone is exempt.${partial}${invalid} ` +
+        `By ${POLICY}, that makes it a human task; only \`messages/**\` alone, for an external issue (not a contributor's PR), is exempt.${partial}${invalid} ` +
         `If the operator agrees, record their words, then run the merge gate again: ${authorizeCommand(pr, uncovered)}`,
     );
   }

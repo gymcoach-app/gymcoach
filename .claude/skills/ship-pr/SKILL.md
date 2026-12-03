@@ -62,9 +62,12 @@ changes on.
      from an external one (a batch issue, a leftover): read the issue the request started
      from. Any hit is a human merge, except `messages/**` as the only hit on an adopted
      issue, under the conditions of rule 2 of "External issues" in the policy file (L66).
-     The merge gate checks this too (step 5, "An external request on a hard-block path"):
-     put `Closes #n` or `Refs #n` in the PR body, and a line `Adopted from #n` in any issue
-     of ours derived from an external one.
+     The merge gate checks this too (step 5, "An external request on a hard-block path").
+     It reads only these forms, so use them: `Closes #n`, `Fixes #n`, `Resolves #n`,
+     `Refs #n` or `Adopted from #n` in the PR body (bold keyword, `[#n](<this repo's
+     URL>)` and lists such as `#1, #2` are fine; titles, "Part of #n" and bare mentions are
+     not read), and a line `Adopted from #n` in any issue of ours derived from an external
+     one.
    Also skip if: draft, `state != OPEN`, `reviewDecision == CHANGES_REQUESTED`, or not
    targeting `main`. Report why it was skipped.
 
@@ -357,7 +360,8 @@ changes on.
    issue of ours is followed through its `Adopted from #n` line to the external author.
    When such a request is found and the PR touches a group A or B path, it refuses
    (`external-request-unauthorized`) unless every hard-block path is covered by an
-   authorization comment, or every hard-block path is under `messages/` (then lens
+   authorization comment, or every hard-block path is under `messages/` and every
+   request is an issue, not a contributor's PR (then lens
    routing requires the `security` and `threat-model` lenses; the rollback tag is still
    yours to push). The refusal names the issue, its author, the paths and the command.
    **Ask the operator first**, naming the PR, the issue and the paths; only after a yes,

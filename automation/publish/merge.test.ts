@@ -110,7 +110,7 @@ describe('external request lines', () => {
     reviews: [],
     localGate: { required: 'none' as const, reason: 'not under test' },
   };
-  const request = { chain: [557], source: 557, author: 'mattordev', via: 'Refs #557' };
+  const request = { chain: [557], source: 557, sourceIsPull: false, author: 'mattordev', via: 'Refs #557' };
 
   it('says when no external request on a hard-block path is involved', () => {
     expect(

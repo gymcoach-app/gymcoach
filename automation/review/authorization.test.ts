@@ -7,6 +7,7 @@ import {
   authorizationSchema,
   coversPath,
   formatAuthorizationComment,
+  isHardBlockPattern,
   parseAuthorizationComments,
 } from './authorization';
 import { UsageError, checkAuthorization, parseAuthorizeArgs } from './authorize';
@@ -77,6 +78,32 @@ describe('authorization record', () => {
     expect(parsed.invalid.map((i) => i.commentId)).toEqual([1, 2, 3, 4, 5, 6]);
     expect(parsed.invalid[4]!.reason).toBe('authorization is for PR #598, not #597');
     expect(parsed.invalid[5]!.reason).toContain('paths.0');
+  });
+
+  it('counts only the exact body authorize.ts writes, and only hard-block paths', () => {
+    const body = formatAuthorizationComment(record);
+    const broad = { ...record, paths: ['lib/**'] };
+    const parsed = parseAuthorizationComments(
+      [
+        // Words changed in the quote above the JSON: what a reader sees differs.
+        comment({ id: 1, body: body.replace('> 1 oui oui 2. oui', '> 1 oui') }),
+        comment({ id: 2, body: `${body}\n\nextra` }),
+        comment({ id: 3, body: formatAuthorizationComment(broad) }),
+        comment({ id: 4, body: body.replace(/\n/g, '\r\n') }),
+      ],
+      597,
+      MAINTAINERS,
+    );
+    expect(parsed.records.map((r) => r.commentId)).toEqual([4]);
+    expect(parsed.invalid).toEqual([
+      { commentId: 1, reason: 'the body is not the one authorize.ts writes for this record' },
+      { commentId: 2, reason: 'the body is not the one authorize.ts writes for this record' },
+      { commentId: 3, reason: 'not hard-block path(s): lib/**' },
+    ]);
+    expect(isHardBlockPattern('messages/**')).toBe(true);
+    expect(isHardBlockPattern('lib/mcp/**')).toBe(true);
+    expect(isHardBlockPattern('lib/**')).toBe(false);
+    expect(isHardBlockPattern('prisma/schema.prisma')).toBe(true);
   });
 
   it('accepts exact paths and dir/** only', () => {
