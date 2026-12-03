@@ -86,6 +86,9 @@ Write tools:
 - `add_program_exercise`
 - `update_program_exercise`
 - `remove_program_exercise`
+- `reorder_workout_exercises` (saves a new order for one workout's exercises from
+  its complete list of program exercise IDs; a list that is not exactly the
+  workout's exercises is refused, and nothing but the positions changes)
 - `activate_program`
 - `update_user_properties` (sets the current bodyweight in kg; the value is
   appended to the bodyweight history and mirrors the profile value the rest of
