@@ -66,6 +66,7 @@ export const programs = {
     catalogEmpty: 'The catalog is empty. Add an exercise in Catalog first.',
     supersetUpdateError: 'Could not update the superset.',
     reorderError: 'Could not save the new order.',
+    reorderStale: 'This session changed elsewhere and was reloaded. Try the move again.',
     reorderAnnouncement: '{name} moved to position {position} of {total}.',
     supersetLimit: 'Superset limit reached for this session.',
     supersetPaired: 'Exercises paired as a superset.',

@@ -71,6 +71,8 @@ export const programs = {
     catalogEmpty: 'Il catalogo è vuoto. Aggiungi prima un esercizio in Catalogo.',
     supersetUpdateError: 'Impossibile aggiornare la superserie.',
     reorderError: 'Impossibile salvare il nuovo ordine.',
+    reorderStale:
+      'Questa sessione è stata modificata altrove ed è stata ricaricata. Riprova lo spostamento.',
     reorderAnnouncement: '{name}: posizione {position} di {total}.',
     supersetLimit: 'Limite di superserie raggiunto per questa sessione.',
     supersetPaired: 'Esercizi abbinati in superserie.',

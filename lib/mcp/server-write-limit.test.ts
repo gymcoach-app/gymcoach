@@ -34,7 +34,8 @@ describe('MCP write limit coverage', () => {
       ([, tool]) => tool.annotations?.readOnlyHint === false,
     );
     expect(writeTools.map(([name]) => name)).toContain('set_gym_equipment_image');
-    expect(writeTools.length).toBe(13);
+    expect(writeTools.map(([name]) => name)).toContain('reorder_workout_exercises');
+    expect(writeTools.length).toBe(14);
 
     for (const [name, tool] of writeTools) {
       await expect(tool.handler({}, {}), name).rejects.toThrow(/Too many write calls/);
