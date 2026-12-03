@@ -176,6 +176,26 @@ describe('PUT /api/workouts/[id]/order (issue #557)', () => {
     expect(runningAfter?.workoutId).toBe(dayB.id);
   });
 
+  it('refuses an order that splits a superset with 400 and writes nothing (#602)', async () => {
+    const { user, dayA, bench, row, squat } = await seed('order-split@test.dev');
+    actAs(user.id);
+
+    // Bench and row are a superset pair; squat between them splits it.
+    const res = await putWorkoutOrder(
+      orderReq({ programExerciseIds: [bench.id, squat.id, row.id] }),
+      idParams(dayA.id),
+    );
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({
+      error: 'Exercises of a superset must stay together.',
+    });
+    expect(await storedOrder(dayA.id)).toEqual([
+      [bench.id, 1],
+      [row.id, 2],
+      [squat.id, 3],
+    ]);
+  });
+
   it('refuses a malformed body with 400', async () => {
     const { user, dayA, bench } = await seed('order-malformed@test.dev');
     actAs(user.id);

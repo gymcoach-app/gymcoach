@@ -71,6 +71,8 @@ export const programs = {
     catalogEmpty: 'Katalog boş. Önce Katalog bölümünden bir egzersiz ekle.',
     supersetUpdateError: 'Süperset güncellenemedi.',
     reorderError: 'Yeni sıra kaydedilemedi.',
+    reorderStale:
+      'Bu seans başka bir yerde değiştirildi ve yeniden yüklendi. Taşımayı tekrar deneyin.',
     reorderAnnouncement: '{name}, {position}/{total} sırasına taşındı.',
     supersetLimit: 'Bu seans için süperset sınırına ulaşıldı.',
     supersetPaired: 'Egzersizler süperset olarak eşlendi.',
