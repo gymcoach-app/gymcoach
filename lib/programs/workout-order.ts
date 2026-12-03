@@ -13,14 +13,58 @@ import { db } from '@/lib/db';
 // user's, unknown) is refused and nothing is written, so a client holding a
 // stale list cannot corrupt the order - it reloads and tries again.
 //
-// This does NOT check that the members of a superset stay next to each other:
-// the editor only ever moves a superset as one block, and the read side
-// (lib/supersets buildSupersetView) pulls a group's members together at its
-// first member's position whatever their stored order.
+// The members of a superset must also stay next to each other (#602): an
+// order that splits one is refused. The editor never sends such an order, as
+// it moves a superset as one block (lib/supersets moveExerciseBlock,
+// lib/programs/drag-reorder dropExerciseBlock); the rule is for API and MCP
+// clients that build the list themselves.
 
 export const WORKOUT_NOT_FOUND_MESSAGE = 'Session not found.';
 export const WORKOUT_ORDER_MISMATCH_MESSAGE =
   'The exercise list does not match this workout. Reload and retry.';
+export const WORKOUT_ORDER_SPLITS_SUPERSET_MESSAGE = 'Exercises of a superset must stay together.';
+
+export interface WorkoutOrderRow {
+  id: string;
+  supersetGroup: number | null;
+}
+
+// True when, in `requested`, the members of every real superset sit next to
+// each other. Same grouping rule as lib/supersets buildSupersetView: rows of
+// the workout sharing a supersetGroup number form a superset only when there
+// are at least two of them; null and singleton groups are standalone and may
+// go anywhere. Ids unknown to `rows` are ignored (the permutation check
+// refuses them).
+export function keepsSupersetsTogether(
+  rows: readonly WorkoutOrderRow[],
+  requested: readonly string[],
+): boolean {
+  const memberCount = new Map<number, number>();
+  for (const row of rows) {
+    if (row.supersetGroup != null) {
+      memberCount.set(row.supersetGroup, (memberCount.get(row.supersetGroup) ?? 0) + 1);
+    }
+  }
+  const groupById = new Map<string, number>();
+  for (const row of rows) {
+    if (row.supersetGroup != null && (memberCount.get(row.supersetGroup) ?? 0) >= 2) {
+      groupById.set(row.id, row.supersetGroup);
+    }
+  }
+
+  // A group is closed once the list moves past it; meeting it again means
+  // something else came between two of its members.
+  const closed = new Set<number>();
+  let current: number | undefined;
+  for (const id of requested) {
+    const group = groupById.get(id);
+    if (group === current) continue;
+    if (current !== undefined) closed.add(current);
+    if (group !== undefined && closed.has(group)) return false;
+    current = group;
+  }
+  return true;
+}
 
 // True when `requested` holds every id of `current` exactly once and nothing
 // else.
@@ -47,9 +91,9 @@ export async function assertOwnedWorkout(userId: string, workoutId: string): Pro
   if (!workout) throw new ApiError(404, WORKOUT_NOT_FOUND_MESSAGE);
 }
 
-// Writes the order. Throws ApiError 404 for a workout the user does not own
-// and ApiError 400 for a list that is not a permutation of its rows; in both
-// cases nothing is written.
+// Writes the order. Throws ApiError 404 for a workout the user does not own,
+// and ApiError 400 for a list that is not a permutation of its rows or that
+// splits a superset; in every case nothing is written.
 export async function saveWorkoutOrder(
   userId: string,
   workoutId: string,
@@ -67,7 +111,7 @@ export async function saveWorkoutOrder(
 
     const rows = await tx.programExercise.findMany({
       where: { workoutId, workout: { program: { userId } } },
-      select: { id: true },
+      select: { id: true, supersetGroup: true },
     });
     if (
       !isWorkoutOrderPermutation(
@@ -76,6 +120,9 @@ export async function saveWorkoutOrder(
       )
     ) {
       throw new ApiError(400, WORKOUT_ORDER_MISMATCH_MESSAGE);
+    }
+    if (!keepsSupersetsTogether(rows, programExerciseIds)) {
+      throw new ApiError(400, WORKOUT_ORDER_SPLITS_SUPERSET_MESSAGE);
     }
 
     // Rows are written in id order, not list order, so two concurrent

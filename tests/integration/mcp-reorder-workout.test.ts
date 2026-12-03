@@ -163,6 +163,25 @@ describe('MCP reorder_workout_exercises (issue #602)', () => {
     expect(await storedOrder(dayA.id)).toEqual(before);
   });
 
+  it('refuses an order that splits a superset and writes nothing', async () => {
+    const { user, dayA, bench, row, squat } = await seed('mcp-order-split@test.dev');
+    const client = await connect(user.id);
+    const before = await storedOrder(dayA.id);
+
+    // Bench and row are a superset pair; squat between them splits it.
+    const response = await client.callTool(reorder(dayA.id, [bench.id, squat.id, row.id]));
+
+    expect(response.isError).toBe(true);
+    expect(JSON.stringify(response.content)).toContain(
+      'Exercises of a superset must stay together.',
+    );
+    expect(await storedOrder(dayA.id)).toEqual(before);
+
+    // The pair moved as one block is fine, in either member order.
+    const together = await client.callTool(reorder(dayA.id, [squat.id, row.id, bench.id]));
+    expect(together.isError).toBeFalsy();
+  });
+
   it("cannot reorder another user's workout, even with that workout's own ids", async () => {
     const victim = await seed('mcp-order-victim@test.dev');
     const attacker = await db.user.create({

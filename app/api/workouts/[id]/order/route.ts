@@ -14,8 +14,10 @@ interface Params {
 // The list must be exactly a permutation of the workout's current rows. A
 // missing, extra, duplicated or foreign id (another workout's, another
 // user's, unknown) is a 400 and nothing is written, so a client holding a
-// stale list cannot corrupt the order - it reloads and tries again. The rules
-// live in lib/programs/workout-order.ts, shared with the
+// stale list cannot corrupt the order - it reloads and tries again. An order
+// that splits a superset (its members not next to each other) is a 400 too
+// (#602); the editor moves a superset as one block, so it never sends one.
+// The rules live in lib/programs/workout-order.ts, shared with the
 // reorder_workout_exercises MCP tool (issue #602).
 export async function PUT(req: Request, props: Params) {
   const params = await props.params;

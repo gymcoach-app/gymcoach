@@ -892,7 +892,7 @@ export function createGymCoachMcpServer({ principal, baseUrl }: ServerOptions): 
     {
       title: 'Reorder workout exercises',
       description:
-        "Saves a new order for the exercises of one workout after user confirmation. Pass the workout's complete list of program exercise IDs (from get_program), top to bottom: moving one exercise and reordering several are both a full list. Only the positions change; targets, notes, autoregulation and superset membership are kept. A list that is not exactly the workout's exercises (missing, extra or repeated IDs) is refused and nothing is saved. Keep the members of a superset next to each other: the app always shows a superset's members together, at the position of its first member.",
+        "Saves a new order for the exercises of one workout after user confirmation. Pass the workout's complete list of program exercise IDs (from get_program), top to bottom: moving one exercise and reordering several are both a full list. Only the positions change; targets, notes, autoregulation and superset membership are kept. A list that is not exactly the workout's exercises (missing, extra or repeated IDs) is refused and nothing is saved. A list that splits a superset is refused too: move a superset's members together, next to each other.",
       inputSchema: {
         confirmed: explicitConfirmation,
         workoutId: z.string().cuid(),
