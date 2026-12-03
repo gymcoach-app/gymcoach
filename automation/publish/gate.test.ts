@@ -78,6 +78,9 @@ function input(over: Partial<GateInput> = {}): GateInput {
     authorTier: 'maintainer',
     // A green full-tier verify.sh run on the approved head's tree.
     localGate: ledgerEvidence([matchedRun(SHA)]),
+    // No linked issue, no authorization comment.
+    externalRequest: { linked: [], external: [], unresolved: [], error: null },
+    authorizations: { records: [], invalid: [] },
     ...over,
   };
 }
@@ -1050,6 +1053,256 @@ describe('merge gate', () => {
     it('reports the local gate next to the other refusals, not instead of them', () => {
       const result = codes({ reviews: [], localGate: ledgerEvidence([]) });
       expect(result).toEqual(['no-review', 'local-gate-missing']);
+    });
+  });
+
+  describe('external request on a hard-block path (#596 part B)', () => {
+    const MATT = 'mattordev';
+    const external = (source: number, via: string, chain: number[] = [source], author = MATT) => ({
+      linked: [chain[0]!],
+      external: [{ chain, source, author, via }],
+      unresolved: [],
+      error: null,
+    });
+    const authorized = (pr: number, paths: string[]) => ({
+      records: [
+        {
+          commentId: 700,
+          author: 'JulienAu',
+          authorization: {
+            schemaVersion: 1 as const,
+            pr,
+            paths,
+            operatorWords: '2. oui',
+            operatorDate: '2026-11-26',
+            recordedAt: '2026-11-26T10:00:00Z',
+          },
+        },
+      ],
+      invalid: [],
+    });
+    const records = (...sets: string[][]) => sets.map((ls, i) => evidence({ lenses: ls }, 900 + i));
+
+    it('refuses our PR for an external request on a hard-block path, naming the command', () => {
+      const decision = evaluateMergeGate(
+        input({
+          changedFiles: paths('lib/cardio.ts', 'prisma/schema.prisma'),
+          externalRequest: external(558, 'Refs #558'),
+          reviews: records(['correctness', 'tests'], ['security', 'threat-model']),
+        }),
+      );
+      expect(decision.mergeable).toBe(false);
+      if (!decision.mergeable) {
+        expect(decision.refusals.map((r) => r.code)).toEqual(['external-request-unauthorized']);
+        expect(decision.refusals[0]!.detail).toContain(
+          "npx tsx automation/review/authorize.ts 42 --paths 'prisma/schema.prisma'",
+        );
+      }
+    });
+
+    it('merges it once an authorization covers the paths and both security lenses ran', () => {
+      const over: Partial<GateInput> = {
+        changedFiles: paths('lib/cardio.ts', 'prisma/schema.prisma'),
+        externalRequest: external(558, 'Refs #558'),
+        authorizations: authorized(42, ['prisma/schema.prisma']),
+      };
+      const decision = evaluateMergeGate(
+        input({
+          ...over,
+          reviews: records(['correctness', 'tests'], ['security', 'threat-model']),
+        }),
+      );
+      expect(decision).toMatchObject({
+        mergeable: true,
+        externalRequest: { required: 'authorization' },
+      });
+      // The authorization does not waive the lenses: on group A they are now required.
+      expect(codes({ ...over, reviews: records(['correctness', 'security']) })).toEqual([
+        'review-lens-missing',
+      ]);
+    });
+
+    it('lets messages/** alone through with both security lenses, and refuses without them', () => {
+      const over: Partial<GateInput> = {
+        changedFiles: paths('components/a.tsx', 'messages/en/programs.ts'),
+        externalRequest: external(557, 'Closes #557'),
+      };
+      expect(
+        evaluateMergeGate(
+          input({
+            ...over,
+            reviews: records(['correctness'], ['egress-backdoor', 'threat-model']),
+          }),
+        ),
+      ).toMatchObject({ mergeable: true, externalRequest: { required: 'lenses' } });
+      expect(codes({ ...over, reviews: records(['correctness', 'tests', 'security']) })).toEqual([
+        'review-lens-missing',
+      ]);
+    });
+
+    it('changes nothing for a PR that links no external request', () => {
+      const decision = evaluateMergeGate(
+        input({ changedFiles: paths('prisma/schema.prisma', 'messages/en/a.ts') }),
+      );
+      expect(decision).toMatchObject({
+        mergeable: true,
+        externalRequest: { required: 'none' },
+        advisories: [
+          expect.stringContaining('group-a-security'),
+          expect.stringContaining('group-a-threat-model'),
+        ],
+      });
+    });
+
+    it('refuses when GitHub could not say what the PR body links to', () => {
+      expect(
+        codes({
+          externalRequest: { linked: [5], external: [], unresolved: [], error: 'gh api: HTTP 502' },
+        }),
+      ).toEqual(['external-request-unverified']);
+    });
+
+    // Replay of the history #596 names: each PR's link as its body wrote it,
+    // the issue authors as GitHub reports them, its hard-block paths (from the
+    // files API; messages/** shown by two of its files, other files by a
+    // placeholder) and the lenses of the
+    // review records posted on it. None carries a recorded authorization: the
+    // operator's OKs for #565, #568, #597, #603 and #604 were given in
+    // conversation, not on GitHub, and are not special-cased here.
+    describe('replay', () => {
+      const msgs = (first: string) => [first, 'messages/fr/programs.ts'];
+      const cases: {
+        pr: number;
+        externalRequest: ReturnType<typeof external>;
+        files: string[];
+        lenses: string[][];
+        expected: RefusalCode[] | 'mergeable';
+      }[] = [
+        {
+          // Closes #333, an issue of ours that reads "Adopted from #331" (by
+          // SHAREN). No review record was posted on #346; replayed with a
+          // correctness record. messages/** only, so the exception applies, and
+          // its lenses were never run.
+          pr: 346,
+          externalRequest: external(331, 'Closes #333', [333, 331], 'SHAREN'),
+          files: ['messages/en/programs.ts', 'components/programs/x.tsx'],
+          lenses: [['correctness']],
+          expected: ['review-lens-missing', 'review-lens-missing'],
+        },
+        {
+          // Refs #557; messages/** only; its record has security, no threat model.
+          pr: 565,
+          externalRequest: external(557, 'Refs #557'),
+          files: [...msgs('messages/de/programs.ts'), 'components/programs/x.tsx'],
+          lenses: [['correctness', 'tests', 'security']],
+          expected: ['review-lens-missing'],
+        },
+        {
+          pr: 568,
+          externalRequest: external(558, 'Refs #558'),
+          files: [
+            'app/api/backup/route.ts',
+            'lib/prompts/coach-system-prompt.ts',
+            ...msgs('messages/de/programs.ts'),
+            'prisma/migrations/20261116100000_add_program_exercise_cardio_target/migration.sql',
+            'prisma/schema.prisma',
+          ],
+          lenses: [
+            ['security', 'threat-model'],
+            ['correctness', 'tests'],
+          ],
+          expected: ['external-request-unauthorized'],
+        },
+        {
+          // messages/** only, both security lenses: the 2026-11-25 exception.
+          pr: 591,
+          externalRequest: external(557, 'Closes #557'),
+          files: [...msgs('messages/de/programs.ts'), 'components/programs/x.tsx'],
+          lenses: [
+            ['correctness', 'tests', 'accessibility'],
+            ['security', 'threat-model', 'egress-backdoor'],
+          ],
+          expected: 'mergeable',
+        },
+        {
+          pr: 597,
+          externalRequest: external(558, 'Refs #558'),
+          files: [
+            'app/api/backup/route.ts',
+            'lib/prompts/coach-system-prompt.ts',
+            ...msgs('messages/de/common.ts'),
+            'prisma/migrations/20261126090000_add_program_exercise_cardio_intensity/migration.sql',
+            'prisma/schema.prisma',
+          ],
+          lenses: [
+            ['correctness', 'tests'],
+            ['security', 'threat-model'],
+          ],
+          expected: ['external-request-unauthorized'],
+        },
+        {
+          pr: 603,
+          externalRequest: external(602, 'Closes #602'),
+          files: [
+            'lib/mcp/server.ts',
+            'lib/mcp/server.test.ts',
+            ...msgs('messages/de/programs.ts'),
+          ],
+          lenses: [
+            ['correctness', 'tests'],
+            ['security', 'threat-model'],
+          ],
+          expected: ['external-request-unauthorized'],
+        },
+        {
+          pr: 604,
+          externalRequest: external(601, 'Refs #601'),
+          files: [
+            '.env.example',
+            'docker-compose.prod.yml',
+            'docker-compose.selfhost.yml',
+            'lib/llm/errors.ts',
+            'lib/llm/timeout.ts',
+            ...msgs('messages/de/common.ts'),
+          ],
+          lenses: [
+            ['correctness', 'tests'],
+            ['security', 'threat-model'],
+          ],
+          expected: ['external-request-unauthorized'],
+        },
+        {
+          // messages/** only, both security lenses: the 2026-11-25 exception.
+          pr: 605,
+          externalRequest: external(601, 'Closes #601'),
+          files: [...msgs('messages/de/programs.ts'), 'lib/program-generation-recovery.ts'],
+          lenses: [
+            ['correctness', 'tests'],
+            ['security', 'threat-model'],
+          ],
+          expected: 'mergeable',
+        },
+      ];
+
+      it.each(cases)('#$pr', ({ pr, externalRequest, files, lenses, expected }) => {
+        const decision = evaluateMergeGate(
+          input({
+            pull: { ...pull, number: pr },
+            changedFiles: paths(...files),
+            externalRequest,
+            reviews: lenses.map((ls, i) => evidence({ lenses: ls, pr }, 900 + i)),
+          }),
+        );
+        if (expected === 'mergeable') {
+          expect(decision).toMatchObject({
+            mergeable: true,
+            externalRequest: { required: 'lenses' },
+          });
+        } else {
+          expect(decision.mergeable).toBe(false);
+          if (!decision.mergeable) expect(decision.refusals.map((r) => r.code)).toEqual(expected);
+        }
+      });
     });
   });
 });

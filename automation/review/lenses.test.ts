@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   isGroupA,
+  isGroupB,
+  isHardBlock,
   lensCoverage,
   normaliseLens,
   requiredLenses,
@@ -59,6 +61,69 @@ describe('review lens routing', () => {
     ]) {
       expect(isGroupA(path), path).toBe(false);
     }
+  });
+
+  it('group A lenses are required on our own PR that implements an external request', () => {
+    const withRequest = (files: string[]) =>
+      requiredLenses({ files, tier: 'maintainer', externalRequest: true }).map((r) =>
+        r.advisory ? `${r.rule}?` : r.rule,
+      );
+    expect(withRequest(['messages/fr/a.ts'])).toEqual([
+      'base',
+      'group-a-security',
+      'group-a-threat-model',
+      'translation-quality?',
+    ]);
+    // No group A path: nothing more than the base rule.
+    expect(withRequest(['lib/stats.ts', '.env.example'])).toEqual(['base']);
+  });
+
+  it('classifies group B paths of docs/loops/10, and group A or B as hard-block', () => {
+    for (const path of [
+      '.github/workflows/ci.yml',
+      'scripts/verify.sh',
+      '.claude/skills/ship-pr/SKILL.md',
+      'automation/publish/gate.ts',
+      'CLAUDE.md',
+      'docs/loops/10-external-contributions.md',
+      'Dockerfile',
+      'docker-compose.prod.yml',
+      'deploy/docker-compose.yml',
+      '.dockerignore',
+      '.gitignore',
+      '.env.example',
+      'middleware.ts',
+      'package.json',
+      'package-lock.json',
+      '.npmrc',
+      '.nvmrc',
+      'next.config.js',
+      'vitest.config.ts',
+      'vitest.integration.config.ts',
+      'vitest.setup.ts',
+      'playwright.config.ts',
+      'prisma.config.ts',
+      '.eslintrc.json',
+      'tsconfig.json',
+      'postcss.config.js',
+      'tailwind.config.ts',
+      '.coderabbit.yaml',
+    ]) {
+      expect(isGroupB(path), path).toBe(true);
+      expect(isHardBlock(path), path).toBe(true);
+    }
+    for (const path of [
+      'docs/guide.md',
+      'README.md',
+      'lib/package.json.ts',
+      'app/middleware-helpers.ts',
+      'changelog.d/1-x.md',
+      'components/scripts/a.tsx',
+    ]) {
+      expect(isGroupB(path), path).toBe(false);
+      expect(isHardBlock(path), path).toBe(false);
+    }
+    expect(isHardBlock('lib/mcp/server.ts')).toBe(true);
   });
 
   it('external rule: a non-maintainer author always needs security', () => {

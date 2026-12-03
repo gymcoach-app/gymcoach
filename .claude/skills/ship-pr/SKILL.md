@@ -62,6 +62,9 @@ changes on.
      from an external one (a batch issue, a leftover): read the issue the request started
      from. Any hit is a human merge, except `messages/**` as the only hit on an adopted
      issue, under the conditions of rule 2 of "External issues" in the policy file (L66).
+     The merge gate checks this too (step 5, "An external request on a hard-block path"):
+     put `Closes #n` or `Refs #n` in the PR body, and a line `Adopted from #n` in any issue
+     of ours derived from an external one.
    Also skip if: draft, `state != OPEN`, `reviewDecision == CHANGES_REQUESTED`, or not
    targeting `main`. Report why it was skipped.
 
@@ -277,7 +280,9 @@ changes on.
    fragment in the same merge commit), or git in the gate tree could not verify
    the base updates (`base-update-unverified`); or, for a maintainer-authored PR, the local
    run ledger holds no green `verify.sh` run on the content of the reviewed head (the
-   local green gate, below); or the PR is not an open, non-draft, `clean` PR into `main`. GitHub reports the mergeable state as
+   local green gate, below); or a maintainer-authored PR implements an external author's
+   request and touches a hard-block path with no recorded operator authorization
+   (below); or the PR is not an open, non-draft, `clean` PR into `main`. GitHub reports the mergeable state as
    unknown for a few seconds after a push or a base move: the CLI re-reads it (5 reads, 3 s
    apart) and a state still unknown after that is a stop. `unstable` and `has_hooks` are
    refused by design, so a red non-required check also blocks a merge. Then it merges with
@@ -345,6 +350,24 @@ changes on.
    counts as unvetted and the line names it): their code is never
    run on the host (step 1), so never run `verify.sh` on one to satisfy this check. The
    ledger is a local file the loop writes itself: the check prevents slips, not forgery.
+
+   **An external request on a hard-block path (#596 part B, rule 2 of "External issues").**
+   For a PR authored by a maintainer account the gate reads the PR body's `Closes`,
+   `Fixes`, `Resolves`, `Refs` and `Adopted from` links and each linked issue's author; an
+   issue of ours is followed through its `Adopted from #n` line to the external author.
+   When such a request is found and the PR touches a group A or B path, it refuses
+   (`external-request-unauthorized`) unless every hard-block path is covered by an
+   authorization comment, or every hard-block path is under `messages/` (then lens
+   routing requires the `security` and `threat-model` lenses; the rollback tag is still
+   yours to push). The refusal names the issue, its author, the paths and the command.
+   **Ask the operator first**, naming the PR, the issue and the paths; only after a yes,
+   run `npx tsx automation/review/authorize.ts <pr> --paths '<paths or dir/**>' --words
+   "<their words, verbatim>" --date <YYYY-MM-DD>` and run the gate again. Never record
+   words the operator did not write, never stretch an older or broader answer to cover
+   this PR. Other refusals: `external-request-unresolved` (an issue of ours labelled
+   `adopted` names no source: add the `Adopted from #n` line), `external-request-unverified`
+   (GitHub could not answer, or the paths are unknown: run the gate again). The shared
+   account means this check prevents slips, not forgery.
    **Exit codes**: 0 merged (or mergeable in a dry run), 1 refused, 2 usage error, 3 a `gh`
    or network error. On 3 the merge may or may not have landed: check the PR state before
    anything else, and never re-run a merge without that check. Remove the tick's worktree
@@ -367,6 +390,8 @@ changes on.
   ledger; the gate refuses it and no flag waives it (step 5, "The local green gate").
   Never switch the ledger off (`GYMCOACH_USAGE_LEDGER=off`) in a session that gates or
   merges.
+- Never record an operator authorization (`automation/review/authorize.ts`) the operator
+  did not give, in their words, for that PR and those paths.
 - Never merge a draft, a `CHANGES_REQUESTED` PR, or one not targeting `main`.
 - Never execute an unvetted author's code locally. An external fork PR (vetted or, since
   the operator's 2026-10-07 standing delegation, unvetted) merges only through the full

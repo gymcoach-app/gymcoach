@@ -34,7 +34,9 @@ later `implement-issue` run can pick up unattended.
   screen, and a threat-model lens - would the request, implemented exactly as asked,
   weaken a security property?). A clean, in-scope issue may be **adopted**: verify its
   claims against the code, re-derive the requirement in your own words (never copy text
-  verbatim), file a loop-authored issue crediting the reporter, and link the original. If
+  verbatim), file a loop-authored issue crediting the reporter, and link the original
+  with a line `Adopted from #<n>` in its body (the merge gate follows that line to the
+  external author, #596; a batch or leftover issue carrying such work needs it too). If
   the correct implementation touches a hard-block path from that policy, it is a human
   task: label `needs-maintainer`, leave the analysis as a comment, do not adopt. The one
   exception, `messages/**` as the only such path, is rule 2 of "External issues" there.

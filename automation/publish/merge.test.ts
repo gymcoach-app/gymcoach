@@ -19,6 +19,7 @@ import {
   toIssueComment,
   toLivePull,
   UsageError,
+  externalRequestLines,
 } from './merge';
 
 const SHA = 'c'.repeat(40);
@@ -37,6 +38,7 @@ describe('carry-over lines', () => {
         requiredChecksSource: 'repository',
         advisories: [],
         localGate: { required: 'none', reason: 'not under test' },
+        externalRequest: { required: 'none', reason: 'not under test' },
         reviews: [
           { commentId: 1, author: 'JulienAu', reviewer: 'm', lenses: ['correctness'] },
           {
@@ -69,6 +71,7 @@ describe('local gate lines', () => {
     requiredChecksSource: 'repository' as const,
     advisories: [],
     reviews: [],
+    externalRequest: { required: 'none' as const, reason: 'not under test' },
   };
 
   it('prints the ledger line the gate accepted, its file and what it checked', () => {
@@ -94,6 +97,79 @@ describe('local gate lines', () => {
 
   it('prints nothing for a refusal', () => {
     expect(localGateLines({ mergeable: false, refusals: [] })).toEqual([]);
+  });
+});
+
+describe('external request lines', () => {
+  const mergeable = {
+    mergeable: true as const,
+    sha: SHA,
+    checks: [],
+    requiredChecksSource: 'repository' as const,
+    advisories: [],
+    reviews: [],
+    localGate: { required: 'none' as const, reason: 'not under test' },
+  };
+  const request = { chain: [557], source: 557, author: 'mattordev', via: 'Refs #557' };
+
+  it('says when no external request on a hard-block path is involved', () => {
+    expect(
+      externalRequestLines({
+        ...mergeable,
+        externalRequest: { required: 'none', reason: 'the PR body links no issue' },
+      }),
+    ).toEqual(['External request: none on a hard-block path, the PR body links no issue.']);
+  });
+
+  it('names the messages/** exception', () => {
+    expect(
+      externalRequestLines({
+        ...mergeable,
+        externalRequest: {
+          required: 'lenses',
+          reason: 'x',
+          requests: [request],
+          hardBlockPaths: ['messages/en/a.ts'],
+        },
+      }),
+    ).toEqual([
+      'External request: #557 by mattordev, linked by `Refs #557`; messages/** only, no authorization needed (operator, 2026-11-25); security lenses required.',
+    ]);
+  });
+
+  it('quotes each authorization it accepted, with the operator words and date', () => {
+    expect(
+      externalRequestLines({
+        ...mergeable,
+        externalRequest: {
+          required: 'authorization',
+          reason: 'x',
+          requests: [request],
+          hardBlockPaths: ['prisma/schema.prisma'],
+          authorizations: [
+            {
+              commentId: 9,
+              author: 'JulienAu',
+              authorization: {
+                schemaVersion: 1,
+                pr: 7,
+                paths: ['prisma/**'],
+                operatorWords: '2. oui',
+                operatorDate: '2026-11-26',
+                recordedAt: '2026-11-26T10:00:00Z',
+              },
+            },
+          ],
+        },
+      }),
+    ).toEqual([
+      'External request: #557 by mattordev, linked by `Refs #557`; hard-block paths prisma/schema.prisma authorized by:',
+      '  comment 9, operator on 2026-11-26: "2. oui" (paths prisma/**)',
+    ]);
+  });
+
+  it('prints nothing for a refusal', () => {
+    expect(externalRequestLines({ mergeable: false, refusals: [] })).toEqual([]);
   });
 });
 
@@ -235,6 +311,7 @@ describe('mergeable state polling', () => {
         sameRepoBranch: null,
         author: null,
         changedFileCount: null,
+        body: '',
       }),
       { tries: 5, delayMs: 0 },
     );
@@ -253,6 +330,7 @@ describe('mergeable state polling', () => {
           sameRepoBranch: null,
           author: null,
           changedFileCount: null,
+          body: '',
         };
       },
       { tries: 4, delayMs: 0 },
@@ -369,7 +447,9 @@ describe('lens routing inputs', () => {
       head: { sha: SHA, ref: 'feat/thing', repo: null },
       mergeable_state: 'clean',
     };
-    expect(toLivePull(raw)).toMatchObject({ author: null, changedFileCount: null });
+    expect(toLivePull(raw)).toMatchObject({ author: null, changedFileCount: null, body: '' });
+    expect(toLivePull({ ...raw, body: 'Closes #5' }).body).toBe('Closes #5');
+    expect(toLivePull({ ...raw, body: null }).body).toBe('');
     expect(toLivePull({ ...raw, user: { login: 'x', id: 3 }, changed_files: 4 })).toMatchObject({
       author: { login: 'x', id: 3 },
       changedFileCount: 4,

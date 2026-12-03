@@ -28,6 +28,14 @@ import { join } from 'node:path';
 import { collectChangedPaths } from '@/automation/publish/changed-paths';
 import { collectLocalGate } from '@/automation/publish/local-gate-collect';
 import { describeRun } from '@/automation/publish/local-gate';
+import {
+  type RawIssue,
+  type RequestItem,
+  collectExternalRequests,
+  toRequestItem,
+} from '@/automation/publish/external-request-collect';
+import { describeRequest } from '@/automation/publish/external-request';
+import { parseAuthorizationComments } from '@/automation/review/authorization';
 
 // Pinned merge for every PR, loop-authored or external (roadmap milestone 2).
 // Fetches the live PR, its check runs for the approved SHA, the repository's
@@ -39,7 +47,12 @@ import { describeRun } from '@/automation/publish/local-gate';
 // refuses unless a green verify.sh run (full tier; default tier for a
 // docs-only diff) checked the content of the approved head or of a head the
 // review records carry from (#596, local-gate.ts); it prints the ledger line
-// it accepted. No flag waives that check.
+// it accepted. No flag waives that check. For a maintainer-authored PR it also
+// follows the issues the PR body links (and their `Adopted from #n` markers)
+// and refuses one that implements an external author's request on a
+// hard-block path, unless an operator authorization is recorded on the PR
+// (#596 part B, external-request.ts; automation/review/authorize.ts records
+// one); it prints what allowed it.
 //
 //   npx tsx automation/publish/merge.ts <pr> --sha <approved-40-hex>        # dry run
 //   npx tsx automation/publish/merge.ts <pr> --sha <sha> --merge \
@@ -146,6 +159,8 @@ export interface RawPull {
   // closed (an unknown author is unvetted, an unknown count refuses).
   user?: { login: string; id: number } | null;
   changed_files?: number;
+  // The PR description, read for the issues it links (external-request.ts).
+  body?: string | null;
 }
 
 interface RawCheckRuns {
@@ -173,6 +188,7 @@ export interface LivePull {
   // The PR author and GitHub's count of changed files, for lens routing.
   author: { login: string; id: number } | null;
   changedFileCount: number | null;
+  body: string;
 }
 
 export function fetchPull(pr: number): LivePull {
@@ -197,6 +213,7 @@ export function toLivePull(raw: RawPull): LivePull {
     sameRepoBranch: raw.head.repo?.full_name === REPO ? raw.head.ref : null,
     author: raw.user ? { login: raw.user.login, id: raw.user.id } : null,
     changedFileCount: typeof raw.changed_files === 'number' ? raw.changed_files : null,
+    body: raw.body ?? '',
   };
 }
 
@@ -349,6 +366,11 @@ export function needsLocalGateHops(approvedSha: string, parents: () => string[])
   return FULL_SHA.test(approvedSha) && parents().length === 2;
 }
 
+// One issue (or PR) a PR body links, for the external-request check.
+export function fetchRequestItem(n: number): RequestItem {
+  return toRequestItem(gh<RawIssue>([`repos/${REPO}/issues/${n}`]));
+}
+
 export interface RawComment {
   id: number;
   user: { login: string; id: number } | null;
@@ -410,10 +432,33 @@ export function localGateLines(decision: GateDecision): string[] {
   ];
 }
 
+// Pure: whether the PR implements an external request on a hard-block path,
+// and what allowed it (the messages/** exception or the recorded
+// authorizations, with the operator's words and date).
+export function externalRequestLines(decision: GateDecision): string[] {
+  if (!decision.mergeable) return [];
+  const r = decision.externalRequest;
+  if (r.required === 'none') return [`External request: none on a hard-block path, ${r.reason}.`];
+  const requests = r.requests.map(describeRequest).join('; ');
+  if (r.required === 'lenses') {
+    return [
+      `External request: ${requests}; messages/** only, no authorization needed (operator, 2026-11-25); security lenses required.`,
+    ];
+  }
+  return [
+    `External request: ${requests}; hard-block paths ${r.hardBlockPaths.join(', ')} authorized by:`,
+    ...r.authorizations.map(
+      (a) =>
+        `  comment ${a.commentId}, operator on ${a.authorization.operatorDate}: "${a.authorization.operatorWords}" (paths ${a.authorization.paths.join(', ')})`,
+    ),
+  ];
+}
+
 function print(decision: GateDecision, reviews: ParsedReviews) {
   console.log(JSON.stringify(decision, null, 2));
   for (const line of carryOverLines(decision)) console.log(line);
   for (const line of localGateLines(decision)) console.log(line);
+  for (const line of externalRequestLines(decision)) console.log(line);
   // A maintainer comment with the marker that did not parse or was edited
   // refuses the merge (review-comment-invalid); name it so it can be fixed by
   // posting a fresh record and deleting the broken comment.
@@ -434,7 +479,9 @@ export function mergeRequestArgs(args: Args, sha: string): string[] {
 async function run(argv: string[]): Promise<number> {
   const args = parseArgs(argv);
   const live = await fetchSettledPull(args.pr);
-  const reviews = parseReviewComments(fetchIssueComments(args.pr), args.pr, MAINTAINERS);
+  const comments = fetchIssueComments(args.pr);
+  const reviews = parseReviewComments(comments, args.pr, MAINTAINERS);
+  const authorizations = parseAuthorizationComments(comments, args.pr, MAINTAINERS);
   const baseTipSha = fetchBaseTip();
   // Git runs in the current tree: the trusted origin/main worktree the skill
   // runs this from, and only when a carry could matter (needsBaseUpdateCheck).
@@ -480,6 +527,12 @@ async function run(argv: string[]): Promise<number> {
     authorTier === 'maintainer' && !reviewCarry && needsLocalGateHops(args.sha, approvedParents)
       ? collectBaseUpdates(runGit(process.cwd()), args.pr, BASE_BRANCH, args.sha, baseTipSha, [])
       : baseUpdates;
+  // Only our own PRs are checked for an external request (external-request.ts).
+  // A GitHub error is kept as evidence, and the gate refuses on it.
+  const externalRequest =
+    authorTier === 'maintainer'
+      ? collectExternalRequests(args.pr, live.body, fetchRequestItem, MAINTAINERS)
+      : { linked: [], external: [], unresolved: [], error: null };
   const localGate = collectLocalGate(
     runGit(process.cwd()),
     localGateHeads(args.sha, localGateBaseUpdates),
@@ -502,6 +555,8 @@ async function run(argv: string[]): Promise<number> {
     authorTier,
     localGate,
     localGateBaseUpdates,
+    externalRequest,
+    authorizations,
   });
   print(decision, reviews);
   if (!decision.mergeable) return 1;

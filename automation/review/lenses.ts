@@ -27,6 +27,11 @@ export interface LensRoutingInput {
   // Every path the PR changes, including the old path of a rename.
   files: readonly string[];
   tier: TrustTier;
+  // The PR is ours and implements an external author's request (#596 part B,
+  // automation/publish/external-request.ts). Rule 2 of "External issues"
+  // (docs/loops/10-external-contributions.md) then asks for both security
+  // lenses on a group A diff, so they are required, not advisory.
+  externalRequest?: boolean;
 }
 
 // Hard-block group A (docs/loops/10-external-contributions.md, "Group A -
@@ -51,6 +56,64 @@ export function isGroupA(path: string): boolean {
   return (
     (GROUP_A_FILES as readonly string[]).includes(path) ||
     GROUP_A_PREFIXES.some((prefix) => path.startsWith(prefix))
+  );
+}
+
+// Hard-block group B (docs/loops/10-external-contributions.md, "Group B -
+// loop-steering and build / supply chain"). Directory prefixes; files named at
+// the repository root; and container, ignore and env files matched on their
+// name anywhere, which is stricter than the policy's root-level globs.
+const GROUP_B_PREFIXES = [
+  '.github/',
+  'scripts/',
+  '.claude/',
+  'automation/',
+  'docs/loops/',
+] as const;
+const GROUP_B_ROOT_FILES = [
+  'CLAUDE.md',
+  'middleware.ts',
+  'package.json',
+  'package-lock.json',
+  '.npmrc',
+  '.nvmrc',
+  'next.config.js',
+  'vitest.setup.ts',
+  'playwright.config.ts',
+  'prisma.config.ts',
+  '.eslintrc.json',
+  'tsconfig.json',
+  'postcss.config.js',
+  'tailwind.config.ts',
+  '.coderabbit.yaml',
+] as const;
+
+export function isGroupB(path: string): boolean {
+  if (GROUP_B_PREFIXES.some((prefix) => path.startsWith(prefix))) return true;
+  if ((GROUP_B_ROOT_FILES as readonly string[]).includes(path)) return true;
+  if (/^vitest[^/]*\.config\.ts$/.test(path)) return true;
+  const name = path.slice(path.lastIndexOf('/') + 1);
+  return (
+    name.startsWith('Dockerfile') ||
+    name.startsWith('docker-compose') ||
+    name === '.dockerignore' ||
+    name === '.gitignore' ||
+    name.startsWith('.env')
+  );
+}
+
+// Any hard-block path, group A or B.
+export function isHardBlock(path: string): boolean {
+  return isGroupA(path) || isGroupB(path);
+}
+
+// The hard-block directory a path is under (`lib/llm/`, `messages/`, ...), or
+// null for a file matched by name or by a glob such as `lib/auth*`.
+export function hardBlockDirectory(path: string): string | null {
+  return (
+    [...GROUP_A_PREFIXES, ...GROUP_B_PREFIXES].find(
+      (prefix) => prefix.endsWith('/') && path.startsWith(prefix),
+    ) ?? null
   );
 }
 
@@ -80,7 +143,11 @@ export function normaliseLens(lens: string): string {
   return LENS_ALIASES[key] ?? key;
 }
 
-export function requiredLenses({ files, tier }: LensRoutingInput): LensRequirement[] {
+export function requiredLenses({
+  files,
+  tier,
+  externalRequest = false,
+}: LensRoutingInput): LensRequirement[] {
   const external = tier !== 'maintainer';
   const out: LensRequirement[] = [
     {
@@ -92,13 +159,15 @@ export function requiredLenses({ files, tier }: LensRoutingInput): LensRequireme
   ];
   const groupA = files.filter(isGroupA);
   if (groupA.length > 0) {
-    // docs/loops/10 sets the group A conditions for external PRs; the loop's
-    // own work on these paths is governed by the charter, so for a maintainer
-    // both lenses are advisory.
-    const reason = `touches group A paths (${summarise(groupA)})${external ? '' : '; advisory for a maintainer'}`;
+    // docs/loops/10 sets the group A conditions for external PRs, and for our
+    // own PRs that implement an external request (rule 2 of "External
+    // issues"); the loop's other work on these paths is governed by the
+    // charter, so for a maintainer both lenses are otherwise advisory.
+    const required = external || externalRequest;
+    const reason = `touches group A paths (${summarise(groupA)})${external ? '' : externalRequest ? '; implements an external request (rule 2 of "External issues")' : '; advisory for a maintainer'}`;
     out.push(
-      { rule: 'group-a-security', anyOf: ['security'], reason, advisory: !external },
-      { rule: 'group-a-threat-model', anyOf: ['threat-model'], reason, advisory: !external },
+      { rule: 'group-a-security', anyOf: ['security'], reason, advisory: !required },
+      { rule: 'group-a-threat-model', anyOf: ['threat-model'], reason, advisory: !required },
     );
   }
   if (external) {
@@ -186,8 +255,11 @@ async function cli() {
   // Loaded here, not at the top: merge.ts imports the gate, which imports
   // this module.
   const { MAINTAINERS } = await import('@/automation/publish/checks');
-  const { fetchPull, fetchChangedFiles, readVettedLogins } =
+  const { fetchPull, fetchChangedFiles, fetchRequestItem, readVettedLogins } =
     await import('@/automation/publish/merge');
+  const { collectExternalRequests } = await import('@/automation/publish/external-request-collect');
+  const { describeRequest } = await import('@/automation/publish/external-request');
+  const { implementsExternalRequest } = await import('@/automation/publish/gate');
   const pr = Number(prArg);
   const live = fetchPull(pr);
   const files = fetchChangedFiles(pr, live.changedFileCount);
@@ -199,7 +271,16 @@ async function cli() {
   console.log(
     `PR #${pr} by ${live.author?.login ?? 'unknown'} (tier ${tier}), ${files.length} file(s)`,
   );
-  for (const r of requiredLenses({ files, tier })) {
+  // Our own PR implementing an external request needs both security lenses
+  // on group A paths (rule 2 of "External issues"), as the gate will require.
+  const requests =
+    tier === 'maintainer'
+      ? collectExternalRequests(pr, live.body, fetchRequestItem, MAINTAINERS)
+      : null;
+  if (requests?.error) console.log(`Could not follow the linked issues: ${requests.error}`);
+  for (const r of requests?.external ?? []) console.log(`External request: ${describeRequest(r)}`);
+  const externalRequest = requests !== null && implementsExternalRequest(requests);
+  for (const r of requiredLenses({ files, tier, externalRequest })) {
     const kind = r.advisory ? 'advisory' : 'required';
     console.log(`- ${kind} ${r.rule}: one of [${r.anyOf.join(', ')}] - ${r.reason}`);
   }

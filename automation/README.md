@@ -276,6 +276,66 @@ anything that takes deliberate effort to hide.
     or a merge on a red or missing run), not forgery. Equal start and exit trees do not
     prove nothing changed in between (see the ledger section). A run on an older head
     says nothing about the `main` merged in since; CI on the new head covers that.
+- `publish/external-request.ts` (pure rule) and `publish/external-request-collect.ts`
+  (GitHub reads) - **an external request on a hard-block path** (#596 part B, rule 2 of
+  "External issues" in `docs/loops/10-external-contributions.md`; #346, #565 and #568
+  went through without this check). A maintainer-authored PR that implements an
+  external author's request and touches a hard-block path (group A or B) merges only
+  when an operator authorization is recorded on it for every such path, or when every
+  such path is under `messages/` (the 2026-11-25 exception).
+  - **The link to a request.** The PR body's `Closes`, `Fixes`, `Resolves` (any tense),
+    `Refs` and `Adopted from` links (`#n`, `gymcoach-app/gymcoach#n` or the issue URL; a
+    list after one keyword counts). Each linked issue or PR is read from the issues API:
+    an author who is not a maintainer (`MAINTAINERS`, numeric id; a deleted author
+    counts as external) makes it an external request. A maintainer issue is followed to
+    its source when its body carries the **derivation marker**, a line
+    `Adopted from #n` (up to 3 hops; #333 already read "Adopted from #331"). A
+    maintainer issue's own `Refs` links are not followed: a batch issue names many
+    issues, and only the marker says "this came from that request". A maintainer issue
+    labelled `adopted` with no marker refuses (`external-request-unresolved`) when the PR
+    touches a hard-block path: add the marker, never guess. A GitHub error refuses
+    (`external-request-unverified`), and so do unknown changed paths on a PR that links
+    an external request. A mention without a keyword is not a link.
+  - **The hard-block paths** are `isHardBlock` in `review/lenses.ts`: group A
+    (`isGroupA`, already used by lens routing) or group B (`isGroupB`, the group B list
+    of docs/loops/10; container, ignore and env files match on their name anywhere,
+    stricter than the policy's root-level globs). They are read with git at the approved
+    SHA, renamed-from paths included (`publish/changed-paths.ts`), never from the live
+    head.
+  - **Where an authorization is recorded.** A PR comment posted by
+    `review/authorize.ts`, with the marker `<!-- gymcoach-authorization v1 -->` and one
+    fenced JSON block (`review/authorization.ts`): the PR number, the authorized paths
+    (exact paths or `dir/**`), the operator's words verbatim and the date they were
+    said. It counts under the review-record rules: a maintainer author (numeric id),
+    never edited, one marker, valid for this PR; a comment that does not count is named
+    in the refusal. It binds paths, not a head: the operator agrees to a scope, so a
+    fixup that stays inside it keeps the authorization and one that adds another
+    hard-block path is refused until that path is authorized too. Every hard-block path
+    the PR touches must be covered, `messages/` ones included when other hard-block
+    paths sit next to them.
+  - **The `messages/**` exception** keeps the conditions of rule 2: when every
+    hard-block path is under `messages/`, no authorization is needed, and the gate
+    passes `externalRequest` to lens routing, which then requires `security` (the
+    egress/backdoor lens; `egress-backdoor` is an alias) and `threat-model` on group A
+    paths instead of advising them. That applies to every PR of ours that links an
+    external request, authorized or not, so it is not checked twice. The rollback tag
+    before the merge stays a step of the `ship-pr` skill, as for every group A merge;
+    the gate does not read tags.
+  - **The refusal** (`external-request-unauthorized`) names the PR, each request with its
+    external author and link chain, every uncovered hard-block path, any authorization
+    comment that does not count, and the exact command to record one. That command
+    suggests the hard-block directory as the scope (`lib/llm/**`) and an exact path
+    otherwise; exact paths are stricter, and either may be recorded as long as it is
+    what the operator agreed to.
+  - **External authors** are not checked here: their PRs fall under the hard-block
+    rules for external PRs (lens routing and the vetting passes).
+  - **Output.** The decision carries `externalRequest`; the CLI prints one line, and on
+    an authorized merge the comment id, the operator's words, the date and the paths.
+  - **Limits.** The loop and the operator post from the same GitHub account, so the gate
+    cannot tell whether the operator or the loop wrote an authorization: the check
+    prevents slips (a merge nobody asked the operator about), not forgery. A request
+    that no PR body link and no marker names (a contributor credited only in prose, a
+    batch issue with no marker) is not seen; the marker is the remedy.
 - `publish/checks.ts` - the allowlist (the five jobs of `.github/workflows/ci.yml`) and
   the pinned CI app (`CI_APP_ID`, GitHub Actions). The gate refuses when either
   disagrees with the repository's required status checks; when the rules cannot be
@@ -284,7 +344,8 @@ anything that takes deliberate effort to hide.
   which runs it from a detached worktree of freshly fetched `origin/main`). Dry run by
   default; `--merge` calls the merge endpoint with `sha=<approved>`, then deletes a
   same-repo head branch (never a fork's; `--keep-branch` to keep it). It reads the run
-  ledger for the local green gate above and prints the line it accepted. Strict argument
+  ledger for the local green gate above and prints the line it accepted, and follows
+  the PR body's links for the external-request check above. Strict argument
   parsing; re-reads an unknown mergeable state up to 5 times. Exit codes: 0 merged or
   mergeable, 1 refused, 2 usage error, 3 `gh`, network or any unexpected error (one
   line, no stack; check the PR before any retry).
@@ -316,15 +377,16 @@ anything that takes deliberate effort to hide.
   | Rule | Applies when | Needs one of |
   |---|---|---|
   | `base` | every PR | `correctness`, `tests` |
-  | `group-a-security` | a group A path (docs/loops/10) | `security` (advisory for a maintainer) |
-  | `group-a-threat-model` | a group A path | `threat-model` (advisory for a maintainer) |
+  | `group-a-security` | a group A path (docs/loops/10) | `security` (advisory for a maintainer, unless the PR implements an external request) |
+  | `group-a-threat-model` | a group A path | `threat-model` (same) |
   | `external-security` | the author is not a maintainer | `security` |
   | `docs-accuracy` | every path is `*.md` or under `docs/` | `docs-accuracy` |
   | `translation-quality` | a `messages/<locale>/` path, locale not `en` | `translation-quality` (advisory for a maintainer) |
 
   Rules only add requirements. The group A conditions of docs/loops/10 apply to external
-  PRs; the loop's own work on those paths is governed by the charter, so for a maintainer
-  the two group A lenses, like translation quality, are advice the decision reports, not
+  PRs and to our own PRs that implement an external request (`externalRequest`, rule 2 of
+  "External issues"); the loop's other work on those paths is governed by the charter, so
+  for a maintainer the two group A lenses, like translation quality, are otherwise advice the decision reports, not
   a refusal. Lens names are compared trimmed and lowercase, and these spellings from past
   records are aliases: `egress-backdoor`, `backdoor-egress` and `egress` for `security`,
   `docs` for `docs-accuracy`, `test` for `tests`. Any other name satisfies nothing. The
@@ -341,7 +403,8 @@ anything that takes deliberate effort to hide.
   it against its merge base with `main` with rename detection, listing both paths of a
   rename or copy. Any git error refuses (`changed-files-unreadable`).
   `npx tsx automation/review/lenses.ts <pr>` prints the groups for a live PR from the
-  files API, to plan the reviewers before the gate runs.
+  files API, to plan the reviewers before the gate runs; for a PR of ours it also follows
+  the PR body's links and names the external requests it implements.
 - `review/record.ts` - posts a record after validating it and checking that its head
   and base are the PR's live head and base and that `gh` is a maintainer account.
   `--dry-run` prints the comment. `--head-moved` posts a record whose head or base is
@@ -350,6 +413,19 @@ anything that takes deliberate effort to hide.
 
   ```bash
   npx tsx automation/review/record.ts 123 --file review.json
+  ```
+- `review/authorize.ts` - records the operator's authorization for hard-block paths on a
+  PR of ours that implements an external request (above, "an external request on a
+  hard-block path"). Run it only after the operator said yes for this PR and these
+  paths, quoting their words as written, in their language, with the day they said
+  them; never paraphrase a broader answer into one, never on the loop's own initiative.
+  It refuses a path that is not a hard-block path (a typo would authorize nothing), a
+  date in the future, a closed PR and a `gh` account that is not a maintainer.
+  `--dry-run` prints the comment. Exit codes as for `merge.ts`.
+
+  ```bash
+  npx tsx automation/review/authorize.ts 123 --paths 'prisma/schema.prisma,prisma/migrations/**' \
+    --words "<the operator's words, verbatim>" --date 2026-11-26
   ```
 
 A fixup push changes the head and a push after merging `main` into the branch changes
