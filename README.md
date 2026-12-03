@@ -278,7 +278,9 @@ on your own key - all self-hosted.
   OpenAI-compatible provider is tested against a stubbed server so far, not a
   live one). Reasoning models that open their answer with a `<think>` block
   work too. When a provider call fails, the app says why (rejected key, rate
-  limit or credits, outage, timeout) and what to check. With no key set, the
+  limit or credits, rejected request with its HTTP status, outage, timeout,
+  unreachable server, or an answer that failed validation with the field and
+  rule) and what to check. With no key set, the
   app is still a clean, fast tracker.
 
 ### Programs and exercises

@@ -108,13 +108,24 @@ export const common = {
     quota:
       'Yapay zeka sağlayıcısı isteği reddetti: istek sınırına ulaşıldı veya kredi bitti. Biraz bekleyip tekrar dene ya da sağlayıcı hesabındaki krediyi kontrol et.',
     model:
-      'Yapay zeka modeli isteği reddetti veya kullanılamayan bir yanıt döndürdü. {variable} içindeki model adını kontrol et ya da başka bir model seç.',
+      'Yapay zeka sağlayıcısı isteği reddetti. {variable} içindeki model adını kontrol et ya da başka bir model seç.',
+    invalidOutput:
+      'Yapay zeka modeli yanıt verdi ama yanıt kullanılamadı (geçersiz JSON veya izin verilen aralıkların dışında değerler). Tekrar dene ya da daha güçlü bir model seç.',
     outage: 'Yapay zeka sağlayıcısı şu anda kullanılamıyor. Daha sonra tekrar dene.',
-    timeout: 'Yapay zeka sağlayıcısı zamanında yanıt vermedi veya ona ulaşılamadı. Tekrar dene.',
+    timeout: 'Yapay zeka sağlayıcısı zamanında yanıt vermedi. Tekrar dene.',
+    timeoutWithVariable:
+      'Yapay zeka sağlayıcısı zamanında yanıt vermedi. Tekrar dene; yavaş bir model daha uzun süreye ihtiyaç duyabilir: {variable} değerini artır (milisaniye).',
+    timeoutUpstream:
+      'Yapay zeka modelinin önündeki bir ağ geçidi veya proxy yanıtı beklemeyi bıraktı. Tekrar dene ya da o ağ geçidinin veya model sunucusunun zaman aşımını artır.',
+    connection:
+      'Yapay zeka sağlayıcısına ulaşılamadı. Model sunucusunun çalıştığını ve adresine uygulamadan erişilebildiğini kontrol et.',
     truncated:
       'Yapay zeka yanıtı yarıda kesildi: modelin çıktı tokenleri tükendi. {variable} değerini artır veya tekrar dene.',
     notConfigured:
       'Yapay zeka sağlayıcısı doğru yapılandırılmamış. .env dosyandaki {variable} değerini kontrol et ve yeniden başlat.',
     unknown: 'Yapay zeka isteği başarısız oldu. Tekrar dene; hata sürerse sunucu günlüğüne bak.',
+    detailStatus: 'Sağlayıcı durumu: HTTP {status}.',
+    detailField: 'Geçersiz alan: {field} (kural: {rule}).',
+    detailRule: 'Kural: {rule}.',
   },
 } satisfies MessageShape<typeof english>;

@@ -107,14 +107,25 @@ export const common = {
     quota:
       "Le fournisseur d'IA a refusé la requête : limite de débit atteinte ou crédits épuisés. Patientez un instant et réessayez, ou vérifiez les crédits de votre compte fournisseur.",
     model:
-      "Le modèle d'IA a refusé la requête ou a renvoyé une réponse inutilisable. Vérifiez le nom du modèle dans {variable}, ou choisissez un autre modèle.",
+      "Le fournisseur d'IA a refusé la requête. Vérifiez le nom du modèle dans {variable}, ou choisissez un autre modèle.",
+    invalidOutput:
+      "Le modèle d'IA a répondu, mais la réponse est inutilisable (JSON invalide, ou valeurs hors des plages autorisées). Réessayez, ou choisissez un modèle plus performant.",
     outage: "Le fournisseur d'IA est indisponible pour le moment. Réessayez plus tard.",
-    timeout: "Le fournisseur d'IA n'a pas répondu à temps ou est injoignable. Réessayez.",
+    timeout: "Le fournisseur d'IA n'a pas répondu à temps. Réessayez.",
+    timeoutWithVariable:
+      "Le fournisseur d'IA n'a pas répondu à temps. Réessayez ; un modèle lent peut demander un délai plus long : augmentez {variable} (millisecondes).",
+    timeoutUpstream:
+      "Une passerelle ou un proxy devant le modèle d'IA a cessé d'attendre la réponse. Réessayez, ou augmentez le délai d'attente de cette passerelle ou du serveur du modèle.",
+    connection:
+      "Le fournisseur d'IA est injoignable. Vérifiez que le serveur du modèle tourne et que son adresse est accessible depuis l'application.",
     truncated:
       "La réponse de l'IA a été coupée : le modèle a épuisé ses jetons de sortie. Augmentez {variable} ou réessayez.",
     notConfigured:
       "Le fournisseur d'IA est mal configuré. Vérifiez {variable} dans votre .env et redémarrez.",
     unknown:
       "La requête à l'IA a échoué. Réessayez ; si le problème persiste, consultez le journal du serveur.",
+    detailStatus: 'Statut du fournisseur : HTTP {status}.',
+    detailField: 'Champ invalide : {field} (règle : {rule}).',
+    detailRule: 'Règle : {rule}.',
   },
 } satisfies MessageShape<typeof english>;

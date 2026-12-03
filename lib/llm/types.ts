@@ -29,8 +29,22 @@ export interface LlmCompletionResult {
   modelUsed: string;
 }
 
+// What a throw site knows beyond the class. `providerStatus` is the HTTP
+// status the provider really answered with (the `status` of an LlmError may be
+// one the app picked, such as 504 for its own timeout). `field` and `rule`
+// say which part of a structured answer failed validation.
+export interface LlmErrorDetail {
+  providerStatus?: number;
+  field?: string;
+  rule?: string;
+  // Set only where the app's own header timer aborted the call and its
+  // configured value is below the ceiling: the message may then name the
+  // timeout variable to raise. Never sent to the client.
+  raisableTimeout?: boolean;
+}
+
 // Carries the upstream HTTP-ish status and, when the throw site knows it, the
-// failure class (see ./errors). The message is for the server side only: it
+// failure class (see ./errors) and its detail. The message is for the server side only: it
 // can hold an upstream body, so routes never send it to the client. They send
 // the class message built by describeLlmFailure instead.
 export class LlmError extends Error {
@@ -38,6 +52,7 @@ export class LlmError extends Error {
     public status: number,
     message: string,
     public failure?: LlmFailureClass,
+    public detail?: LlmErrorDetail,
   ) {
     super(message);
     this.name = 'LlmError';

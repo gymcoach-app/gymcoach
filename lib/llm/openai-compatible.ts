@@ -4,6 +4,7 @@ import {
   streamChat,
   type ChatCompletionsEndpoint,
 } from './chat-completions';
+import { resolveRequestTimeoutMs } from './timeout';
 import {
   LlmError,
   type LlmCompletionRequest,
@@ -70,6 +71,11 @@ export function resolveOpenAiCompatibleMaxTokens(requested: number | undefined):
   return requested ?? DEFAULT_CHAT_MAX_TOKENS;
 }
 
+// Default wait for the response headers. The provider had no timer of its
+// own before issue #601, so Node's fetch cut a call at 300 seconds; the
+// default keeps that. OPENAI_COMPATIBLE_TIMEOUT_MS lowers it.
+export const OPENAI_COMPATIBLE_DEFAULT_TIMEOUT_MS = 300_000;
+
 // A refused setting is logged once per reason per process, so the operator
 // finds the cause in the server log without it repeating on every page
 // render. The reason never holds the URL value or the key.
@@ -94,6 +100,7 @@ export class OpenAiCompatibleProvider implements LlmProvider {
   readonly apiKeyEnvVar: string;
   private readonly apiKey: string | undefined;
   private readonly baseUrl: BaseUrlCheck;
+  readonly timeoutMs: number;
 
   constructor() {
     // Checked once per provider instance, before any request is built: a bad
@@ -101,6 +108,11 @@ export class OpenAiCompatibleProvider implements LlmProvider {
     this.baseUrl = validateOpenAiCompatibleBaseUrl(process.env.OPENAI_COMPATIBLE_BASE_URL);
     this.model = process.env.OPENAI_COMPATIBLE_MODEL?.trim() ?? '';
     this.apiKey = process.env.OPENAI_COMPATIBLE_API_KEY?.trim() || undefined;
+    this.timeoutMs = resolveRequestTimeoutMs(
+      'OPENAI_COMPATIBLE_TIMEOUT_MS',
+      process.env.OPENAI_COMPATIBLE_TIMEOUT_MS,
+      OPENAI_COMPATIBLE_DEFAULT_TIMEOUT_MS,
+    );
     this.apiKeyEnvVar =
       this.baseUrl.ok && !this.model ? 'OPENAI_COMPATIBLE_MODEL' : 'OPENAI_COMPATIBLE_BASE_URL';
     if (!this.baseUrl.ok) logOnce(this.baseUrl.reason);
@@ -127,6 +139,7 @@ export class OpenAiCompatibleProvider implements LlmProvider {
       secrets: [this.apiKey],
       refuseRedirects: true,
       redirectHint: 'Set OPENAI_COMPATIBLE_BASE_URL to the final address of the server.',
+      timeout: { ms: this.timeoutMs, envVar: 'OPENAI_COMPATIBLE_TIMEOUT_MS' },
     };
   }
 

@@ -107,14 +107,25 @@ export const common = {
     quota:
       'Il provider IA ha rifiutato la richiesta: limite di utilizzo raggiunto o crediti esauriti. Attendi un momento e riprova, oppure controlla i crediti del tuo account presso il provider.',
     model:
-      'Il modello IA ha rifiutato la richiesta o ha restituito una risposta inutilizzabile. Controlla il nome del modello in {variable} oppure scegli un altro modello.',
+      'Il provider IA ha rifiutato la richiesta. Controlla il nome del modello in {variable} oppure scegli un altro modello.',
+    invalidOutput:
+      'Il modello IA ha risposto, ma la risposta è inutilizzabile (JSON non valido o valori fuori dagli intervalli consentiti). Riprova oppure scegli un modello più capace.',
     outage: 'Il provider IA non è disponibile in questo momento. Riprova più tardi.',
-    timeout: 'Il provider IA non ha risposto in tempo o non è raggiungibile. Riprova.',
+    timeout: 'Il provider IA non ha risposto in tempo. Riprova.',
+    timeoutWithVariable:
+      'Il provider IA non ha risposto in tempo. Riprova; un modello lento può richiedere più tempo: aumenta {variable} (millisecondi).',
+    timeoutUpstream:
+      'Un gateway o proxy davanti al modello IA ha smesso di attendere la risposta. Riprova oppure aumenta il timeout di quel gateway o del server del modello.',
+    connection:
+      "Il provider IA non è raggiungibile. Controlla che il server del modello sia in esecuzione e che il suo indirizzo sia raggiungibile dall'app.",
     truncated:
       'La risposta IA è stata troncata: il modello ha esaurito i token di output. Aumenta {variable} o riprova.',
     notConfigured:
       'Il provider IA non è configurato correttamente. Controlla {variable} nel tuo .env e riavvia.',
     unknown:
       'La richiesta IA non è riuscita. Riprova; se continua a fallire, controlla il log del server.',
+    detailStatus: 'Stato del provider: HTTP {status}.',
+    detailField: 'Campo non valido: {field} (regola: {rule}).',
+    detailRule: 'Regola: {rule}.',
   },
 } satisfies MessageShape<typeof english>;

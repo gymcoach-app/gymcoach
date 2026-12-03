@@ -141,11 +141,61 @@ describe('ProgramGenerator provider failure', () => {
     );
     expect(
       await screen.findByText(
-        'The AI model rejected the request or returned an answer that could not be used. ' +
+        'The AI provider rejected the request. ' +
           'Check the model name in OPENROUTER_MODEL, or pick another model.',
       ),
     ).toBeTruthy();
     expect(screen.queryByText('server English text')).toBeNull();
+  });
+
+  it('adds the provider status of a rejected request (issue #601)', async () => {
+    generateWith(
+      {
+        error: 'server English text',
+        code: 'ai_model',
+        variable: 'OPENAI_COMPATIBLE_MODEL',
+        providerStatus: 400,
+      },
+      502,
+    );
+    expect(
+      await screen.findByText(
+        'The AI provider rejected the request. Check the model name in OPENAI_COMPATIBLE_MODEL, ' +
+          'or pick another model. Provider status: HTTP 400.',
+      ),
+    ).toBeTruthy();
+  });
+
+  it('names the field and the rule of a program that failed validation (issue #601)', async () => {
+    generateWith(
+      {
+        error: 'server English text',
+        code: 'ai_invalid_output',
+        field: 'workouts.0.exercises.1.restSec',
+        rule: 'min:15',
+      },
+      502,
+    );
+    expect(
+      await screen.findByText(
+        'The AI model answered, but the answer could not be used (not valid JSON, or values ' +
+          'outside the allowed ranges). Try again, or pick a more capable model. ' +
+          'Invalid field: workouts.0.exercises.1.restSec (rule: min:15).',
+      ),
+    ).toBeTruthy();
+  });
+
+  it('names the timeout variable to raise for a slow model (issue #601)', async () => {
+    generateWith(
+      { error: 'server English text', code: 'ai_timeout', variable: 'CODEX_LB_TIMEOUT_MS' },
+      504,
+    );
+    expect(
+      await screen.findByText(
+        'The AI provider did not answer in time. Try again; a slow model may need a longer ' +
+          'timeout: raise CODEX_LB_TIMEOUT_MS (milliseconds).',
+      ),
+    ).toBeTruthy();
   });
 
   it('still shows the server message of an error without a code', async () => {

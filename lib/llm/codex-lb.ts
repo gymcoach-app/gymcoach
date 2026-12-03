@@ -1,4 +1,5 @@
 import { classifyProviderFailure } from './errors';
+import { MAX_REQUEST_TIMEOUT_MS, resolveRequestTimeoutMs } from './timeout';
 import {
   LlmError,
   type LlmCompletionRequest,
@@ -12,8 +13,9 @@ const DEFAULT_MAX_TOKENS = 8000;
 // Bounds the wait for response headers so a hung upstream cannot stall the
 // request forever (issue #287). Non-streaming responses only send headers
 // after the full generation, so this must cover a whole completion; the timer
-// is cleared once headers arrive, leaving started streams uncapped.
-const REQUEST_TIMEOUT_MS = 120_000;
+// is cleared once headers arrive, leaving started streams uncapped. A slow
+// local model can need more: CODEX_LB_TIMEOUT_MS overrides it (issue #601).
+export const CODEX_LB_DEFAULT_TIMEOUT_MS = 120_000;
 
 interface ResponsesApiContent {
   type?: string;
@@ -76,22 +78,32 @@ export class CodexLbProvider implements LlmProvider {
   readonly model: string;
   private readonly apiKey: string | undefined;
   private readonly baseUrl: string;
+  readonly timeoutMs: number;
 
   constructor() {
     this.apiKey = process.env.CODEX_LB_API_KEY?.trim();
     this.baseUrl = normalizeBaseUrl(process.env.CODEX_LB_BASE_URL?.trim() || DEFAULT_BASE_URL);
     this.model = process.env.CODEX_LB_MODEL?.trim() || DEFAULT_MODEL;
+    this.timeoutMs = resolveRequestTimeoutMs(
+      'CODEX_LB_TIMEOUT_MS',
+      process.env.CODEX_LB_TIMEOUT_MS,
+      CODEX_LB_DEFAULT_TIMEOUT_MS,
+    );
   }
 
   isConfigured(): boolean {
     return !!this.apiKey && !!this.baseUrl;
   }
 
+  // Every history item carries its explicit `type: "message"` (issue #601).
+  // The Responses API lets a client leave it out, but a strict server
+  // (llama.cpp) answers 400 "Cannot determine type of 'item'" without it.
   private buildBody(req: LlmCompletionRequest, stream: boolean) {
     return {
       model: this.model,
       instructions: req.system,
       input: req.messages.map((message) => ({
+        type: 'message' as const,
         role: message.role,
         content: message.content,
       })),
@@ -106,7 +118,7 @@ export class CodexLbProvider implements LlmProvider {
     }
 
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     let response: Response;
     try {
       response = await fetch(`${this.baseUrl}/responses`, {
@@ -122,8 +134,9 @@ export class CodexLbProvider implements LlmProvider {
       if (controller.signal.aborted) {
         throw new LlmError(
           504,
-          `codex-lb timed out after ${Math.round(REQUEST_TIMEOUT_MS / 1000)}s.`,
+          `codex-lb timed out after ${Math.round(this.timeoutMs / 1000)}s (CODEX_LB_TIMEOUT_MS).`,
           'timeout',
+          { raisableTimeout: this.timeoutMs < MAX_REQUEST_TIMEOUT_MS },
         );
       }
       const networkClass = classifyProviderFailure(error).class;
@@ -131,7 +144,7 @@ export class CodexLbProvider implements LlmProvider {
         502,
         `Network failure to codex-lb: ${error instanceof Error ? error.message : 'unknown'}`,
         // A fetch that rejects never got an HTTP answer.
-        networkClass === 'unknown' ? 'timeout' : networkClass,
+        networkClass === 'unknown' ? 'connection' : networkClass,
       );
     } finally {
       clearTimeout(timer);
@@ -143,6 +156,7 @@ export class CodexLbProvider implements LlmProvider {
         response.status,
         `codex-lb ${response.status}: ${text.slice(0, 500)}`,
         classifyProviderFailure({ status: response.status, body: text.slice(0, 2000) }).class,
+        { providerStatus: response.status },
       );
     }
 
@@ -165,7 +179,11 @@ export class CodexLbProvider implements LlmProvider {
     }
 
     const text = extractCodexLbText(json);
-    if (!text) throw new LlmError(502, 'Empty response from the coach.', 'model');
+    if (!text) {
+      throw new LlmError(502, 'Empty response from the coach.', 'invalid_output', {
+        rule: 'empty',
+      });
+    }
     return { text, modelUsed: json.model ?? this.model };
   }
 

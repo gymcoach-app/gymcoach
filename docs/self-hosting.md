@@ -202,9 +202,10 @@ ingress:
 ```
 
 Then `cloudflared tunnel run gymcoach`, or install the service with
-`cloudflared service install`. Cloudflare's proxy has a 100 second response
-timeout and a 100 MB upload limit on the free plan, both far above what the app
-produces.
+`cloudflared service install`. Cloudflare's proxy has a 100 MB upload limit on
+the free plan, far above what the app produces, and a 100 second response
+timeout, which a slow local model generating a program can exceed (see
+[slow models and timeouts](#slow-models-and-timeouts)).
 
 The four examples above assume the proxy runs on the host. A proxy that runs as
 a container cannot reach `127.0.0.1:3000`, because that address is the proxy
@@ -484,6 +485,9 @@ OPENAI_COMPATIBLE_MODEL=llama3.1
   have asked for (the coach and program generation ask for 8000, the chat
   for 4096). Lower it when the model's context window is small, raise it for
   a reasoning model whose thinking counts against the budget.
+- `OPENAI_COMPATIBLE_TIMEOUT_MS` is optional: how long to wait, in
+  milliseconds, for an answer that is not streamed. See
+  [slow models and timeouts](#slow-models-and-timeouts).
 - A redirect from the server is refused, not followed, so the prompt is never
   re-sent to an address you did not name. Point the base URL at the final
   address.
@@ -521,6 +525,47 @@ avoids the question.
 machine sends your training and health data, and the key if you set one, in
 clear text. Use `http` only for a server on the same host or on a private
 network you trust, and `https` for anything else.
+
+### Slow models and timeouts
+
+Program generation and the weekly debrief wait for the whole answer before the
+model server sends anything back, so a slow local model can take minutes. The
+chat streams its reply, so the wait covers only the time until the server
+starts answering; lowering the value also cuts a chat whose server delays that
+start, for example while it loads the model. Two variables set how long the
+app waits, in milliseconds:
+
+| Variable | Provider | Default | Accepted |
+| --- | --- | --- | --- |
+| `CODEX_LB_TIMEOUT_MS` | `codex-lb` | `120000` (2 minutes) | `1000` to `300000` |
+| `OPENAI_COMPATIBLE_TIMEOUT_MS` | `openai-compatible` | `300000` (5 minutes) | `1000` to `300000` |
+
+A value outside the range, or one that is not a whole number, keeps the default
+and writes one warning to the app log (`[llm] CODEX_LB_TIMEOUT_MS must be...`).
+The ceiling is five minutes because Node's built-in `fetch`, which the app uses,
+stops waiting for an answer after 300 seconds on its own. When the app's own
+wait runs out, the screen says that the provider did not answer in time and,
+while the value is below that ceiling, names the variable to raise. A `504` or
+`408` from a gateway or proxy in front of the model server says so instead:
+raise that gateway's timeout.
+
+The app itself does not cut a long request: `next start` has no route time
+limit (`maxDuration` only applies on Vercel). Whatever sits between the browser
+and the app must wait at least as long as the timeout above, or the browser
+gets a `504` (or Cloudflare's `524`) while the model is still working:
+
+- **nginx**: the example above sets `proxy_read_timeout 300s`, which covers the
+  maximum. Its default is `60s`, so a copy without that line cuts after one
+  minute.
+- **Caddy**: `reverse_proxy` has no response timeout by default.
+- **Traefik**: no response timeout by default
+  (`serversTransport.forwardingTimeouts.responseHeaderTimeout` is `0`); keep it
+  that way or above the app's timeout if you set one.
+- **Cloudflare** (proxied DNS or a tunnel): 100 seconds on the free plan,
+  which cannot be raised there. A program generation that takes longer fails
+  in the browser even though the app keeps waiting. Use a faster model, or
+  reach the instance without Cloudflare's proxy (a VPN, or DNS only) for
+  generation.
 
 What to expect from a small model: the chat works with almost anything. The
 weekly debrief's suggested program changes, program generation and the
@@ -608,13 +653,18 @@ never the provider's answer:
 | --- | --- | --- |
 | `invalid_key` | 401 or 403 | Check the key variable named in the message (`ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`, `OPENAI_COMPATIBLE_API_KEY`, `CODEX_LB_API_KEY`) in `.env`, then restart the app. |
 | `quota` | 429, 402, or "credit balance too low" | Wait and retry, or add credits on the provider account. |
-| `model` | 400, 404, 422, an empty answer, or a generated program that failed validation | Check the model variable named in the message (for example `OPENROUTER_MODEL`), or pick another model. |
+| `model` | 400, 404, 422: the provider rejected the request | Check the model variable named in the message (for example `OPENROUTER_MODEL`), or pick another model. The message shows the provider's HTTP status. |
+| `invalid_output` | an answer that is empty, not JSON, or a generated program that failed validation | Retry, or pick a more capable model. For a program the message names the first field that failed and its rule, for example `workouts.0.exercises.1.restSec` and `min:15`. |
 | `outage` | 5xx, including 529 "overloaded" | Retry later. |
-| `timeout` | nothing in time, or the connection failed | Retry; for a local model server, check that it is running and reachable from the app container. |
+| `timeout` | nothing in time (the app's own timeout, or a 408 or 504 from upstream) | Retry; for a slow model raise the variable named in the message, see [slow models and timeouts](#slow-models-and-timeouts). After a `408` or `504` (the message shows the status), raise the timeout of the gateway or proxy in front of the model server. |
+| `connection` | nothing: the server could not be reached (refused, unknown host, reset) | Check that the model server is running and that its base URL is reachable from the app container. |
 | `truncated` | an answer cut at the output token budget | Raise `OPENROUTER_MAX_TOKENS` or `OPENAI_COMPATIBLE_MAX_TOKENS`. |
 | `not_configured` | nothing: a required setting is missing or refused | Set the variable named in the message. |
 
 The API answers these with `502`, `503` or `504` and a body of the form
 `{ "error": "...", "code": "ai_invalid_key", "variable": "OPENROUTER_API_KEY" }`.
+A rejected request also carries `"providerStatus": 400`, and an answer that
+failed validation `"field"` and `"rule"`. The provider's own error text, the
+key and the prompt never leave the server.
 
 More answers in [docs/faq.md](faq.md).
