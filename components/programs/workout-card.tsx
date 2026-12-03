@@ -25,6 +25,7 @@ import {
   moveExerciseBlock,
   smallestFreeGroup,
   supersetBlocks,
+  WORKOUT_ORDER_SPLITS_SUPERSET_MESSAGE,
   type MoveDirection,
 } from '@/lib/supersets';
 import { dropExerciseBlock } from '@/lib/programs/drag-reorder';
@@ -231,7 +232,17 @@ export function WorkoutCard({ workout, catalog }: Props) {
       if (!res?.ok) {
         setOrderOverride(previousOverride);
         setOrderAnnouncement((previous) => ({ text: '', count: previous.count }));
-        toast.error(t('reorderError'));
+        // The editor never splits a superset itself, so that refusal means
+        // the rows changed elsewhere (a row paired or unpaired in another tab
+        // or by an MCP client).
+        const body = res
+          ? ((await res.json().catch(() => null)) as { error?: unknown } | null)
+          : null;
+        const stale = res?.status === 400 && body?.error === WORKOUT_ORDER_SPLITS_SUPERSET_MESSAGE;
+        toast.error(t(stale ? 'reorderStale' : 'reorderError'));
+        // Reload the rows either way, so the next move starts from what the
+        // server holds instead of failing again until a manual reload.
+        router.refresh();
         return;
       }
       router.refresh();

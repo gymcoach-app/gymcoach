@@ -777,14 +777,16 @@ describe('WorkoutCard drag-and-drop (issue #557)', () => {
         expect(toast.error).toHaveBeenCalledWith('Could not save the new order.'),
       );
       expect(shown()).toEqual(['Bench', 'Squat', 'Running']);
-      expect(refresh).not.toHaveBeenCalled();
+      // The rows are reloaded after a failure (#602), so a stale editor does
+      // not fail every retry.
+      expect(refresh).toHaveBeenCalledTimes(1);
 
       // The row can be dragged again afterwards.
       fetchMock.mockResolvedValue(Response.json({ ok: true }));
       await waitFor(() => expect(grip('Running')).not.toHaveAttribute('aria-disabled'));
       dragTo('Running', middleOf(0) - 10);
       expect(shown()).toEqual(['Running', 'Bench', 'Squat']);
-      await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(refresh).toHaveBeenCalledTimes(2));
     });
 
     it('keeps an earlier saved drop when a later one fails', async () => {

@@ -190,13 +190,47 @@ describe('WorkoutCard reordering (issue #557)', () => {
     await user.click(within(await openMenu(user, 2)).getByRole('menuitem', { name: 'Move up' }));
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Could not save the new order.'));
     expect(shown()).toEqual(['Bench', 'Squat', 'Running']);
-    expect(refresh).not.toHaveBeenCalled();
+    // The rows are reloaded, so a stale editor does not fail every retry.
+    expect(refresh).toHaveBeenCalledTimes(1);
 
     // The row can be moved again afterwards.
     const menu = await openMenu(user, 2);
     expect(within(menu).getByRole('menuitem', { name: 'Move up' })).not.toHaveAttribute(
       'aria-disabled',
     );
+  });
+
+  it('says the session changed elsewhere and reloads it when the server refuses a superset split', async () => {
+    // Another tab or an MCP client paired Bench and Running meanwhile: this
+    // editor's move now splits that pair on the server (#602).
+    fetchMock.mockResolvedValueOnce(
+      Response.json({ error: 'Exercises of a superset must stay together.' }, { status: 400 }),
+    );
+    const user = userEvent.setup({ delay: null });
+    const { rerender } = render(<WorkoutCard workout={workout(three())} catalog={[]} />);
+
+    await user.click(within(await openMenu(user, 2)).getByRole('menuitem', { name: 'Move up' }));
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        'This session changed elsewhere and was reloaded. Try the move again.',
+      ),
+    );
+    expect(toast.error).toHaveBeenCalledTimes(1);
+    expect(shown()).toEqual(['Bench', 'Squat', 'Running']);
+    expect(refresh).toHaveBeenCalledTimes(1);
+
+    // The refreshed rows arrive with the pair; the next move is built from
+    // them, keeps the pair together and is saved.
+    rerender(
+      <WorkoutCard
+        workout={workout([row('Bench', 1, 1), row('Running', 2, 1), row('Squat', 3)])}
+        catalog={[]}
+      />,
+    );
+    expect(shown()).toEqual(['Bench (A1)', 'Running (A2)', 'Squat']);
+    await user.click(within(await openMenu(user, 2)).getByRole('menuitem', { name: 'Move up' }));
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(2));
+    expect(sentOrder(1).ids).toEqual(['pe-squat', 'pe-bench', 'pe-running']);
   });
 
   it('keeps an earlier saved move when a later one fails', async () => {

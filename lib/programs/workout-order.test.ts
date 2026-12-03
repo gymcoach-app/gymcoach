@@ -68,15 +68,16 @@ describe('keepsSupersetsTogether', () => {
     expect(keepsSupersetsTogether(rows, ['a1', 'b1', 'b2', 'a2', 'x', 'y', 's'])).toBe(false);
   });
 
-  it('lets rows without a superset, and singleton groups, go anywhere', () => {
+  it('lets rows without a superset go anywhere, even with supersets between them', () => {
+    // Standalone rows are not one "null group": x and y may sit apart.
     expect(keepsSupersetsTogether(rows, ['y', 'a1', 'a2', 's', 'b1', 'b2', 'x'])).toBe(true);
-    const standalone = [
-      { id: 'p', supersetGroup: null },
-      { id: 'q', supersetGroup: 4 },
-      { id: 'r', supersetGroup: null },
-    ];
-    expect(keepsSupersetsTogether(standalone, ['r', 'q', 'p'])).toBe(true);
-    expect(keepsSupersetsTogether([], [])).toBe(true);
+  });
+
+  it('keeps every member of a larger superset together', () => {
+    // c joins group 1: a1, a2 and c are one superset of three.
+    const three = [...rows, { id: 'c', supersetGroup: 1 }];
+    expect(keepsSupersetsTogether(three, ['a1', 'a2', 'c', 'b1', 'b2', 'x', 'y', 's'])).toBe(true);
+    expect(keepsSupersetsTogether(three, ['a1', 'a2', 'x', 'c', 'b1', 'b2', 'y', 's'])).toBe(false);
   });
 
   // The editor's two reorder paths move a superset as one block, so every

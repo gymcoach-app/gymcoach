@@ -1,5 +1,6 @@
 import { ApiError } from '@/lib/api';
 import { db } from '@/lib/db';
+import { WORKOUT_ORDER_SPLITS_SUPERSET_MESSAGE } from '@/lib/supersets';
 
 // Saving a new order for the exercises of one workout (issue #557, MCP in
 // #602). Shared by PUT /api/workouts/[id]/order (the program editor's move
@@ -17,12 +18,13 @@ import { db } from '@/lib/db';
 // order that splits one is refused. The editor never sends such an order, as
 // it moves a superset as one block (lib/supersets moveExerciseBlock,
 // lib/programs/drag-reorder dropExerciseBlock); the rule is for API and MCP
-// clients that build the list themselves.
+// clients that build the list themselves, and for an editor whose rows are
+// stale (a row paired or unpaired elsewhere): it then reloads.
 
+export { WORKOUT_ORDER_SPLITS_SUPERSET_MESSAGE };
 export const WORKOUT_NOT_FOUND_MESSAGE = 'Session not found.';
 export const WORKOUT_ORDER_MISMATCH_MESSAGE =
   'The exercise list does not match this workout. Reload and retry.';
-export const WORKOUT_ORDER_SPLITS_SUPERSET_MESSAGE = 'Exercises of a superset must stay together.';
 
 export interface WorkoutOrderRow {
   id: string;
@@ -100,9 +102,14 @@ export async function saveWorkoutOrder(
   programExerciseIds: readonly string[],
 ): Promise<void> {
   await db.$transaction(async (tx) => {
-    // Ownership and rows are read inside the transaction, so the check and
-    // the writes see the same rows. Without the ownership probe, an empty
-    // list would pass as a permutation of a foreign workout's (unseen) rows.
+    // Ownership and rows are read inside the transaction, and every write
+    // repeats the workout and owner scope, so a row moved to another workout
+    // or deleted in between fails the write and rolls everything back.
+    // Without the ownership probe, an empty list would pass as a permutation
+    // of a foreign workout's (unseen) rows. This is not a snapshot: under
+    // READ COMMITTED a concurrent supersetGroup change (pairing or unpairing
+    // a row) after the read can still leave a split order stored. That is
+    // harmless, since buildSupersetView regroups a superset on read.
     const workout = await tx.workout.findFirst({
       where: { id: workoutId, program: { userId } },
       select: { id: true },

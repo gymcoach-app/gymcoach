@@ -71,6 +71,8 @@ export const programs = {
     catalogEmpty: 'Le catalogue est vide. Ajoutez d’abord un exercice dans Catalogue.',
     supersetUpdateError: 'Impossible de mettre à jour le superset.',
     reorderError: 'Impossible de sauvegarder le nouvel ordre.',
+    reorderStale:
+      'Cette séance a été modifiée ailleurs et a été rechargée. Refaites le déplacement.',
     reorderAnnouncement: '{name} : position {position} sur {total}.',
     supersetLimit: 'Limite de supersets atteinte pour cette séance.',
     supersetPaired: 'Exercices associés en superset.',
