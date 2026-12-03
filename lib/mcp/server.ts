@@ -21,6 +21,8 @@ import {
   generatedWorkoutSchema,
 } from '@/lib/schemas/program-generation';
 import { programInputSchema } from '@/lib/schemas/program';
+import { workoutOrderInputSchema } from '@/lib/schemas/workout';
+import { saveWorkoutOrder } from '@/lib/programs/workout-order';
 import { gymWeightListSchema } from '@/lib/schemas/gym';
 import { databaseIdSchema } from '@/lib/schemas/gym-equipment';
 import { bodyweightKgSchema } from '@/lib/schemas/bodyweight';
@@ -136,6 +138,7 @@ const MCP_CAPABILITY_GROUPS = {
       'add_program_exercise',
       'update_program_exercise',
       'remove_program_exercise',
+      'reorder_workout_exercises',
       'activate_program',
     ],
   },
@@ -881,6 +884,54 @@ export function createGymCoachMcpServer({ principal, baseUrl }: ServerOptions): 
       if (!current) throw new Error('Program exercise not found.');
       await db.programExercise.delete({ where: { id: programExerciseId } });
       return result({ ok: true, removedExercise: current.exercise.name });
+    }),
+  );
+
+  server.registerTool(
+    'reorder_workout_exercises',
+    {
+      title: 'Reorder workout exercises',
+      description:
+        "Saves a new order for the exercises of one workout after user confirmation. Pass the workout's complete list of program exercise IDs (from get_program), top to bottom: moving one exercise and reordering several are both a full list. Only the positions change; targets, notes, autoregulation and superset membership are kept. A list that is not exactly the workout's exercises (missing, extra or repeated IDs) is refused and nothing is saved. A list that splits a superset is refused too: move a superset's members together, next to each other.",
+      inputSchema: {
+        confirmed: explicitConfirmation,
+        workoutId: z.string().cuid(),
+        programExerciseIds: workoutOrderInputSchema.shape.programExerciseIds.describe(
+          'Every program exercise ID of the workout exactly once, in the new order.',
+        ),
+      },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+    },
+    guardToolHandler(async ({ workoutId, programExerciseIds }) => {
+      requireWrite(principal);
+      const workout = await db.workout.findFirst({
+        where: { id: workoutId, program: { userId: principal.userId } },
+        select: { id: true },
+      });
+      if (!workout) throw new Error('Workout not found.');
+
+      // Same validation and writes as PUT /api/workouts/[id]/order.
+      await saveWorkoutOrder(principal.userId, workoutId, programExerciseIds);
+
+      const rows = await db.programExercise.findMany({
+        where: { workoutId, workout: { program: { userId: principal.userId } } },
+        orderBy: { order: 'asc' },
+        select: { id: true, order: true, exercise: { select: { name: true } } },
+      });
+      return result({
+        ok: true,
+        workoutId,
+        exercises: rows.map((row) => ({
+          programExerciseId: row.id,
+          name: row.exercise.name,
+          position: row.order,
+        })),
+      });
     }),
   );
 

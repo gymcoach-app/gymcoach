@@ -157,7 +157,7 @@ describe('AnthropicProvider', () => {
       [new ApiErrorCtor(429, '429 rate limited'), 'quota'],
       [new ApiErrorCtor(404, '404 model: nope'), 'model'],
       [new ApiErrorCtor(529, '529 Overloaded'), 'outage'],
-      [new ApiErrorCtor(undefined, 'Connection error.'), 'timeout'],
+      [new ApiErrorCtor(undefined, 'Connection error.'), 'connection'],
       [new Error('something unexpected'), 'unknown'],
     ] as const;
     for (const [thrown, failure] of cases) {
@@ -166,7 +166,7 @@ describe('AnthropicProvider', () => {
     }
 
     createMock.mockResolvedValueOnce({ model: 'm', content: [] });
-    await expect(p.complete(request)).rejects.toMatchObject({ failure: 'model' });
+    await expect(p.complete(request)).rejects.toMatchObject({ failure: 'invalid_output' });
 
     delete process.env.ANTHROPIC_API_KEY;
     await expect(new AnthropicProvider().complete(request)).rejects.toMatchObject({

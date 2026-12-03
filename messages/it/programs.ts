@@ -71,6 +71,8 @@ export const programs = {
     catalogEmpty: 'Il catalogo è vuoto. Aggiungi prima un esercizio in Catalogo.',
     supersetUpdateError: 'Impossibile aggiornare la superserie.',
     reorderError: 'Impossibile salvare il nuovo ordine.',
+    reorderStale:
+      'Questa sessione è stata modificata altrove ed è stata ricaricata. Riprova lo spostamento.',
     reorderAnnouncement: '{name}: posizione {position} di {total}.',
     supersetLimit: 'Limite di superserie raggiunto per questa sessione.',
     supersetPaired: 'Esercizi abbinati in superserie.',
@@ -173,6 +175,5 @@ export const programs = {
     adjustedDescription:
       'L’IA ha restituito valori che GymCoach non accetta. Ognuno è stato portato al valore consentito più vicino, mai verso una prescrizione più pesante. Controllali prima di creare il programma.',
     adjustedItem: '{workout} / {exercise} - {field}: {received} → {used}',
-    invalidProgram: 'Il programma dell’IA non ha superato la validazione: {details}',
   },
 } satisfies MessageShape<typeof english>;

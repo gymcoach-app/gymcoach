@@ -179,24 +179,69 @@ describe('WorkoutCard reordering (issue #557)', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  // After a server answer the rows are reloaded, so a stale editor does not
+  // fail every retry; without one (offline) they are not, since a failed
+  // refresh would fall back to a full page reload.
   it.each([
-    ['the server refuses', () => Promise.resolve(Response.json({ error: 'no' }, { status: 400 }))],
-    ['the network fails', () => Promise.reject(new TypeError('offline'))],
-  ])('restores the previous order and shows an error when %s', async (_label, respond) => {
-    fetchMock.mockImplementation(respond);
+    [
+      'the server refuses',
+      () => Promise.resolve(Response.json({ error: 'no' }, { status: 400 })),
+      1,
+    ],
+    ['the network fails', () => Promise.reject(new TypeError('offline')), 0],
+  ])(
+    'restores the previous order and shows an error when %s',
+    async (_label, respond, refreshes) => {
+      fetchMock.mockImplementation(respond);
+      const user = userEvent.setup({ delay: null });
+      render(<WorkoutCard workout={workout(three())} catalog={[]} />);
+
+      await user.click(within(await openMenu(user, 2)).getByRole('menuitem', { name: 'Move up' }));
+      await waitFor(() =>
+        expect(toast.error).toHaveBeenCalledWith('Could not save the new order.'),
+      );
+      expect(shown()).toEqual(['Bench', 'Squat', 'Running']);
+      expect(refresh).toHaveBeenCalledTimes(refreshes);
+
+      // The row can be moved again afterwards.
+      const menu = await openMenu(user, 2);
+      expect(within(menu).getByRole('menuitem', { name: 'Move up' })).not.toHaveAttribute(
+        'aria-disabled',
+      );
+    },
+  );
+
+  it('says the session changed elsewhere and reloads it when the server refuses a superset split', async () => {
+    // Another tab or an MCP client paired Bench and Running meanwhile: this
+    // editor's move now splits that pair on the server (#602).
+    fetchMock.mockResolvedValueOnce(
+      Response.json({ error: 'Exercises of a superset must stay together.' }, { status: 400 }),
+    );
     const user = userEvent.setup({ delay: null });
-    render(<WorkoutCard workout={workout(three())} catalog={[]} />);
+    const { rerender } = render(<WorkoutCard workout={workout(three())} catalog={[]} />);
 
     await user.click(within(await openMenu(user, 2)).getByRole('menuitem', { name: 'Move up' }));
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Could not save the new order.'));
-    expect(shown()).toEqual(['Bench', 'Squat', 'Running']);
-    expect(refresh).not.toHaveBeenCalled();
-
-    // The row can be moved again afterwards.
-    const menu = await openMenu(user, 2);
-    expect(within(menu).getByRole('menuitem', { name: 'Move up' })).not.toHaveAttribute(
-      'aria-disabled',
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        'This session changed elsewhere and was reloaded. Try the move again.',
+      ),
     );
+    expect(toast.error).toHaveBeenCalledTimes(1);
+    expect(shown()).toEqual(['Bench', 'Squat', 'Running']);
+    expect(refresh).toHaveBeenCalledTimes(1);
+
+    // The refreshed rows arrive with the pair; the next move is built from
+    // them, keeps the pair together and is saved.
+    rerender(
+      <WorkoutCard
+        workout={workout([row('Bench', 1, 1), row('Running', 2, 1), row('Squat', 3)])}
+        catalog={[]}
+      />,
+    );
+    expect(shown()).toEqual(['Bench (A1)', 'Running (A2)', 'Squat']);
+    await user.click(within(await openMenu(user, 2)).getByRole('menuitem', { name: 'Move up' }));
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(2));
+    expect(sentOrder(1).ids).toEqual(['pe-squat', 'pe-bench', 'pe-running']);
   });
 
   it('keeps an earlier saved move when a later one fails', async () => {

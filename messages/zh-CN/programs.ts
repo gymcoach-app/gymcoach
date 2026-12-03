@@ -68,6 +68,7 @@ export const programs = {
     catalogEmpty: '动作库为空，请先前往动作库添加动作。',
     supersetUpdateError: '更新超级组失败。',
     reorderError: '保存新顺序失败。',
+    reorderStale: '此训练已在其他地方更改并已重新加载。请重新移动。',
     reorderAnnouncement: '{name} 已移至第 {position} 位，共 {total} 位。',
     supersetLimit: '本次训练的超级组数量已达到上限。',
     supersetPaired: '已将动作组合为超级组。',
@@ -164,6 +165,5 @@ export const programs = {
     adjustedDescription:
       'AI 返回了 GymCoach 不接受的数值。每个数值都已改为最接近的允许值，绝不会调成更重的处方。创建计划前请检查。',
     adjustedItem: '{workout} / {exercise} - {field}: {received} → {used}',
-    invalidProgram: 'AI 生成的计划未通过校验：{details}',
   },
 } satisfies MessageShape<typeof english>;

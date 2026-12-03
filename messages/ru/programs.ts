@@ -71,6 +71,8 @@ export const programs = {
     catalogEmpty: 'Каталог пуст. Сначала добавьте упражнение в разделе «Упражнения».',
     supersetUpdateError: 'Не удалось изменить суперсет.',
     reorderError: 'Не удалось сохранить новый порядок.',
+    reorderStale:
+      'Эта тренировка была изменена в другом месте и перезагружена. Попробуйте переместить ещё раз.',
     reorderAnnouncement: '{name}: позиция {position} из {total}.',
     supersetLimit: 'Достигнут предел суперсетов для этой тренировки.',
     supersetPaired: 'Упражнения объединены в суперсет.',
@@ -172,6 +174,5 @@ export const programs = {
     adjustedDescription:
       'ИИ вернул значения, которые GymCoach не принимает. Каждое заменено ближайшим допустимым значением, но никогда не более тяжёлым назначением. Проверьте их перед созданием программы.',
     adjustedItem: '{workout} / {exercise} - {field}: {received} → {used}',
-    invalidProgram: 'Программа ИИ не прошла проверку: {details}',
   },
 } satisfies MessageShape<typeof english>;

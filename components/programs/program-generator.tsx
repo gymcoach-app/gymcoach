@@ -38,20 +38,6 @@ interface ShownAdjustment extends ProgramAdjustment {
   exerciseName: string;
 }
 
-// Body of a generation refused by the strict schema (code ai_invalid_program).
-interface InvalidProgramBody {
-  code?: unknown;
-  issues?: { path?: unknown; message?: unknown }[];
-}
-
-function invalidProgramDetails(body: InvalidProgramBody): string | null {
-  if (body.code !== 'ai_invalid_program' || !Array.isArray(body.issues)) return null;
-  const parts = body.issues
-    .filter((i) => typeof i.path === 'string' && typeof i.message === 'string')
-    .map((i) => `${i.path as string}: ${i.message as string}`);
-  return parts.length > 0 ? parts.join('; ') : null;
-}
-
 export function ProgramGenerator() {
   const t = useTranslations('programs');
   const common = useTranslations('common');
@@ -87,11 +73,7 @@ export function ProgramGenerator() {
         body: JSON.stringify({ goal }),
       });
       if (!res.ok) {
-        const j = (await res.json().catch(() => ({}))) as { error?: string } & AiErrorFields &
-          InvalidProgramBody;
-        // A program the schema refused names each field and rule (issue #601).
-        const details = invalidProgramDetails(j);
-        if (details) throw new Error(t('generator.invalidProgram', { details }));
+        const j = (await res.json().catch(() => ({}))) as { error?: string } & AiErrorFields;
         // A provider failure carries a stable code: show its translation.
         throw new Error(aiErrorMessage(common, j) ?? j.error ?? `Error ${res.status}`);
       }

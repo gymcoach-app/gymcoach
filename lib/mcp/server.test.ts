@@ -133,6 +133,18 @@ describe('GymCoach MCP server', () => {
       true,
     );
     expect(byName.get('remove_program_exercise')?.annotations?.destructiveHint).toBe(true);
+    // reorder_workout_exercises (issue #602): a confirmed, non-destructive
+    // write that takes the workout's complete order, capped like the REST route.
+    expect(byName.get('reorder_workout_exercises')?.annotations).toMatchObject({
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    });
+    expect(byName.get('reorder_workout_exercises')?.inputSchema).toMatchObject({
+      required: expect.arrayContaining(['confirmed', 'workoutId', 'programExerciseIds']),
+      properties: { programExerciseIds: { type: 'array', maxItems: 200 } },
+    });
 
     const capabilityIndex = await client.callTool({ name: 'get_mcp_capability_index' });
     const capabilityContent = capabilityIndex.content as Array<{ type: string; text?: string }>;
@@ -167,6 +179,7 @@ describe('GymCoach MCP server', () => {
             'add_program_exercise',
             'update_program_exercise',
             'remove_program_exercise',
+            'reorder_workout_exercises',
             'activate_program',
           ],
         },
@@ -186,7 +199,7 @@ describe('GymCoach MCP server', () => {
       ...(group.write ?? []).map((name) => ({ name, write: true })),
     ]);
     const groupedNames = grouped.map((entry) => entry.name);
-    expect(groupedNames).toHaveLength(23);
+    expect(groupedNames).toHaveLength(24);
     // No tool sits in two groups, and none is listed without a group.
     expect(new Set(groupedNames).size).toBe(groupedNames.length);
     expect([...allTools].sort()).toEqual([...groupedNames].sort());

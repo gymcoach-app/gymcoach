@@ -216,11 +216,13 @@ describe('failure side effects', () => {
     expect(res.status).toBe(200);
     const text = await res.text();
     expect(text).toBe(
-      'Hello there\n\n[error:ai_timeout] ' +
-        'The AI provider did not answer in time or could not be reached. Try again.',
+      // A dropped socket is a connection failure, not a timeout (issue #601).
+      'Hello there\n\n[error:ai_connection] ' +
+        'The AI provider could not be reached. Check that the model server is running and that ' +
+        'its address is reachable from the app.',
     );
     expectNothingLeaked(text);
-    expect(String(logged.mock.calls[0]![0])).toContain('class=timeout status=none');
+    expect(String(logged.mock.calls[0]![0])).toContain('class=connection status=none');
     expectNothingLeaked(JSON.stringify(logged.mock.calls));
 
     // The part that did arrive is kept, without the marker.
@@ -273,5 +275,73 @@ describe('failure side effects', () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ parsed: null });
     expect(logged).not.toHaveBeenCalled();
+  });
+});
+
+// Issue #601: a rejected request carries the provider's status, and a program
+// the model got wrong names the field and the rule, so a self-hoster knows
+// what to change. Still nothing of the provider's own text.
+describe.each(routes)('%s when the provider rejects the request', (_name, call) => {
+  it('answers 502 with the model code and the provider status', async () => {
+    const { bench } = await seed();
+    stubProvider(
+      () =>
+        new Response(
+          JSON.stringify({ error: { message: "Cannot determine type of 'item' UPSTREAM-DETAIL" } }),
+          { status: 400 },
+        ),
+    );
+
+    const res = await call(bench.id);
+    const raw = await res.text();
+
+    expect(res.status).toBe(502);
+    expect(JSON.parse(raw)).toEqual({
+      error:
+        'The AI provider rejected the request. Check the model name in OPENROUTER_MODEL, ' +
+        'or pick another model. Provider status: HTTP 400.',
+      code: 'ai_model',
+      variable: 'OPENROUTER_MODEL',
+      providerStatus: 400,
+    });
+    expectNothingLeaked(raw);
+    expect(raw).not.toContain('Cannot determine type');
+    expect(String(logged.mock.calls[0]![0])).toContain('class=model status=400');
+  });
+});
+
+describe('program generation: an answer that fails validation', () => {
+  it('answers 502 with the invalid-output code, the field and the rule', async () => {
+    await seed();
+    const program = {
+      name: 'Plan',
+      phase: 'Hypertrophy',
+      workouts: [{ name: 'Day 1', exercises: 'UPSTREAM-DETAIL' }],
+    };
+    stubProvider(() =>
+      Response.json({
+        choices: [{ message: { role: 'assistant', content: JSON.stringify(program) } }],
+      }),
+    );
+
+    const res = await generateProgram(
+      jsonReq('/api/programs/generate', { goal: 'Hypertrophy, four sessions a week' }),
+    );
+    const raw = await res.text();
+
+    expect(res.status).toBe(502);
+    expect(JSON.parse(raw)).toEqual({
+      error:
+        'The AI model answered, but the answer could not be used (not valid JSON, or values ' +
+        'outside the allowed ranges). Try again, or pick a more capable model. ' +
+        'Invalid field: workouts.0.exercises (rule: type:array).',
+      code: 'ai_invalid_output',
+      field: 'workouts.0.exercises',
+      rule: 'type:array',
+    });
+    expectNothingLeaked(raw);
+    expect(String(logged.mock.calls[0]![0])).toContain(
+      'class=invalid_output status=502 field=workouts.0.exercises rule=type:array',
+    );
   });
 });

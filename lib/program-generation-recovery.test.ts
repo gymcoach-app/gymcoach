@@ -108,89 +108,83 @@ describe('POST /api/programs/generate with a repairable program', () => {
   });
 });
 
+// A program that still fails after the repair answers the invalid_output
+// code of the provider error contract with the first field and rule left
+// (issue #601): the repaired value is never the one named.
+const PROVIDER = { id: 'openai-compatible', apiKeyEnvVar: 'OPENAI_COMPATIBLE_API_KEY' } as const;
+const invalidOutput = (detail: { field?: string; rule: string }) =>
+  describeLlmFailure(new LlmError(502, 'x', 'invalid_output', detail), PROVIDER).body;
+
 describe('POST /api/programs/generate with a program the schema refuses', () => {
-  it('names the field path and the rule of an unknown muscle group', async () => {
+  it('names the field and rule of an unknown muscle group', async () => {
     reply(program({ muscleGroup: 'WINGS' }));
     const res = await generate();
     expect(res.status).toBe(502);
-    const body = (await res.json()) as {
-      code: string;
-      error: string;
-      issues: { path: string; message: string }[];
-    };
-    expect(body.code).toBe('ai_invalid_program');
-    expect(body.issues).toHaveLength(1);
-    expect(body.issues[0]!.path).toBe('workouts.0.exercises.1.muscleGroup');
-    expect(body.issues[0]!.message).toMatch(/Invalid enum value/);
-    expect(body.error).toContain('workouts.0.exercises.1.muscleGroup');
+    const body = (await res.json()) as Record<string, unknown>;
+    expect(body).toEqual(
+      invalidOutput({ field: 'workouts.0.exercises.1.muscleGroup', rule: 'enum' }),
+    );
+    expect(body).toMatchObject({
+      code: 'ai_invalid_output',
+      field: 'workouts.0.exercises.1.muscleGroup',
+      rule: 'enum',
+    });
   });
 
-  it('does not invent a set: targetSets 0 is refused with its path', async () => {
+  it('names the field left after the repair, not the repaired restSec 0', async () => {
+    const draft = program({ muscleGroup: 'WINGS' });
+    draft.workouts[0]!.exercises[0]!.restSec = 0;
+    reply(draft);
+    const res = await generate();
+    expect(res.status).toBe(502);
+    expect(await res.json()).toMatchObject({
+      code: 'ai_invalid_output',
+      field: 'workouts.0.exercises.1.muscleGroup',
+      rule: 'enum',
+    });
+  });
+
+  it('does not invent a set: targetSets 0 is refused with its field and rule', async () => {
     reply(program({ targetSets: 0 }));
     const res = await generate();
     expect(res.status).toBe(502);
-    const body = (await res.json()) as { issues: { path: string }[] };
-    expect(body.issues.map((i) => i.path)).toEqual(['workouts.0.exercises.1.targetSets']);
+    expect(await res.json()).toEqual(
+      invalidOutput({ field: 'workouts.0.exercises.1.targetSets', rule: 'min:1' }),
+    );
   });
 
-  it('caps the issues at 20 and each rule at 200 characters', async () => {
-    const bad = { ...exercise, muscleGroup: 'WINGS' };
-    const many = {
-      name: 'Too many',
-      phase: 'Hypertrophy',
-      workouts: [
-        { name: 'A', exercises: Array.from({ length: 11 }, () => ({ ...bad })) },
-        { name: 'B', exercises: Array.from({ length: 11 }, () => ({ ...bad })) },
-      ],
-    };
-    reply(many);
+  it('does not make a set harder: targetRIR 6 is refused with its field and rule', async () => {
+    reply(program({ targetRIR: 6 }));
     const res = await generate();
     expect(res.status).toBe(502);
-    const body = (await res.json()) as {
-      error: string;
-      issues: { path: string; message: string }[];
-    };
-    expect(body.issues).toHaveLength(20);
-    // The enum rule lists every allowed value: longer than the cap.
-    expect(body.issues.every((i) => i.message.length <= 200)).toBe(true);
-    expect(body.issues[0]!.message).toMatch(/^Invalid enum value/);
-    expect(body.issues[0]!.message).toHaveLength(200);
-    // The text is built from the capped issues only.
-    expect(body.error).toContain('workouts.1.exercises.8.muscleGroup');
-    expect(body.error).not.toContain('workouts.1.exercises.9.muscleGroup');
-    expect(body.error.length).toBeLessThan(20 * 450);
+    expect(await res.json()).toEqual(
+      invalidOutput({ field: 'workouts.0.exercises.1.targetRIR', rule: 'max:5' }),
+    );
   });
 });
 
-// A failure with nothing to point at (no JSON, broken JSON) keeps the provider
-// error answer of issue #571: the translated model code, never the parser's or
-// the model's text.
+// A failure with nothing to point at keeps the answer it has on main: the
+// invalid_output code with the no_json or invalid_json rule, never the
+// parser's or the model's text.
 describe('POST /api/programs/generate with an answer that is not a program', () => {
-  const modelFailure = () =>
-    describeLlmFailure(new LlmError(502, 'x', 'model'), {
-      id: 'openai-compatible',
-      apiKeyEnvVar: 'OPENAI_COMPATIBLE_API_KEY',
-    }).body;
-
-  it('answers the model error code and message when there is no JSON at all', async () => {
+  it('answers the no_json rule when there is no JSON at all', async () => {
     completeMock.mockResolvedValue({ text: 'Sorry, I cannot help.', modelUsed: 'local/model' });
     const res = await generate();
     expect(res.status).toBe(502);
-    const body = (await res.json()) as Record<string, unknown>;
-    expect(body).toEqual(modelFailure());
-    expect(body.code).toBe('ai_model');
-    expect(JSON.stringify(body)).not.toContain('could not be parsed');
+    const raw = await res.text();
+    expect(JSON.parse(raw)).toEqual(invalidOutput({ rule: 'no_json' }));
+    expect(raw).not.toContain('could not be parsed');
   });
 
   it('does not echo the model text of broken JSON', async () => {
     completeMock.mockResolvedValue({
-      text: '{"name": "MODEL-SNIPPET-PLANTED", "workouts": [',
+      text: '{"name": "MODEL-SNIPPET-PLANTED", "workouts": [ }',
       modelUsed: 'local/model',
     });
     const res = await generate();
     expect(res.status).toBe(502);
     const raw = await res.text();
-    expect(JSON.parse(raw)).toEqual(modelFailure());
+    expect(JSON.parse(raw)).toEqual(invalidOutput({ rule: 'invalid_json' }));
     expect(raw).not.toContain('PLANTED');
     expect(raw).not.toContain('Invalid JSON');
   });

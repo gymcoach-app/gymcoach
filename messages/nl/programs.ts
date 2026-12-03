@@ -71,6 +71,8 @@ export const programs = {
     catalogEmpty: 'De catalogus is leeg. Voeg eerst een oefening toe in Catalogus.',
     supersetUpdateError: 'Kon de superset niet bijwerken.',
     reorderError: 'Kon de nieuwe volgorde niet opslaan.',
+    reorderStale:
+      'Deze sessie is elders gewijzigd en opnieuw geladen. Probeer het verplaatsen opnieuw.',
     reorderAnnouncement: '{name} verplaatst naar positie {position} van {total}.',
     supersetLimit: 'Maximum aantal supersets voor deze sessie bereikt.',
     supersetPaired: 'Oefeningen gekoppeld als superset.',
@@ -173,6 +175,5 @@ export const programs = {
     adjustedDescription:
       'De AI gaf waarden die GymCoach niet accepteert. Elke waarde is naar de dichtstbijzijnde toegestane waarde gezet, nooit naar een zwaarder voorschrift. Controleer ze voordat je het programma aanmaakt.',
     adjustedItem: '{workout} / {exercise} - {field}: {received} → {used}',
-    invalidProgram: 'Het AI-programma is niet door de validatie gekomen: {details}',
   },
 } satisfies MessageShape<typeof english>;

@@ -1089,7 +1089,7 @@ export async function callCoach(payload: CoachPayload): Promise<CoachCompletion>
   // block that never closes) is an empty answer, as the providers report one.
   const markdown = stripLeadingReasoning(text);
   if (!markdown.trim()) {
-    throw new LlmError(502, 'Empty response from the coach.');
+    throw new LlmError(502, 'Empty response from the coach.', 'invalid_output', { rule: 'empty' });
   }
 
   return { markdown, modelUsed, promptText: userMessage };

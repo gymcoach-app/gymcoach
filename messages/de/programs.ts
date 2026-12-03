@@ -69,6 +69,8 @@ export const programs = {
     catalogEmpty: 'Der Katalog ist leer. Füge zuerst eine Übung im Katalog hinzu.',
     supersetUpdateError: 'Supersatz konnte nicht aktualisiert werden.',
     reorderError: 'Die neue Reihenfolge konnte nicht gespeichert werden.',
+    reorderStale:
+      'Diese Einheit wurde anderswo geändert und neu geladen. Verschiebe die Übung erneut.',
     reorderAnnouncement: '{name} auf Position {position} von {total} verschoben.',
     supersetLimit: 'Supersatz-Limit für diese Einheit erreicht.',
     supersetPaired: 'Übungen als Supersatz gepaart.',
@@ -169,6 +171,5 @@ export const programs = {
     adjustedDescription:
       'Die KI hat Werte geliefert, die GymCoach nicht akzeptiert. Jeder wurde auf den nächsten erlaubten Wert gesetzt, nie auf eine schwerere Vorgabe. Prüfe sie, bevor du das Programm erstellst.',
     adjustedItem: '{workout} / {exercise} - {field}: {received} → {used}',
-    invalidProgram: 'Das KI-Programm hat die Prüfung nicht bestanden: {details}',
   },
 } satisfies MessageShape<typeof english>;

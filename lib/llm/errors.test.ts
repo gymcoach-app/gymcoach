@@ -11,7 +11,10 @@ import {
   parseStreamError,
 } from './error-codes';
 import {
+  AI_ERROR_DETAIL_MESSAGES,
   AI_ERROR_MESSAGES,
+  AI_ERROR_MESSAGES_WITH_VARIABLE,
+  AI_ERROR_TIMEOUT_UPSTREAM_MESSAGE,
   classifyProviderFailure,
   describeLlmFailure,
   logLlmFailure,
@@ -210,7 +213,7 @@ describe('classifyProviderFailure: provider outage', () => {
   });
 });
 
-describe('classifyProviderFailure: timeout or network error', () => {
+describe('classifyProviderFailure: timeout or connection failure', () => {
   it('Anthropic SDK connection and timeout errors', () => {
     expect(classifyProviderFailure(new Anthropic.APIConnectionTimeoutError())).toEqual({
       class: 'timeout',
@@ -218,28 +221,41 @@ describe('classifyProviderFailure: timeout or network error', () => {
     });
     expect(
       classifyProviderFailure(new Anthropic.APIConnectionError({ cause: fetchFailed('ECONNRESET') })),
-    ).toEqual({ class: 'timeout', status: null });
+    ).toEqual({ class: 'connection', status: null });
   });
 
   it('recognises the SDK connection errors by message when class names are minified', () => {
-    for (const message of ['Connection error.', 'Request timed out.']) {
+    const cases = [
+      ['Connection error.', 'connection'],
+      ['Request timed out.', 'timeout'],
+    ] as const;
+    for (const [message, expected] of cases) {
       const minified = Object.assign(new Error(message), { status: undefined, error: undefined });
       expect(classifyProviderFailure(minified), message).toEqual({
-        class: 'timeout',
+        class: expected,
         status: null,
       });
     }
   });
 
-  it('fetch rejections from undici', () => {
+  it('fetch rejections from undici: a server that cannot be reached', () => {
     for (const code of ['ECONNREFUSED', 'ENOTFOUND', 'UND_ERR_CONNECT_TIMEOUT', 'ETIMEDOUT']) {
+      expect(classifyProviderFailure(fetchFailed(code)), code).toEqual({
+        class: 'connection',
+        status: null,
+      });
+    }
+    // No cause at all: still a failed fetch.
+    expect(classifyProviderFailure(new TypeError('fetch failed')).class).toBe('connection');
+  });
+
+  it('fetch rejections from undici: a server that took too long to answer', () => {
+    for (const code of ['UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT']) {
       expect(classifyProviderFailure(fetchFailed(code)), code).toEqual({
         class: 'timeout',
         status: null,
       });
     }
-    // No cause at all: still a failed fetch.
-    expect(classifyProviderFailure(new TypeError('fetch failed')).class).toBe('timeout');
   });
 
   it('an aborted or timed out fetch', () => {
@@ -368,6 +384,163 @@ describe('describeLlmFailure', () => {
       const key = AI_ERROR_MESSAGE_KEYS[AI_ERROR_CODES[failureClass]];
       expect(AI_ERROR_MESSAGES[failureClass], failureClass).toBe(catalog[key]);
     }
+    expect(AI_ERROR_MESSAGES_WITH_VARIABLE.timeout).toBe(catalog.timeoutWithVariable);
+    expect(AI_ERROR_TIMEOUT_UPSTREAM_MESSAGE).toBe(catalog.timeoutUpstream);
+    for (const [key, text] of Object.entries(AI_ERROR_DETAIL_MESSAGES)) {
+      expect(text, key).toBe(catalog[key as keyof typeof AI_ERROR_DETAIL_MESSAGES]);
+    }
+  });
+});
+
+// Issue #601: each failure a self-hoster can act on has its own code, and the
+// detail that helps (upstream status, field and rule) reaches the client in a
+// checked shape.
+describe('describeLlmFailure: actionable codes (issue #601)', () => {
+  const openrouter = { id: 'openrouter', apiKeyEnvVar: 'OPENROUTER_API_KEY' } as const;
+  const compatible = {
+    id: 'openai-compatible',
+    apiKeyEnvVar: 'OPENAI_COMPATIBLE_BASE_URL',
+  } as const;
+  const codexLb = { id: 'codex-lb', apiKeyEnvVar: 'CODEX_LB_API_KEY' } as const;
+
+  it('a rejected request carries the status the provider answered with', () => {
+    const err = new LlmError(400, `The model server 400: ${SECRET}`, 'model', {
+      providerStatus: 400,
+    });
+    const d = describeLlmFailure(err, compatible);
+    expect(d.httpStatus).toBe(502);
+    expect(d.body).toEqual({
+      error:
+        'The AI provider rejected the request. Check the model name in OPENAI_COMPATIBLE_MODEL, ' +
+        'or pick another model. Provider status: HTTP 400.',
+      code: 'ai_model',
+      variable: 'OPENAI_COMPATIBLE_MODEL',
+      providerStatus: 400,
+    });
+    expect(JSON.stringify(d)).not.toContain(SECRET);
+  });
+
+  it('takes the status of an unwrapped SDK error, never the status the app picked', () => {
+    const sdk = anthropicHttpError(404, 'not_found_error', 'model: nope');
+    const anthropic = { id: 'anthropic', apiKeyEnvVar: 'ANTHROPIC_API_KEY' } as const;
+    expect(describeLlmFailure(sdk, anthropic).body.providerStatus).toBe(404);
+    // An LlmError's own status (502 for a failed fetch, 504 for our timeout)
+    // is not the provider's answer, so it is not shown as one.
+    const ours = new LlmError(504, 'codex-lb timed out after 120s.', 'timeout');
+    expect(describeLlmFailure(ours, codexLb).body).not.toHaveProperty('providerStatus');
+  });
+
+  it('the app\'s own timer, below the ceiling, names the variable to raise', () => {
+    const err = new LlmError(504, 'timed out', 'timeout', { raisableTimeout: true });
+    const codex = describeLlmFailure(err, codexLb);
+    expect(codex).toMatchObject({ code: 'ai_timeout', httpStatus: 504, variable: 'CODEX_LB_TIMEOUT_MS' });
+    expect(codex.message).toBe(
+      'The AI provider did not answer in time. Try again; a slow model may need a longer ' +
+        'timeout: raise CODEX_LB_TIMEOUT_MS (milliseconds).',
+    );
+    expect(describeLlmFailure(err, compatible).variable).toBe('OPENAI_COMPATIBLE_TIMEOUT_MS');
+    // OpenRouter has no timeout setting: the plain message, not the generic one.
+    const plain = describeLlmFailure(err, openrouter);
+    expect(plain.body).toEqual({ error: AI_ERROR_MESSAGES.timeout, code: 'ai_timeout' });
+    // The flag never reaches the client.
+    expect(JSON.stringify(codex.body)).not.toContain('raisable');
+  });
+
+  it('a timer already at the 300 s ceiling names no variable', () => {
+    const err = new LlmError(504, 'timed out', 'timeout', { raisableTimeout: false });
+    for (const provider of [codexLb, compatible]) {
+      expect(describeLlmFailure(err, provider).body).toEqual({
+        error: AI_ERROR_MESSAGES.timeout,
+        code: 'ai_timeout',
+      });
+    }
+    // Nor does an untagged timeout.
+    expect(describeLlmFailure(new LlmError(504, 'x', 'timeout'), codexLb).variable).toBeNull();
+  });
+
+  it('an upstream 504 or 408 points at the gateway, not at the app\'s variable', () => {
+    for (const providerStatus of [504, 408]) {
+      const err = new LlmError(providerStatus, 'Gateway Timeout', 'timeout', { providerStatus });
+      for (const provider of [codexLb, compatible, openrouter]) {
+        const d = describeLlmFailure(err, provider);
+        expect(d.variable).toBeNull();
+        expect(d.body).toEqual({
+          error: `${AI_ERROR_TIMEOUT_UPSTREAM_MESSAGE} Provider status: HTTP ${providerStatus}.`,
+          code: 'ai_timeout',
+          providerStatus,
+        });
+      }
+    }
+    // The same from an SDK error that was never wrapped.
+    const sdk = anthropicHttpError(504, 'api_error', 'upstream timed out');
+    const anthropic = { id: 'anthropic', apiKeyEnvVar: 'ANTHROPIC_API_KEY' } as const;
+    expect(describeLlmFailure(sdk, anthropic).message).toContain(AI_ERROR_TIMEOUT_UPSTREAM_MESSAGE);
+  });
+
+  it('a body timeout in the middle of a stream names no variable in the chat marker', () => {
+    const d = describeLlmFailure(fetchFailed('UND_ERR_BODY_TIMEOUT'), compatible);
+    expect(d).toMatchObject({ class: 'timeout', variable: null });
+    const marker = formatStreamError(d.code, d.variable, d.message);
+    expect(marker).toBe(`\n\n[error:ai_timeout] ${AI_ERROR_MESSAGES.timeout}`);
+    expect(parseStreamError(`Half${marker}`)).toMatchObject({ code: 'ai_timeout', variable: null });
+  });
+
+  it('a server that cannot be reached is a connection failure, apart from a timeout', () => {
+    const d = describeLlmFailure(fetchFailed('ECONNREFUSED'), compatible);
+    expect(d).toMatchObject({ class: 'connection', code: 'ai_connection', httpStatus: 502 });
+    expect(d.body).toEqual({ error: AI_ERROR_MESSAGES.connection, code: 'ai_connection' });
+  });
+
+  it('an answer that failed validation carries the field and the rule', () => {
+    const err = new LlmError(502, 'The generated program could not be parsed: ...', 'invalid_output', {
+      field: 'workouts.0.exercises.1.restSec',
+      rule: 'min:15',
+    });
+    const d = describeLlmFailure(err, compatible);
+    expect(d.httpStatus).toBe(502);
+    expect(d.body).toEqual({
+      error: `${AI_ERROR_MESSAGES.invalid_output} Invalid field: workouts.0.exercises.1.restSec (rule: min:15).`,
+      code: 'ai_invalid_output',
+      field: 'workouts.0.exercises.1.restSec',
+      rule: 'min:15',
+    });
+    const noJson = describeLlmFailure(
+      new LlmError(502, 'x', 'invalid_output', { rule: 'no_json' }),
+      compatible,
+    );
+    expect(noJson.body).toEqual({
+      error: `${AI_ERROR_MESSAGES.invalid_output} Rule: no_json.`,
+      code: 'ai_invalid_output',
+      rule: 'no_json',
+    });
+  });
+
+  it('drops a detail that does not have its strict shape', () => {
+    const err = new LlmError(502, 'x', 'invalid_output', {
+      field: `restSec ${SECRET}`,
+      rule: 'min:15',
+      providerStatus: 400,
+    });
+    const d = describeLlmFailure(err, compatible);
+    // The field is refused, the rule kept; a status is not shown for an answer.
+    expect(d.body).toEqual({
+      error: `${AI_ERROR_MESSAGES.invalid_output} Rule: min:15.`,
+      code: 'ai_invalid_output',
+      rule: 'min:15',
+    });
+    const badRule = describeLlmFailure(
+      new LlmError(502, 'x', 'invalid_output', { field: 'name', rule: '<b>x</b>' }),
+      compatible,
+    );
+    expect(badRule.body).toEqual({
+      error: AI_ERROR_MESSAGES.invalid_output,
+      code: 'ai_invalid_output',
+    });
+    const badStatus = describeLlmFailure(
+      new LlmError(400, 'x', 'model', { providerStatus: 4000 }),
+      compatible,
+    );
+    expect(badStatus.body).not.toHaveProperty('providerStatus');
   });
 });
 
@@ -383,6 +556,19 @@ describe('logLlmFailure', () => {
     logLlmFailure('coach debrief', provider, describeLlmFailure(err, provider));
     expect(spy.mock.calls).toEqual([
       ['[llm] coach debrief: provider call failed (provider=openrouter class=invalid_key status=401)'],
+    ]);
+  });
+
+  it('adds the field and the rule of an invalid answer', () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const err = new LlmError(502, 'x', 'invalid_output', { field: 'name', rule: 'required' });
+    const provider = { id: 'codex-lb', apiKeyEnvVar: 'CODEX_LB_API_KEY' } as const;
+    logLlmFailure('program generation', provider, describeLlmFailure(err, provider));
+    expect(spy.mock.calls).toEqual([
+      [
+        '[llm] program generation: provider call failed ' +
+          '(provider=codex-lb class=invalid_output status=502 field=name rule=required)',
+      ],
     ]);
   });
 });

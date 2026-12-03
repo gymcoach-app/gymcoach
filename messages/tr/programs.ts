@@ -71,6 +71,8 @@ export const programs = {
     catalogEmpty: 'Katalog boş. Önce Katalog bölümünden bir egzersiz ekle.',
     supersetUpdateError: 'Süperset güncellenemedi.',
     reorderError: 'Yeni sıra kaydedilemedi.',
+    reorderStale:
+      'Bu seans başka bir yerde değiştirildi ve yeniden yüklendi. Taşımayı tekrar deneyin.',
     reorderAnnouncement: '{name}, {position}/{total} sırasına taşındı.',
     supersetLimit: 'Bu seans için süperset sınırına ulaşıldı.',
     supersetPaired: 'Egzersizler süperset olarak eşlendi.',
@@ -171,6 +173,5 @@ export const programs = {
     adjustedDescription:
       'Yapay zeka, GymCoach’un kabul etmediği değerler döndürdü. Her biri izin verilen en yakın değere çekildi, asla daha ağır bir reçeteye değil. Programı oluşturmadan önce bunları kontrol edin.',
     adjustedItem: '{workout} / {exercise} - {field}: {received} → {used}',
-    invalidProgram: 'Yapay zeka programı doğrulamadan geçemedi: {details}',
   },
 } satisfies MessageShape<typeof english>;

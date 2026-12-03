@@ -57,7 +57,9 @@ export class AnthropicProvider implements LlmProvider {
         .join('')
         .trim();
       if (!text) {
-        throw new LlmError(502, 'Empty response from the coach.', 'model');
+        throw new LlmError(502, 'Empty response from the coach.', 'invalid_output', {
+          rule: 'empty',
+        });
       }
       return { text, modelUsed: response.model ?? this.model };
     } catch (err) {
@@ -67,6 +69,7 @@ export class AnthropicProvider implements LlmProvider {
           err.status ?? 502,
           `Anthropic: ${err.message}`,
           classifyProviderFailure(err).class,
+          { providerStatus: err.status },
         );
       }
       throw new LlmError(
@@ -111,6 +114,7 @@ export class AnthropicProvider implements LlmProvider {
           err.status ?? 502,
           `Anthropic: ${err.message}`,
           classifyProviderFailure(err).class,
+          { providerStatus: err.status },
         );
       }
       throw new LlmError(

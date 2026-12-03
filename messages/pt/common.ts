@@ -107,14 +107,25 @@ export const common = {
     quota:
       'O provedor de IA recusou a solicitação: limite de uso atingido ou créditos esgotados. Aguarde um momento e tente novamente, ou verifique os créditos da sua conta no provedor.',
     model:
-      'O modelo de IA recusou a solicitação ou devolveu uma resposta que não pôde ser usada. Verifique o nome do modelo em {variable} ou escolha outro modelo.',
+      'O provedor de IA recusou a solicitação. Verifique o nome do modelo em {variable} ou escolha outro modelo.',
+    invalidOutput:
+      'O modelo de IA respondeu, mas a resposta não pôde ser usada (JSON inválido ou valores fora dos intervalos permitidos). Tente novamente ou escolha um modelo mais capaz.',
     outage: 'O provedor de IA está indisponível no momento. Tente novamente mais tarde.',
-    timeout: 'O provedor de IA não respondeu a tempo ou não pôde ser alcançado. Tente novamente.',
+    timeout: 'O provedor de IA não respondeu a tempo. Tente novamente.',
+    timeoutWithVariable:
+      'O provedor de IA não respondeu a tempo. Tente novamente; um modelo lento pode precisar de mais tempo: aumente {variable} (milissegundos).',
+    timeoutUpstream:
+      'Um gateway ou proxy na frente do modelo de IA desistiu de esperar a resposta. Tente novamente ou aumente o tempo limite desse gateway ou do servidor do modelo.',
+    connection:
+      'Não foi possível contatar o provedor de IA. Verifique se o servidor do modelo está em execução e se o endereço dele é acessível pelo app.',
     truncated:
       'A resposta da IA foi cortada: o modelo ficou sem tokens de saída. Aumente {variable} ou tente novamente.',
     notConfigured:
       'O provedor de IA não está configurado corretamente. Verifique {variable} no seu .env e reinicie.',
     unknown:
       'A solicitação à IA falhou. Tente novamente; se continuar falhando, verifique o log do servidor.',
+    detailStatus: 'Status do provedor: HTTP {status}.',
+    detailField: 'Campo inválido: {field} (regra: {rule}).',
+    detailRule: 'Regra: {rule}.',
   },
 } satisfies MessageShape<typeof english>;

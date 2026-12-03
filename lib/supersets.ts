@@ -19,6 +19,12 @@ export interface SupersetItem {
 export const MIN_SUPERSET_GROUP = 1;
 export const MAX_SUPERSET_GROUP = 9;
 
+// The order endpoint's refusal of an order that splits a superset (#602,
+// lib/programs/workout-order.ts). Kept here, in a client-safe module, so the
+// editor can recognise it: its own moves never split a superset, so this
+// answer means the rows changed elsewhere.
+export const WORKOUT_ORDER_SPLITS_SUPERSET_MESSAGE = 'Exercises of a superset must stay together.';
+
 export interface SupersetView<T extends SupersetItem> {
   // Items sorted by `order`, except that members of a real superset group
   // (>= 2 members) are pulled together at the first member's position,

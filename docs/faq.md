@@ -289,7 +289,10 @@ generation and the free-text set parser need a capable one, because they ask for
 strict JSON that is validated before it is applied. Raise the server's context
 length first (for Ollama, `OLLAMA_CONTEXT_LENGTH`, for example 16384): the
 default is often too small for the coach's prompt, which is then cut without an
-error. The current prebuilt compose
+error. A slow model may need longer than the default wait for program
+generation: raise `OPENAI_COMPATIBLE_TIMEOUT_MS` or `CODEX_LB_TIMEOUT_MS`, and
+the timeout of any reverse proxy in front of the app (see
+[slow models and timeouts](self-hosting.md#slow-models-and-timeouts)). The current prebuilt compose
 file already maps `host.docker.internal` and forwards these variables; an older
 copy may need both added, see
 [a local model](self-hosting.md#run-the-coach-on-a-local-model). The `demo`

@@ -1,29 +1,20 @@
 import { db } from '@/lib/db';
-import { getLlmProvider, LlmError } from '@/lib/llm';
+import { getLlmProvider, LlmError, type LlmErrorDetail } from '@/lib/llm';
+import { detailOfIssue } from '@/lib/llm/output-detail';
 import { PROGRAM_GEN_SYSTEM_PROMPT } from '@/lib/prompts/program-system-prompt';
 import {
+  extractJsonObject,
+  generatedProgramSchema,
   parseGeneratedProgram,
   type GeneratedProgram,
   type GeneratedWorkout,
-  type ProgramValidationIssue,
 } from '@/lib/schemas/program-generation';
-import type { ProgramAdjustment } from '@/lib/schemas/program-generation-normalize';
+import {
+  normalizeGeneratedProgram,
+  type ProgramAdjustment,
+} from '@/lib/schemas/program-generation-normalize';
 import { defaultIntraSetConfig } from '@/lib/intra-set-autoregulation';
 import type { Prisma } from '@/lib/prisma-client';
-
-// The model answered, but its program failed the strict schema even after the
-// bounded repair (issue #601). Still an LlmError (502, class 'model') for the
-// callers that only know that type; `issues` names each field path and rule so
-// the route can say what was wrong instead of a bare 502.
-export class GeneratedProgramInvalidError extends LlmError {
-  constructor(
-    message: string,
-    public readonly issues: ProgramValidationIssue[],
-  ) {
-    super(502, message, 'model');
-    this.name = 'GeneratedProgramInvalidError';
-  }
-}
 
 export interface GeneratedProgramDraft {
   program: GeneratedProgram;
@@ -83,12 +74,33 @@ export async function generateProgramDraft(
 
   const parsed = parseGeneratedProgram(text);
   if (!parsed.ok) {
-    throw new GeneratedProgramInvalidError(
+    throw new LlmError(
+      502,
       `The generated program could not be parsed: ${parsed.error}`,
-      parsed.issues,
+      'invalid_output',
+      generatedProgramFailureDetail(text),
     );
   }
   return { program: parsed.program, adjustments: parsed.adjustments };
+}
+
+// Which part of a rejected program draft failed, for the error the user sees
+// (issue #601): no JSON at all, JSON that does not parse, or the first field
+// that broke the schema with its rule ("workouts.0.exercises.1.restSec",
+// "min:15"). Only reached after parseGeneratedProgram refused the text. The
+// schema runs on the repaired values, as in parseGeneratedProgram, so the
+// field named is one the bounded repair could not fix (issue #601 slice 2).
+export function generatedProgramFailureDetail(text: string): LlmErrorDetail {
+  const json = extractJsonObject(text);
+  if (!json) return { rule: 'no_json' };
+  let raw: unknown;
+  try {
+    raw = JSON.parse(json);
+  } catch {
+    return { rule: 'invalid_json' };
+  }
+  const result = generatedProgramSchema.safeParse(normalizeGeneratedProgram(raw).value);
+  return result.success ? { rule: 'invalid' } : detailOfIssue(result.error.issues[0]);
 }
 
 // Persists a (possibly user-edited) generated program in a single transaction.

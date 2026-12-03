@@ -103,13 +103,24 @@ export const common = {
     quota:
       'The AI provider refused the request: rate limit reached or credits used up. Wait a moment and retry, or check the credits of your provider account.',
     model:
-      'The AI model rejected the request or returned an answer that could not be used. Check the model name in {variable}, or pick another model.',
+      'The AI provider rejected the request. Check the model name in {variable}, or pick another model.',
+    invalidOutput:
+      'The AI model answered, but the answer could not be used (not valid JSON, or values outside the allowed ranges). Try again, or pick a more capable model.',
     outage: 'The AI provider is unavailable right now. Try again later.',
-    timeout: 'The AI provider did not answer in time or could not be reached. Try again.',
+    timeout: 'The AI provider did not answer in time. Try again.',
+    timeoutWithVariable:
+      'The AI provider did not answer in time. Try again; a slow model may need a longer timeout: raise {variable} (milliseconds).',
+    timeoutUpstream:
+      'A gateway or proxy in front of the AI model gave up waiting for the answer. Try again, or raise the timeout of that gateway or of the model server.',
+    connection:
+      'The AI provider could not be reached. Check that the model server is running and that its address is reachable from the app.',
     truncated:
       'The AI answer was cut off: the model ran out of output tokens. Raise {variable} or try again.',
     notConfigured:
       'The AI provider is not configured correctly. Check {variable} in your .env and restart.',
     unknown: 'The AI request failed. Try again; if it keeps failing, check the server log.',
+    detailStatus: 'Provider status: HTTP {status}.',
+    detailField: 'Invalid field: {field} (rule: {rule}).',
+    detailRule: 'Rule: {rule}.',
   },
 };

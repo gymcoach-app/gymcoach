@@ -141,11 +141,62 @@ describe('ProgramGenerator provider failure', () => {
     );
     expect(
       await screen.findByText(
-        'The AI model rejected the request or returned an answer that could not be used. ' +
+        'The AI provider rejected the request. ' +
           'Check the model name in OPENROUTER_MODEL, or pick another model.',
       ),
     ).toBeTruthy();
     expect(screen.queryByText('server English text')).toBeNull();
+  });
+
+  it('adds the provider status of a rejected request (issue #601)', async () => {
+    generateWith(
+      {
+        error: 'server English text',
+        code: 'ai_model',
+        variable: 'OPENAI_COMPATIBLE_MODEL',
+        providerStatus: 400,
+      },
+      502,
+    );
+    expect(
+      await screen.findByText(
+        'The AI provider rejected the request. Check the model name in OPENAI_COMPATIBLE_MODEL, ' +
+          'or pick another model. Provider status: HTTP 400.',
+      ),
+    ).toBeTruthy();
+  });
+
+  it('names the field and the rule of a program that failed validation (issue #601)', async () => {
+    generateWith(
+      {
+        error: 'server English text',
+        code: 'ai_invalid_output',
+        // restSec 0 is now repaired; 0 sets is a value the repair refuses.
+        field: 'workouts.0.exercises.1.targetSets',
+        rule: 'min:1',
+      },
+      502,
+    );
+    expect(
+      await screen.findByText(
+        'The AI model answered, but the answer could not be used (not valid JSON, or values ' +
+          'outside the allowed ranges). Try again, or pick a more capable model. ' +
+          'Invalid field: workouts.0.exercises.1.targetSets (rule: min:1).',
+      ),
+    ).toBeTruthy();
+  });
+
+  it('names the timeout variable to raise for a slow model (issue #601)', async () => {
+    generateWith(
+      { error: 'server English text', code: 'ai_timeout', variable: 'CODEX_LB_TIMEOUT_MS' },
+      504,
+    );
+    expect(
+      await screen.findByText(
+        'The AI provider did not answer in time. Try again; a slow model may need a longer ' +
+          'timeout: raise CODEX_LB_TIMEOUT_MS (milliseconds).',
+      ),
+    ).toBeTruthy();
   });
 
   it('still shows the server message of an error without a code', async () => {
@@ -154,8 +205,7 @@ describe('ProgramGenerator provider failure', () => {
   });
 });
 
-// Issue #601: values the server moved into range are listed above the draft,
-// and a program the schema refused names the field and the rule.
+// Issue #601: values the server moved into range are listed above the draft.
 describe('ProgramGenerator generation recovery', () => {
   function generateWith(body: unknown, status = 200) {
     vi.stubGlobal(
@@ -208,28 +258,6 @@ describe('ProgramGenerator generation recovery', () => {
     generateWith({ program, adjustments: [] });
     await screen.findByText('Review and edit');
     expect(screen.queryByRole('status')).toBeNull();
-  });
-
-  it('shows the field path and rule of a refused program', async () => {
-    generateWith(
-      {
-        error: 'The generated program could not be parsed: ...',
-        code: 'ai_invalid_program',
-        issues: [
-          {
-            path: 'workouts.0.exercises.1.muscleGroup',
-            message: "Invalid enum value. Expected 'CHEST', received 'WINGS'",
-          },
-        ],
-      },
-      502,
-    );
-    expect(
-      await screen.findByText(
-        'The AI program did not pass validation: workouts.0.exercises.1.muscleGroup: ' +
-          "Invalid enum value. Expected 'CHEST', received 'WINGS'",
-      ),
-    ).toBeTruthy();
   });
 
   it('caps the goal field at 5000 characters', () => {
