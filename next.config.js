@@ -12,7 +12,7 @@ const withPWA = require('@ducanh2912/next-pwa').default({
   register: true,
   // Disabled in dev to avoid aggressive caching during hot-reload.
   disable: process.env.NODE_ENV === 'development',
-  // Exercise images (about 12 MB) are cached when viewed, not at install.
+  // Exercise images (about 10.9 MB) are cached when viewed, not at install.
   publicExcludes: PUBLIC_PRECACHE_EXCLUDES,
   workboxOptions: {
     skipWaiting: true,

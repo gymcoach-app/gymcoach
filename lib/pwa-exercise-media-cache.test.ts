@@ -3,13 +3,13 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-// Exercise images (public/exercise-media, about 10 MB) are no longer
-// precached at install: the service worker keeps each one the first time it is
+// Exercise images (public/exercise-media, about 10.9 MB) are no longer
+// precached at install (precache about 13.6 MB before, 2.6 MB after): the service worker keeps each one the first time it is
 // shown (CacheFirst), so the app shell installs light and a seen image still
 // works offline.
 
 const require = createRequire(import.meta.url);
-type Matcher = (context: { url: URL }) => boolean;
+type Matcher = (context: { url: URL; sameOrigin: boolean }) => boolean;
 const { isExerciseMedia, PUBLIC_PRECACHE_EXCLUDES, EXERCISE_MEDIA_CACHE } =
   require('./pwa-runtime-caching.cjs') as {
     isExerciseMedia: Matcher;
@@ -26,7 +26,7 @@ const { isExerciseMedia, PUBLIC_PRECACHE_EXCLUDES, EXERCISE_MEDIA_CACHE } =
   };
 
 const ORIGIN = 'https://gym.example';
-const at = (href: string) => ({ url: new URL(ORIGIN + href) });
+const at = (href: string) => ({ url: new URL(ORIGIN + href), sameOrigin: true });
 const ROOT = path.join(__dirname, '..');
 
 describe('isExerciseMedia (service worker `exercise-media` cache)', () => {
@@ -50,6 +50,17 @@ describe('isExerciseMedia (service worker `exercise-media` cache)', () => {
     expect(matches(at('/exercise-media-help'))).toBe(false);
     expect(matches(at('/api/exercise-media/free-exercise-db/x/0.jpg'))).toBe(false);
     expect(matches(at('/exercises/abc'))).toBe(false);
+    // Another origin, even on the same path.
+    expect(
+      matches({
+        url: new URL('https://cdn.example/exercise-media/free-exercise-db/Barbell_Squat/0.jpg'),
+        sameOrigin: false,
+      }),
+    ).toBe(false);
+    // An optimizer source that climbs out of the folder or names another host.
+    expect(matches(at('/_next/image?url=/exercise-media/../api/x&w=96&q=75'))).toBe(false);
+    expect(matches(at('/_next/image?url=%2Fexercise-media%2F..%2Fapi%2Fx&w=96&q=75'))).toBe(false);
+    expect(matches(at('/_next/image?url=/exercise-media//evil.example/x.jpg&w=96'))).toBe(false);
   });
 });
 

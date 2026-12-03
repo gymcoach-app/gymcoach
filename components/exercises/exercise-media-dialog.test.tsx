@@ -37,14 +37,19 @@ describe('ExerciseMediaDialog', () => {
       user.click(screen.getByRole('button', { name: 'View technique for Barbell bench press' }));
 
     await open();
+    // The live region is there before anything fails, and stays the same node.
+    const status = screen.getByRole('status');
+    expect(status).toBeEmptyDOMElement();
     fireEvent.error(screen.getByAltText('Barbell bench press starting position'));
 
     expect(screen.queryByAltText('Barbell bench press starting position')).not.toBeInTheDocument();
-    expect(screen.getByRole('status')).toHaveTextContent(/could not load/i);
+    expect(screen.getByRole('status')).toBe(status);
+    expect(status).toHaveTextContent(/could not load/i);
     // The other frame is untouched; the controls still work.
     expect(screen.getByAltText('Barbell bench press finishing position')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Show finishing position' }));
-    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).toBe(status);
+    expect(status).toBeEmptyDOMElement();
 
     await user.keyboard('{Escape}');
     await open();

@@ -146,15 +146,16 @@ export function ExerciseMediaDialog({
                   />
                 ),
               )}
-              {brokenFrames.has(media.frames[frame]!) && (
-                <div
-                  role="status"
-                  className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-muted p-6 text-center text-sm text-muted-foreground"
-                >
-                  <ImageOff className="size-6" aria-hidden />
-                  <p>{t('unavailable')}</p>
-                </div>
-              )}
+              {/* The live region stays mounted while the frames alternate;
+                  only its content changes. */}
+              <div role="status">
+                {brokenFrames.has(media.frames[frame]!) && (
+                  <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-muted p-6 text-center text-sm text-muted-foreground">
+                    <ImageOff className="size-6" aria-hidden />
+                    <p>{t('unavailable')}</p>
+                  </div>
+                )}
+              </div>
               <Badge className="absolute bottom-2 left-2">
                 {t(frame === 0 ? 'start' : 'finish')}
               </Badge>

@@ -72,6 +72,13 @@ export function SessionExerciseStrip({
   // worker has not kept yet) show the initials instead of a broken image.
   const [brokenImages, setBrokenImages] = useState<ReadonlySet<string>>(() => new Set());
 
+  // Back online: try the failed thumbnails again.
+  useEffect(() => {
+    const retry = () => setBrokenImages((current) => (current.size === 0 ? current : new Set()));
+    window.addEventListener('online', retry);
+    return () => window.removeEventListener('online', retry);
+  }, []);
+
   useEffect(() => {
     currentRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
   }, [currentIndex]);
