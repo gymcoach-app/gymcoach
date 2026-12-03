@@ -11,4 +11,4 @@ are precached as before. On an existing install, the update drops the
 precached images: each one works offline again only after it has been viewed
 online once. Offline, an image never viewed shows a short notice
 in the technique dialog, and the catalog and workout thumbnails fall back to
-their no-image look instead of a broken image (#605).
+their no-image look instead of a broken image (#606).
