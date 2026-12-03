@@ -60,6 +60,8 @@ export const exercises = {
     missing:
       'Er is nog geen gecontroleerd lokaal beeldmateriaal gekoppeld aan deze eigen oefening.',
     searchCommons: 'Zoeken op Wikimedia Commons',
+    unavailable:
+      'Deze afbeelding kon niet worden geladen. Afbeeldingen die je al online hebt bekeken, blijven offline beschikbaar.',
   },
   detail: {
     back: 'Terug naar oefeningen',

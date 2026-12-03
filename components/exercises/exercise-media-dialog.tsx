@@ -3,7 +3,16 @@
 import { useEffect, useState } from 'react';
 import Image from 'next/image';
 import { useTranslations } from 'next-intl';
-import { CirclePlay, ExternalLink, Pause, Play, SkipBack, SkipForward, Wrench } from 'lucide-react';
+import {
+  CirclePlay,
+  ExternalLink,
+  ImageOff,
+  Pause,
+  Play,
+  SkipBack,
+  SkipForward,
+  Wrench,
+} from 'lucide-react';
 import type { EquipmentType } from '@/lib/prisma-client';
 import { getExerciseMedia } from '@/lib/exercise-media';
 import { equipmentTypeMessageKeys } from '@/i18n/enum-keys';
@@ -37,6 +46,12 @@ export function ExerciseMediaDialog({
   const [open, setOpen] = useState(false);
   const [playing, setPlaying] = useState(true);
   const [frame, setFrame] = useState(0);
+  // Frames that failed to load. The service worker keeps an exercise image
+  // only once it has been shown, so offline a never-seen image fails: the
+  // thumbnail then looks like the no-media one and the dialog says why.
+  const [brokenFrames, setBrokenFrames] = useState<ReadonlySet<string>>(() => new Set());
+  const markBroken = (source: string) =>
+    setBrokenFrames((current) => (current.has(source) ? current : new Set(current).add(source)));
 
   useEffect(() => {
     if (!open || !playing || !media) return;
@@ -49,6 +64,8 @@ export function ExerciseMediaDialog({
     if (value) {
       setFrame(0);
       setPlaying(true);
+      // Try again: the connection may be back.
+      setBrokenFrames(new Set());
     }
   }
 
@@ -72,7 +89,7 @@ export function ExerciseMediaDialog({
             aria-label={t('open', { name: displayName })}
             title={t('button')}
           >
-            {media ? (
+            {media && !brokenFrames.has(media.frames[0]) ? (
               <>
                 <Image
                   src={media.frames[0]}
@@ -81,6 +98,7 @@ export function ExerciseMediaDialog({
                   unoptimized
                   sizes="64px"
                   className="object-cover"
+                  onError={() => markBroken(media.frames[0])}
                 />
                 <span className="absolute bottom-0.5 right-0.5 rounded-full bg-background/80 p-0.5">
                   <CirclePlay className="size-4" />
@@ -112,19 +130,31 @@ export function ExerciseMediaDialog({
         {media ? (
           <div className="space-y-4">
             <div className="relative aspect-[3/2] overflow-hidden rounded-md border bg-black">
-              {media.frames.map((source, index) => (
-                <Image
-                  key={source}
-                  src={source}
-                  alt={t(index === 0 ? 'startAlt' : 'finishAlt', { name: displayName })}
-                  fill
-                  unoptimized
-                  sizes="(max-width: 640px) 90vw, 560px"
-                  className={`object-contain transition-opacity duration-300 ${
-                    frame === index ? 'opacity-100' : 'opacity-0'
-                  }`}
-                />
-              ))}
+              {media.frames.map((source, index) =>
+                brokenFrames.has(source) ? null : (
+                  <Image
+                    key={source}
+                    src={source}
+                    alt={t(index === 0 ? 'startAlt' : 'finishAlt', { name: displayName })}
+                    fill
+                    unoptimized
+                    sizes="(max-width: 640px) 90vw, 560px"
+                    className={`object-contain transition-opacity duration-300 ${
+                      frame === index ? 'opacity-100' : 'opacity-0'
+                    }`}
+                    onError={() => markBroken(source)}
+                  />
+                ),
+              )}
+              {brokenFrames.has(media.frames[frame]!) && (
+                <div
+                  role="status"
+                  className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-muted p-6 text-center text-sm text-muted-foreground"
+                >
+                  <ImageOff className="size-6" aria-hidden />
+                  <p>{t('unavailable')}</p>
+                </div>
+              )}
               <Badge className="absolute bottom-2 left-2">
                 {t(frame === 0 ? 'start' : 'finish')}
               </Badge>

@@ -54,6 +54,8 @@ export const exercises = {
     source: 'Source: {source} · {license}',
     missing: 'No verified local media is mapped to this custom exercise yet.',
     searchCommons: 'Search Wikimedia Commons',
+    unavailable:
+      'This image could not load. Images you have seen once online stay available offline.',
   },
   detail: {
     back: 'Back to exercises',

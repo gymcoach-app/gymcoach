@@ -58,6 +58,8 @@ export const exercises = {
     missing:
       'Do tego własnego ćwiczenia nie przypisano jeszcze zweryfikowanych lokalnych materiałów.',
     searchCommons: 'Szukaj w Wikimedia Commons',
+    unavailable:
+      'Nie udało się wczytać tego obrazu. Obrazy obejrzane raz online pozostają dostępne offline.',
   },
   detail: {
     back: 'Wróć do ćwiczeń',

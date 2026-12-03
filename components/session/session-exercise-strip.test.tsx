@@ -68,6 +68,23 @@ describe('SessionExerciseStrip', () => {
     expect(onOpen).toHaveBeenCalledWith(0);
   });
 
+  it('shows the initials when a thumbnail fails to load (offline, never viewed)', () => {
+    render(
+      <SessionExerciseStrip
+        exercises={exercises}
+        currentIndex={0}
+        completedProgramExerciseIds={new Set()}
+        onSelect={vi.fn()}
+        onOpen={vi.fn()}
+      />,
+    );
+
+    fireEvent.error(screen.getByRole('presentation'));
+
+    expect(screen.queryByRole('presentation')).not.toBeInTheDocument();
+    expect(screen.getByText(abbreviation('Squats · Barbell'))).toBeInTheDocument();
+  });
+
   it('is always clickable (issue #542, PR1: strip stays usable during rest)', () => {
     const onSelect = vi.fn();
     const onOpen = vi.fn();

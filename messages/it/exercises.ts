@@ -59,6 +59,8 @@ export const exercises = {
     missing:
       'A questo esercizio personalizzato non sono ancora associate immagini locali verificate.',
     searchCommons: 'Cerca su Wikimedia Commons',
+    unavailable:
+      'Impossibile caricare questa immagine. Le immagini già viste online restano disponibili offline.',
   },
   detail: {
     back: 'Torna agli esercizi',

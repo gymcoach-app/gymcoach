@@ -68,6 +68,9 @@ export function SessionExerciseStrip({
   const currentRef = useRef<HTMLButtonElement>(null);
   // Force re-render every second to update timer badges (issue #542, PR1).
   const [, setNow] = useState(Date.now());
+  // Thumbnails that failed to load (offline, an exercise image the service
+  // worker has not kept yet) show the initials instead of a broken image.
+  const [brokenImages, setBrokenImages] = useState<ReadonlySet<string>>(() => new Set());
 
   useEffect(() => {
     currentRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
@@ -121,13 +124,16 @@ export function SessionExerciseStrip({
                     : 'border-border group-hover:border-primary/50'
                 }`}
               >
-                {media ? (
+                {media && !brokenImages.has(media.frames[0]) ? (
                   <Image
                     src={media.frames[0]}
                     alt=""
                     fill
                     sizes="80px"
                     className={`object-cover transition-opacity ${isComplete ? 'opacity-55' : ''}`}
+                    onError={() =>
+                      setBrokenImages((current) => new Set(current).add(media.frames[0]))
+                    }
                   />
                 ) : (
                   <span

@@ -10,6 +10,8 @@
 const SHARED_CACHE_PREFIXES = [
   'workbox-precache',
   'static-assets',
+  // Public exercise images, the same for every account.
+  'exercise-media',
   'next-static-js-assets',
   'google-fonts',
 ];

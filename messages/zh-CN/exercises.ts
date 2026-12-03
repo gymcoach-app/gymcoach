@@ -53,6 +53,8 @@ export const exercises = {
     source: '来源：{source} · {license}',
     missing: '暂未找到与该自定义动作对应的已验证本地示范素材。',
     searchCommons: '在 Wikimedia Commons 中搜索',
+    unavailable:
+      '此图片无法加载。联网时查看过的图片可离线使用。',
   },
   detail: {
     back: '返回动作库',

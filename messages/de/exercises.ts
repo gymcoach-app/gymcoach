@@ -57,6 +57,8 @@ export const exercises = {
     source: 'Quelle: {source} · {license}',
     missing: 'Keine verifizierten lokalen Medien sind dieser benutzerdefinierten Übung zugeordnet.',
     searchCommons: 'Wikimedia Commons durchsuchen',
+    unavailable:
+      'Dieses Bild konnte nicht geladen werden. Einmal online angesehene Bilder bleiben offline verfügbar.',
   },
   detail: {
     back: 'Zurück zu Übungen',

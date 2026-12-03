@@ -57,6 +57,8 @@ export const exercises = {
     source: 'Kaynak: {source} · {license}',
     missing: 'Bu özel egzersize henüz doğrulanmış yerel görsel eşlenmedi.',
     searchCommons: "Wikimedia Commons'ta ara",
+    unavailable:
+      'Bu görsel yüklenemedi. Bir kez çevrimiçi görüntülediğiniz görseller çevrimdışı da kullanılabilir.',
   },
   detail: {
     back: 'Egzersizlere dön',

@@ -39,6 +39,10 @@ describe('purgeUserCaches (#357)', () => {
     expect(isPerUserCache('static-assets')).toBe(false);
   });
 
+  it('keeps the exercise images on logout: they are public, not per-user', () => {
+    expect(isPerUserCache('exercise-media')).toBe(false);
+  });
+
   it('resolves without throwing when CacheStorage fails', async () => {
     const { caches } = stubCaches([]);
     caches.keys.mockRejectedValueOnce(new Error('SecurityError'));
