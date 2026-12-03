@@ -105,18 +105,14 @@ describe('normalizeGeneratedProgram: values moved to the nearest bound', () => {
     ]);
   });
 
-  it('swaps a backward rep range into one entry per field', () => {
+  it('does not swap a backward range that needed a repair: the top would rise', () => {
+    // min 60 / max 8 would become 8-50 after the clamp and swap, raising the
+    // top of the range from 8 to 50: it is left for the schema to reject.
     const r = parse({ targetRepsMin: 60, targetRepsMax: 8 });
-    expect(r.ok).toBe(true);
-    if (!r.ok) return;
-    expect(r.program.workouts[1]!.exercises[1]).toMatchObject({
-      targetRepsMin: 8,
-      targetRepsMax: 50,
-    });
-    expect(r.adjustments.map((a) => [a.path, a.received, a.used])).toEqual([
-      [`${PATH}.targetRepsMin`, 60, 8],
-      [`${PATH}.targetRepsMax`, 8, 50],
-    ]);
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.issues.map((i) => i.path)).toEqual([`${PATH}.targetRepsMax`]);
+    expect(r.issues[0]!.message).toBe('targetRepsMax must be >= targetRepsMin');
   });
 
   it('every repaired value passes the strict exercise schema', () => {
@@ -174,6 +170,33 @@ describe('normalizeGeneratedProgram: never raises load or volume', () => {
       }
       const rir = repairValue('targetRIR', value);
       if (rir !== null) expect(rir).toBeGreaterThanOrEqual(value);
+    }
+  });
+
+  it('never sets a rep range above the largest rep count received, swap included', () => {
+    const samples = [-5, 0, 0.4, 1, 2.5, 8, 12, 49.5, 50, 51, 60, 200];
+    for (const min of samples) {
+      for (const max of samples) {
+        const { value } = normalizeGeneratedProgram(
+          programWith({ targetRepsMin: min, targetRepsMax: max }),
+        );
+        const out = (value as ReturnType<typeof programWith>).workouts[1]!.exercises[1]!;
+        const top = Math.max(min, max);
+        expect({ min, max, used: out.targetRepsMin }).toEqual({
+          min,
+          max,
+          used: Math.min(out.targetRepsMin, top),
+        });
+        expect({ min, max, used: out.targetRepsMax }).toEqual({
+          min,
+          max,
+          used: Math.min(out.targetRepsMax, top),
+        });
+        // The upper end never rises above what the model wrote for it,
+        // unless it is a straight swap of two valid counts the model wrote.
+        const swapped = out.targetRepsMax !== max && out.targetRepsMax === min;
+        if (!swapped) expect(out.targetRepsMax).toBeLessThanOrEqual(max);
+      }
     }
   });
 });

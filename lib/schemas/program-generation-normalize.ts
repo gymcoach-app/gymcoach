@@ -6,12 +6,13 @@
 // untouched so the strict schema still rejects it.
 //
 // SAFETY RULE: a repair never asks more of the athlete than the model did.
-// Each field has a "safe direction" (fewer sets, fewer reps, more reps in
-// reserve, more rest). A value outside the range is moved to the nearest bound
-// only when that bound lies in the safe direction, and a non-integer is rounded
-// in the safe direction. A value whose only repair would raise load or volume
-// (0 sets, 0 reps, RIR above 5) is left as it is and fails validation: we never
-// invent a set or a rep, and never make a set harder than asked.
+// Each field has a "safe direction": fewer sets and fewer reps (less volume),
+// more reps in reserve (less intensity), more rest (less density). A value
+// outside the range is moved to the nearest bound only when that bound lies in
+// the safe direction, and a non-integer is rounded in the safe direction. A
+// value whose only repair would raise volume or intensity (0 sets, 0 reps, RIR
+// above 5) is left as it is and fails validation: we never invent a set or a
+// rep, and never make a set harder than asked.
 //
 // Rest is the one documented exception: rest above 600 s is lowered to 600 s.
 // Ten minutes is already full recovery between two sets, so the cap keeps the
@@ -60,8 +61,9 @@ interface FieldRule {
   min: number;
   max: number;
   integer: boolean;
-  // Direction that lowers load or volume: 'down' for sets and reps, 'up' for
-  // RIR and rest. 'none' when either bound is neutral (see header).
+  // Direction that lowers volume or intensity: 'down' for sets and reps
+  // (volume), 'up' for RIR (intensity) and rest (density). 'none' when
+  // either bound is neutral (see header).
   safe: 'down' | 'up' | 'none';
   // Bounds that may be applied even against the safe direction (rest cap).
   allowMaxAgainstSafe?: boolean;
@@ -166,10 +168,12 @@ export function normalizeGeneratedProgram(raw: unknown): NormalizeResult {
       }
       // A range written backwards (min 12, max 8) keeps its meaning when
       // swapped: both numbers are ones the model asked for, so the top of the
-      // range does not rise. Only two valid rep counts are swapped: a 0 must
-      // fail at its own path, not move to the other end of the range.
-      const min = out.targetRepsMin;
-      const max = out.targetRepsMax;
+      // range is never above the largest rep count the model wrote. Only a
+      // pair of two valid rep counts AS RECEIVED is swapped: a pair that needed
+      // a repair (min 60, max 8 would become 8-50 and raise the top from 8 to
+      // 50) or holds a 0 is left for the strict schema to reject.
+      const min = exercise.targetRepsMin;
+      const max = exercise.targetRepsMax;
       if (isValidReps(min) && isValidReps(max) && min > max) {
         out.targetRepsMin = max;
         out.targetRepsMax = min;
