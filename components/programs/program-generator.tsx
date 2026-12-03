@@ -6,6 +6,11 @@ import { useTranslations } from 'next-intl';
 import { Loader2, Sparkles, Trash2, Wand2 } from 'lucide-react';
 import { toast } from 'sonner';
 import type { GeneratedProgram } from '@/lib/schemas/program-generation';
+import type {
+  NormalizedExerciseField,
+  ProgramAdjustment,
+} from '@/lib/schemas/program-generation-normalize';
+import { PROGRAM_GOAL_MAX_LENGTH, PROGRAM_GOAL_MIN_LENGTH } from '@/lib/schemas/program-goal';
 import { aiErrorMessage, type AiErrorFields } from '@/lib/ai-error-message';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -26,6 +31,27 @@ import { EffortInput } from '@/components/shared/effort-input';
 
 type Draft = GeneratedProgram;
 
+// A value the server moved into range (issue #601), with the names it had in
+// the draft as generated, so later edits do not change what the list says.
+interface ShownAdjustment extends ProgramAdjustment {
+  workoutName: string;
+  exerciseName: string;
+}
+
+// Body of a generation refused by the strict schema (code ai_invalid_program).
+interface InvalidProgramBody {
+  code?: unknown;
+  issues?: { path?: unknown; message?: unknown }[];
+}
+
+function invalidProgramDetails(body: InvalidProgramBody): string | null {
+  if (body.code !== 'ai_invalid_program' || !Array.isArray(body.issues)) return null;
+  const parts = body.issues
+    .filter((i) => typeof i.path === 'string' && typeof i.message === 'string')
+    .map((i) => `${i.path as string}: ${i.message as string}`);
+  return parts.length > 0 ? parts.join('; ') : null;
+}
+
 export function ProgramGenerator() {
   const t = useTranslations('programs');
   const common = useTranslations('common');
@@ -39,6 +65,17 @@ export function ProgramGenerator() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
+  const [adjustments, setAdjustments] = useState<ShownAdjustment[]>([]);
+
+  const fieldLabel: Record<NormalizedExerciseField, string> = {
+    targetSets: t('exercise.sets'),
+    targetRepsMin: t('exercise.repsMin'),
+    targetRepsMax: t('exercise.repsMax'),
+    targetRIR: t('print.rir'),
+    restSec: t('exercise.rest'),
+    fatigueRate: t('exercise.fatigueRate'),
+    loadAdjustmentPct: t('exercise.loadAdjustment'),
+  };
 
   async function generate() {
     setGenerating(true);
@@ -50,12 +87,26 @@ export function ProgramGenerator() {
         body: JSON.stringify({ goal }),
       });
       if (!res.ok) {
-        const j = (await res.json().catch(() => ({}))) as { error?: string } & AiErrorFields;
+        const j = (await res.json().catch(() => ({}))) as { error?: string } & AiErrorFields &
+          InvalidProgramBody;
+        // A program the schema refused names each field and rule (issue #601).
+        const details = invalidProgramDetails(j);
+        if (details) throw new Error(t('generator.invalidProgram', { details }));
         // A provider failure carries a stable code: show its translation.
         throw new Error(aiErrorMessage(common, j) ?? j.error ?? `Error ${res.status}`);
       }
-      const j = (await res.json()) as { program: Draft };
+      const j = (await res.json()) as { program: Draft; adjustments?: ProgramAdjustment[] };
       setDraft(j.program);
+      setAdjustments(
+        (j.adjustments ?? []).map((a) => {
+          const workout = j.program.workouts[a.workoutIndex];
+          return {
+            ...a,
+            workoutName: workout?.name ?? '',
+            exerciseName: workout?.exercises[a.exerciseIndex]?.name ?? '',
+          };
+        }),
+      );
     } catch (e) {
       setError(e instanceof Error ? e.message : t('generator.generationError'));
     } finally {
@@ -147,13 +198,14 @@ export function ProgramGenerator() {
             value={goal}
             onChange={(e) => setGoal(e.target.value)}
             rows={4}
+            maxLength={PROGRAM_GOAL_MAX_LENGTH}
             placeholder={t('generator.placeholder')}
           />
           <div>
             <Button
               type="button"
               onClick={generate}
-              disabled={generating || goal.trim().length < 10}
+              disabled={generating || goal.trim().length < PROGRAM_GOAL_MIN_LENGTH}
               className="min-h-tap"
             >
               {generating ? (
@@ -180,6 +232,32 @@ export function ProgramGenerator() {
             <p className="text-xs text-muted-foreground">{t('generator.reviewDescription')}</p>
           </CardHeader>
           <CardContent className="flex flex-col gap-5">
+            {adjustments.length > 0 && (
+              <div
+                role="status"
+                className="rounded-md border border-amber-500/50 bg-amber-500/5 p-3 text-sm"
+              >
+                <p className="font-medium">
+                  {t('generator.adjustedTitle', { count: adjustments.length })}
+                </p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {t('generator.adjustedDescription')}
+                </p>
+                <ul className="mt-2 list-disc space-y-0.5 pl-5 text-xs">
+                  {adjustments.map((a) => (
+                    <li key={a.path}>
+                      {t('generator.adjustedItem', {
+                        workout: a.workoutName,
+                        exercise: a.exerciseName,
+                        field: fieldLabel[a.field],
+                        received: a.received,
+                        used: a.used,
+                      })}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
                 <Label className="text-sm">{t('programName')}</Label>

@@ -153,3 +153,87 @@ describe('ProgramGenerator provider failure', () => {
     expect(await screen.findByText('Describe your goal in a bit more detail.')).toBeTruthy();
   });
 });
+
+// Issue #601: values the server moved into range are listed above the draft,
+// and a program the schema refused names the field and the rule.
+describe('ProgramGenerator generation recovery', () => {
+  function generateWith(body: unknown, status = 200) {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json(body, { status })),
+    );
+    render(
+      <EffortScaleProvider scale="RIR">
+        <ProgramGenerator />
+      </EffortScaleProvider>,
+    );
+    fireEvent.change(screen.getByRole('textbox'), {
+      target: { value: 'Hypertrophy, four sessions a week' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Generate' }));
+  }
+
+  it('lists each adjusted value with its exercise, field and both values', async () => {
+    generateWith({
+      program,
+      adjustments: [
+        {
+          path: 'workouts.0.exercises.0.restSec',
+          workoutIndex: 0,
+          exerciseIndex: 0,
+          field: 'restSec',
+          received: 0,
+          used: 15,
+        },
+        {
+          path: 'workouts.0.exercises.0.targetSets',
+          workoutIndex: 0,
+          exerciseIndex: 0,
+          field: 'targetSets',
+          received: 25,
+          used: 20,
+        },
+      ],
+    });
+    const notice = await screen.findByRole('status');
+    expect(notice.textContent).toContain('2 values adjusted to fit the allowed ranges');
+    const items = Array.from(notice.querySelectorAll('li')).map((li) => li.textContent);
+    expect(items).toEqual([
+      'Upper A / Bench Press - Rest (s): 0 → 15',
+      'Upper A / Bench Press - Sets: 25 → 20',
+    ]);
+  });
+
+  it('shows no notice when nothing was adjusted', async () => {
+    generateWith({ program, adjustments: [] });
+    await screen.findByText('Review and edit');
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('shows the field path and rule of a refused program', async () => {
+    generateWith(
+      {
+        error: 'The generated program could not be parsed: ...',
+        code: 'ai_invalid_program',
+        issues: [
+          {
+            path: 'workouts.0.exercises.1.muscleGroup',
+            message: "Invalid enum value. Expected 'CHEST', received 'WINGS'",
+          },
+        ],
+      },
+      502,
+    );
+    expect(
+      await screen.findByText(
+        'The AI program did not pass validation: workouts.0.exercises.1.muscleGroup: ' +
+          "Invalid enum value. Expected 'CHEST', received 'WINGS'",
+      ),
+    ).toBeTruthy();
+  });
+
+  it('caps the goal field at 5000 characters', () => {
+    generateWith({ program, adjustments: [] });
+    expect(screen.getByRole('textbox').getAttribute('maxLength')).toBe('5000');
+  });
+});

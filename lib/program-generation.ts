@@ -5,13 +5,43 @@ import {
   parseGeneratedProgram,
   type GeneratedProgram,
   type GeneratedWorkout,
+  type ProgramValidationIssue,
 } from '@/lib/schemas/program-generation';
+import type { ProgramAdjustment } from '@/lib/schemas/program-generation-normalize';
 import { defaultIntraSetConfig } from '@/lib/intra-set-autoregulation';
 import type { Prisma } from '@/lib/prisma-client';
+
+// The model answered, but its program failed the strict schema even after the
+// bounded repair (issue #601). Still an LlmError (502, class 'model') for the
+// callers that only know that type; `issues` names each field path and rule so
+// the route can say what was wrong instead of a bare 502.
+export class GeneratedProgramInvalidError extends LlmError {
+  constructor(
+    message: string,
+    public readonly issues: ProgramValidationIssue[],
+  ) {
+    super(502, message, 'model');
+    this.name = 'GeneratedProgramInvalidError';
+  }
+}
+
+export interface GeneratedProgramDraft {
+  program: GeneratedProgram;
+  // Values moved into range before validation, for the UI to show.
+  adjustments: ProgramAdjustment[];
+}
 
 // Generates a structured program draft from a natural-language goal. Does not
 // persist anything: the result is previewed (and edited) before saving.
 export async function generateProgram(userId: string, goal: string): Promise<GeneratedProgram> {
+  return (await generateProgramDraft(userId, goal)).program;
+}
+
+// Same as generateProgram, with the list of values the repair step adjusted.
+export async function generateProgramDraft(
+  userId: string,
+  goal: string,
+): Promise<GeneratedProgramDraft> {
   const provider = getLlmProvider();
 
   const [user, exercises] = await Promise.all([
@@ -53,13 +83,12 @@ export async function generateProgram(userId: string, goal: string): Promise<Gen
 
   const parsed = parseGeneratedProgram(text);
   if (!parsed.ok) {
-    throw new LlmError(
-      502,
+    throw new GeneratedProgramInvalidError(
       `The generated program could not be parsed: ${parsed.error}`,
-      'model',
+      parsed.issues,
     );
   }
-  return parsed.program;
+  return { program: parsed.program, adjustments: parsed.adjustments };
 }
 
 // Persists a (possibly user-edited) generated program in a single transaction.

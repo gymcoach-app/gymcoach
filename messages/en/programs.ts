@@ -161,5 +161,11 @@ export const programs = {
     saveError: 'Could not save the generated program.',
     removeWorkout: 'Remove workout',
     removeExercise: 'Remove exercise',
+    adjustedTitle:
+      '{count, plural, one {# value adjusted} other {# values adjusted}} to fit the allowed ranges',
+    adjustedDescription:
+      'The AI returned values GymCoach does not accept. Each one was moved to the nearest allowed value, never to a heavier prescription. Check them before you create the program.',
+    adjustedItem: '{workout} / {exercise} - {field}: {received} → {used}',
+    invalidProgram: 'The AI program did not pass validation: {details}',
   },
 };

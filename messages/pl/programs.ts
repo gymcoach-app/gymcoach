@@ -168,5 +168,11 @@ export const programs = {
     saveError: 'Nie udało się zapisać wygenerowanego programu.',
     removeWorkout: 'Usuń sesję',
     removeExercise: 'Usuń ćwiczenie',
+    adjustedTitle:
+      '{count, plural, one {Dostosowano # wartość} few {Dostosowano # wartości} many {Dostosowano # wartości} other {Dostosowano # wartości}} do dozwolonych zakresów',
+    adjustedDescription:
+      'AI zwróciło wartości, których GymCoach nie akceptuje. Każdą ustawiono na najbliższą dozwoloną wartość, nigdy na cięższe zalecenie. Sprawdź je przed utworzeniem programu.',
+    adjustedItem: '{workout} / {exercise} - {field}: {received} → {used}',
+    invalidProgram: 'Program AI nie przeszedł walidacji: {details}',
   },
 } satisfies MessageShape<typeof english>;
