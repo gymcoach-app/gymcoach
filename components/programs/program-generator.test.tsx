@@ -171,8 +171,9 @@ describe('ProgramGenerator provider failure', () => {
       {
         error: 'server English text',
         code: 'ai_invalid_output',
-        field: 'workouts.0.exercises.1.restSec',
-        rule: 'min:15',
+        // restSec 0 is now repaired; 0 sets is a value the repair refuses.
+        field: 'workouts.0.exercises.1.targetSets',
+        rule: 'min:1',
       },
       502,
     );
@@ -180,7 +181,7 @@ describe('ProgramGenerator provider failure', () => {
       await screen.findByText(
         'The AI model answered, but the answer could not be used (not valid JSON, or values ' +
           'outside the allowed ranges). Try again, or pick a more capable model. ' +
-          'Invalid field: workouts.0.exercises.1.restSec (rule: min:15).',
+          'Invalid field: workouts.0.exercises.1.targetSets (rule: min:1).',
       ),
     ).toBeTruthy();
   });
@@ -201,5 +202,66 @@ describe('ProgramGenerator provider failure', () => {
   it('still shows the server message of an error without a code', async () => {
     generateWith({ error: 'Describe your goal in a bit more detail.' }, 400);
     expect(await screen.findByText('Describe your goal in a bit more detail.')).toBeTruthy();
+  });
+});
+
+// Issue #601: values the server moved into range are listed above the draft.
+describe('ProgramGenerator generation recovery', () => {
+  function generateWith(body: unknown, status = 200) {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json(body, { status })),
+    );
+    render(
+      <EffortScaleProvider scale="RIR">
+        <ProgramGenerator />
+      </EffortScaleProvider>,
+    );
+    fireEvent.change(screen.getByRole('textbox'), {
+      target: { value: 'Hypertrophy, four sessions a week' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Generate' }));
+  }
+
+  it('lists each adjusted value with its exercise, field and both values', async () => {
+    generateWith({
+      program,
+      adjustments: [
+        {
+          path: 'workouts.0.exercises.0.restSec',
+          workoutIndex: 0,
+          exerciseIndex: 0,
+          field: 'restSec',
+          received: 0,
+          used: 15,
+        },
+        {
+          path: 'workouts.0.exercises.0.targetSets',
+          workoutIndex: 0,
+          exerciseIndex: 0,
+          field: 'targetSets',
+          received: 25,
+          used: 20,
+        },
+      ],
+    });
+    const notice = await screen.findByRole('status');
+    expect(notice.textContent).toContain('2 values adjusted to fit the allowed ranges');
+    const items = Array.from(notice.querySelectorAll('li')).map((li) => li.textContent);
+    expect(items).toEqual([
+      'Upper A / Bench Press - Rest (s): 0 → 15',
+      'Upper A / Bench Press - Sets: 25 → 20',
+    ]);
+  });
+
+  it('shows no notice when nothing was adjusted', async () => {
+    generateWith({ program, adjustments: [] });
+    await screen.findByText('Review and edit');
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('caps the goal field at 5000 characters', () => {
+    generateWith({ program, adjustments: [] });
+    expect(screen.getByRole('textbox').getAttribute('maxLength')).toBe('5000');
   });
 });

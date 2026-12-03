@@ -168,5 +168,10 @@ export const programs = {
     saveError: 'Oluşturulan program kaydedilemedi.',
     removeWorkout: 'Antrenmanı kaldır',
     removeExercise: 'Egzersizi kaldır',
+    adjustedTitle:
+      '{count, plural, one {# değer} other {# değer}} izin verilen aralıklara göre düzeltildi',
+    adjustedDescription:
+      'Yapay zeka, GymCoach’un kabul etmediği değerler döndürdü. Her biri izin verilen en yakın değere çekildi, asla daha ağır bir reçeteye değil. Programı oluşturmadan önce bunları kontrol edin.',
+    adjustedItem: '{workout} / {exercise} - {field}: {received} → {used}',
   },
 } satisfies MessageShape<typeof english>;

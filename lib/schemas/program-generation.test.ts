@@ -74,11 +74,23 @@ describe('parseGeneratedProgram', () => {
     expect(parseGeneratedProgram(JSON.stringify(bad)).ok).toBe(false);
   });
 
-  it('rejects targetRepsMax below targetRepsMin', () => {
+  // Issue #601: a range written backwards is swapped (both numbers are the
+  // model's own) and reported, instead of failing the whole program.
+  it('swaps targetRepsMax below targetRepsMin and reports it', () => {
     const bad = structuredClone(validProgram);
     bad.workouts[0]!.exercises[0]!.targetRepsMin = 12;
     bad.workouts[0]!.exercises[0]!.targetRepsMax = 8;
-    expect(parseGeneratedProgram(JSON.stringify(bad)).ok).toBe(false);
+    const r = parseGeneratedProgram(JSON.stringify(bad));
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.program.workouts[0]!.exercises[0]).toMatchObject({
+      targetRepsMin: 8,
+      targetRepsMax: 12,
+    });
+    expect(r.adjustments.map((a) => [a.path, a.received, a.used])).toEqual([
+      ['workouts.0.exercises.0.targetRepsMin', 12, 8],
+      ['workouts.0.exercises.0.targetRepsMax', 8, 12],
+    ]);
   });
 
   it('rejects an empty workouts array', () => {
@@ -86,10 +98,36 @@ describe('parseGeneratedProgram', () => {
     expect(parseGeneratedProgram(JSON.stringify(bad)).ok).toBe(false);
   });
 
-  it('rejects autoregulation coefficients outside their safe bounds', () => {
+  // Issue #601: an out-of-range coefficient is clamped to the bound the
+  // intra-set recommendation would clamp it to anyway, never stored as is.
+  it('keeps autoregulation coefficients inside their safe bounds', () => {
     const bad = structuredClone(validProgram);
     bad.workouts[0]!.exercises[0]!.fatigueRate = 3;
+    const r = parseGeneratedProgram(JSON.stringify(bad));
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.program.workouts[0]!.exercises[0]!.fatigueRate).toBe(2);
+    expect(r.adjustments).toHaveLength(1);
+  });
+
+  it('rejects an autoregulation coefficient of the wrong type', () => {
+    const bad = structuredClone(validProgram) as unknown as {
+      workouts: { exercises: Record<string, unknown>[] }[];
+    };
+    bad.workouts[0]!.exercises[0]!.fatigueRate = '3';
     expect(parseGeneratedProgram(JSON.stringify(bad)).ok).toBe(false);
+  });
+
+  it('reports the field path and the rule of a strict failure', () => {
+    const bad = structuredClone(validProgram);
+    bad.workouts[0]!.exercises[0]!.muscleGroup = 'WINGS';
+    const r = parseGeneratedProgram(JSON.stringify(bad));
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.issues).toHaveLength(1);
+    expect(r.issues[0]!.path).toBe('workouts.0.exercises.0.muscleGroup');
+    expect(r.issues[0]!.message).toMatch(/Invalid enum value/);
+    expect(r.error).toMatch(/^workouts\.0\.exercises\.0\.muscleGroup: Invalid enum value/);
   });
 });
 
@@ -112,7 +150,11 @@ describe('leading reasoning block (issue #571)', () => {
 
   it('fails with the existing error on an unclosed block', () => {
     const out = parseGeneratedProgram(`<think>thinking ${JSON.stringify(validProgram)}`);
-    expect(out).toEqual({ ok: false, error: 'No JSON object found in the model response.' });
+    expect(out).toEqual({
+      ok: false,
+      error: 'No JSON object found in the model response.',
+      issues: [],
+    });
   });
 
   it('keeps a block inside a string value', () => {

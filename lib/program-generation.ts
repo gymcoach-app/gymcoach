@@ -9,12 +9,30 @@ import {
   type GeneratedProgram,
   type GeneratedWorkout,
 } from '@/lib/schemas/program-generation';
+import {
+  normalizeGeneratedProgram,
+  type ProgramAdjustment,
+} from '@/lib/schemas/program-generation-normalize';
 import { defaultIntraSetConfig } from '@/lib/intra-set-autoregulation';
 import type { Prisma } from '@/lib/prisma-client';
+
+export interface GeneratedProgramDraft {
+  program: GeneratedProgram;
+  // Values moved into range before validation, for the UI to show.
+  adjustments: ProgramAdjustment[];
+}
 
 // Generates a structured program draft from a natural-language goal. Does not
 // persist anything: the result is previewed (and edited) before saving.
 export async function generateProgram(userId: string, goal: string): Promise<GeneratedProgram> {
+  return (await generateProgramDraft(userId, goal)).program;
+}
+
+// Same as generateProgram, with the list of values the repair step adjusted.
+export async function generateProgramDraft(
+  userId: string,
+  goal: string,
+): Promise<GeneratedProgramDraft> {
   const provider = getLlmProvider();
 
   const [user, exercises] = await Promise.all([
@@ -63,13 +81,15 @@ export async function generateProgram(userId: string, goal: string): Promise<Gen
       generatedProgramFailureDetail(text),
     );
   }
-  return parsed.program;
+  return { program: parsed.program, adjustments: parsed.adjustments };
 }
 
 // Which part of a rejected program draft failed, for the error the user sees
 // (issue #601): no JSON at all, JSON that does not parse, or the first field
 // that broke the schema with its rule ("workouts.0.exercises.1.restSec",
-// "min:15"). Only reached after parseGeneratedProgram refused the text.
+// "min:15"). Only reached after parseGeneratedProgram refused the text. The
+// schema runs on the repaired values, as in parseGeneratedProgram, so the
+// field named is one the bounded repair could not fix (issue #601 slice 2).
 export function generatedProgramFailureDetail(text: string): LlmErrorDetail {
   const json = extractJsonObject(text);
   if (!json) return { rule: 'no_json' };
@@ -79,7 +99,7 @@ export function generatedProgramFailureDetail(text: string): LlmErrorDetail {
   } catch {
     return { rule: 'invalid_json' };
   }
-  const result = generatedProgramSchema.safeParse(raw);
+  const result = generatedProgramSchema.safeParse(normalizeGeneratedProgram(raw).value);
   return result.success ? { rule: 'invalid' } : detailOfIssue(result.error.issues[0]);
 }
 

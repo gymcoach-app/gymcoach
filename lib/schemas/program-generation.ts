@@ -13,6 +13,10 @@ import {
   MIN_LOAD_ADJUSTMENT_PCT,
 } from '@/lib/intra-set-autoregulation';
 import { MAX_SUPERSET_GROUP, MIN_SUPERSET_GROUP } from '@/lib/supersets';
+import {
+  normalizeGeneratedProgram,
+  type ProgramAdjustment,
+} from '@/lib/schemas/program-generation-normalize';
 
 // ============================================================
 // Structured output for AI-generated programs (LOT: program generation)
@@ -79,13 +83,24 @@ export function extractJsonObject(rawText: string): string | null {
   return body.slice(start, end + 1);
 }
 
-export type ParseResult = { ok: true; program: GeneratedProgram } | { ok: false; error: string };
+// One rule the strict schema refused: where, and what it requires.
+export interface ProgramValidationIssue {
+  path: string;
+  message: string;
+}
+
+export type ParseResult =
+  | { ok: true; program: GeneratedProgram; adjustments: ProgramAdjustment[] }
+  | { ok: false; error: string; issues: ProgramValidationIssue[] };
 
 // Extracts, parses and validates a generated program from raw model text.
+// Out-of-range prescription values are repaired first (bounded, recorded in
+// `adjustments`, see program-generation-normalize.ts); the strict schema then
+// runs on the repaired data, so nothing invalid gets through.
 export function parseGeneratedProgram(text: string): ParseResult {
   const json = extractJsonObject(text);
   if (!json) {
-    return { ok: false, error: 'No JSON object found in the model response.' };
+    return { ok: false, error: 'No JSON object found in the model response.', issues: [] };
   }
   let raw: unknown;
   try {
@@ -94,14 +109,21 @@ export function parseGeneratedProgram(text: string): ParseResult {
     return {
       ok: false,
       error: `Invalid JSON: ${err instanceof Error ? err.message : 'parse error'}`,
+      issues: [],
     };
   }
-  const result = generatedProgramSchema.safeParse(raw);
+  const { value, adjustments } = normalizeGeneratedProgram(raw);
+  const result = generatedProgramSchema.safeParse(value);
   if (!result.success) {
+    const issues = result.error.issues.map((i) => ({
+      path: i.path.join('.'),
+      message: i.message,
+    }));
     return {
       ok: false,
-      error: result.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '),
+      error: issues.map((i) => `${i.path}: ${i.message}`).join('; '),
+      issues,
     };
   }
-  return { ok: true, program: result.data };
+  return { ok: true, program: result.data, adjustments };
 }

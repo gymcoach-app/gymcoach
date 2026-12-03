@@ -169,5 +169,10 @@ export const programs = {
     saveError: 'Не удалось сохранить сгенерированную программу.',
     removeWorkout: 'Удалить тренировку',
     removeExercise: 'Удалить упражнение',
+    adjustedTitle:
+      '{count, plural, one {Исправлено # значение} few {Исправлено # значения} many {Исправлено # значений} other {Исправлено # значения}} под допустимые диапазоны',
+    adjustedDescription:
+      'ИИ вернул значения, которые GymCoach не принимает. Каждое заменено ближайшим допустимым значением, но никогда не более тяжёлым назначением. Проверьте их перед созданием программы.',
+    adjustedItem: '{workout} / {exercise} - {field}: {received} → {used}',
   },
 } satisfies MessageShape<typeof english>;
