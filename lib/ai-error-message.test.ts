@@ -89,6 +89,11 @@ describe('aiErrorMessage', () => {
     const rejected = aiErrorMessage(t, { code: 'ai_model', variable: 'X_MODEL', providerStatus: 404 });
     expect(rejected, locale).toContain('404');
     expect(rejected, locale).not.toMatch(/[\u2013\u2014{}]/);
+    const upstream = aiErrorMessage(t, { code: 'ai_timeout', variable: 'X_MS', providerStatus: 504 });
+    expect(upstream, locale).toContain('504');
+    expect(upstream, locale).not.toContain('X_MS');
+    expect(upstream, locale).not.toMatch(/[\u2013\u2014{}]/);
+    expect(upstream, locale).not.toContain(aiErrorMessage(t, { code: 'ai_timeout' })!);
     expect(aiErrorMessage(t, { code: 'ai_invalid_output', rule: 'no_json' }), locale).toContain(
       'no_json',
     );
@@ -140,6 +145,14 @@ describe('aiErrorMessage: detail of the failure (issue #601)', () => {
     expect(aiErrorMessage(english, { code: 'ai_timeout', variable: 'a b' })).toBe(
       'The AI provider did not answer in time. Try again.',
     );
+    // A 408/504 from upstream points at the gateway, even with a variable.
+    expect(
+      aiErrorMessage(english, {
+        code: 'ai_timeout',
+        variable: 'CODEX_LB_TIMEOUT_MS',
+        providerStatus: 504,
+      }),
+    ).toBe(`${englishMessages.common.aiErrors.timeoutUpstream} Provider status: HTTP 504.`);
     expect(aiErrorMessage(english, { code: 'ai_connection' })).toBe(
       englishMessages.common.aiErrors.connection,
     );

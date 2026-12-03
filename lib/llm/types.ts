@@ -37,6 +37,10 @@ export interface LlmErrorDetail {
   providerStatus?: number;
   field?: string;
   rule?: string;
+  // Set only where the app's own header timer aborted the call and its
+  // configured value is below the ceiling: the message may then name the
+  // timeout variable to raise. Never sent to the client.
+  raisableTimeout?: boolean;
 }
 
 // Carries the upstream HTTP-ish status and, when the throw site knows it, the

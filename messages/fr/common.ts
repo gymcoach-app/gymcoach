@@ -114,6 +114,8 @@ export const common = {
     timeout: "Le fournisseur d'IA n'a pas répondu à temps. Réessayez.",
     timeoutWithVariable:
       "Le fournisseur d'IA n'a pas répondu à temps. Réessayez ; un modèle lent peut demander un délai plus long : augmentez {variable} (millisecondes).",
+    timeoutUpstream:
+      "Une passerelle ou un proxy devant le modèle d'IA a cessé d'attendre la réponse. Réessayez, ou augmentez le délai d'attente de cette passerelle ou du serveur du modèle.",
     connection:
       "Le fournisseur d'IA est injoignable. Vérifiez que le serveur du modèle tourne et que son adresse est accessible depuis l'application.",
     truncated:

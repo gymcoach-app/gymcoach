@@ -1,5 +1,5 @@
 import { classifyProviderFailure } from './errors';
-import { resolveRequestTimeoutMs } from './timeout';
+import { MAX_REQUEST_TIMEOUT_MS, resolveRequestTimeoutMs } from './timeout';
 import {
   LlmError,
   type LlmCompletionRequest,
@@ -136,6 +136,7 @@ export class CodexLbProvider implements LlmProvider {
           504,
           `codex-lb timed out after ${Math.round(this.timeoutMs / 1000)}s (CODEX_LB_TIMEOUT_MS).`,
           'timeout',
+          { raisableTimeout: this.timeoutMs < MAX_REQUEST_TIMEOUT_MS },
         );
       }
       const networkClass = classifyProviderFailure(error).class;

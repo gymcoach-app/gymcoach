@@ -1,4 +1,5 @@
 import { classifyProviderFailure } from './errors';
+import { MAX_REQUEST_TIMEOUT_MS } from './timeout';
 import { LlmError, type LlmCompletionRequest, type LlmCompletionResult } from './types';
 import type { LlmFailureClass } from './error-codes';
 
@@ -140,6 +141,7 @@ async function post(
         `${sentence(endpoint.label)} timed out after ${Math.round(endpoint.timeout.ms / 1000)}s ` +
           `(${endpoint.timeout.envVar}).`,
         'timeout',
+        { raisableTimeout: endpoint.timeout.ms < MAX_REQUEST_TIMEOUT_MS },
       );
     }
     throw new LlmError(

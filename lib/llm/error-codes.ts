@@ -66,9 +66,14 @@ export const AI_ERROR_OPTIONAL_VARIABLE_KEYS = {
   ai_timeout: 'timeoutWithVariable',
 } as const satisfies Partial<Record<AiErrorCode, string>>;
 
+// Message of an `ai_timeout` that carries a providerStatus (408/504): a
+// gateway, a proxy or the provider gave up, not the app's own timer.
+export const AI_ERROR_TIMEOUT_UPSTREAM_KEY = 'timeoutUpstream';
+
 export type AiErrorMessageKey =
   | (typeof AI_ERROR_MESSAGE_KEYS)[AiErrorCode]
-  | (typeof AI_ERROR_OPTIONAL_VARIABLE_KEYS)[keyof typeof AI_ERROR_OPTIONAL_VARIABLE_KEYS];
+  | (typeof AI_ERROR_OPTIONAL_VARIABLE_KEYS)[keyof typeof AI_ERROR_OPTIONAL_VARIABLE_KEYS]
+  | typeof AI_ERROR_TIMEOUT_UPSTREAM_KEY;
 
 // Keys of the detail sentences appended to a message: the upstream HTTP status
 // of a rejected request, and the field and rule of an invalid answer.

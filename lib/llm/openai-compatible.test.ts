@@ -705,11 +705,32 @@ describe('OpenAiCompatibleProvider request timeout', () => {
     try {
       const fetchFn = hangingFetch();
       const pending = new OpenAiCompatibleProvider().complete(ASK);
-      const assertion = expect(pending).rejects.toMatchObject({ status: 504, failure: 'timeout' });
+      const assertion = expect(pending).rejects.toMatchObject({
+        status: 504,
+        failure: 'timeout',
+        detail: { raisableTimeout: true },
+      });
       expect(await settledAround(pending, 5_000)).toEqual([false, true]);
       await assertion;
       await expect(pending).rejects.toThrow('OPENAI_COMPATIBLE_TIMEOUT_MS');
       expect(fetchFn.mock.calls[0]![1].signal).toBeInstanceOf(AbortSignal);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('at the 300 s default the abort is not flagged as raisable', async () => {
+    configure();
+    vi.useFakeTimers();
+    try {
+      hangingFetch();
+      const pending = new OpenAiCompatibleProvider().complete(ASK);
+      const assertion = expect(pending).rejects.toMatchObject({
+        failure: 'timeout',
+        detail: { raisableTimeout: false },
+      });
+      await vi.advanceTimersByTimeAsync(300_000);
+      await assertion;
     } finally {
       vi.useRealTimers();
     }

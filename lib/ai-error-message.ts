@@ -2,6 +2,7 @@ import {
   AI_ERROR_CODES_WITH_VARIABLE,
   AI_ERROR_MESSAGE_KEYS,
   AI_ERROR_OPTIONAL_VARIABLE_KEYS,
+  AI_ERROR_TIMEOUT_UPSTREAM_KEY,
   hasOptionalVariable,
   isAiErrorCode,
   isEnvVarName,
@@ -37,6 +38,11 @@ export interface AiErrorFields {
 function baseMessage(common: AiErrorTranslator, body: AiErrorFields): string | null {
   if (!isAiErrorCode(body.code)) return null;
   const code = body.code;
+  // A timeout the provider or a gateway answered with (408/504) is not the
+  // app's own timer: point at that gateway, never at the app's variable.
+  if (code === 'ai_timeout' && isProviderStatus(body.providerStatus)) {
+    return common(`aiErrors.${AI_ERROR_TIMEOUT_UPSTREAM_KEY}`);
+  }
   if (hasOptionalVariable(code)) {
     return isEnvVarName(body.variable)
       ? common(`aiErrors.${AI_ERROR_OPTIONAL_VARIABLE_KEYS[code]}`, { variable: body.variable })

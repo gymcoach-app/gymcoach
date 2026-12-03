@@ -272,6 +272,12 @@ export const AI_ERROR_MESSAGES_WITH_VARIABLE: Partial<Record<LlmFailureClass, st
     'raise {variable} (milliseconds).',
 };
 
+// Timeout answered by upstream (408/504) rather than by the app's own timer
+// (messages/en/common.ts, `aiErrors.timeoutUpstream`).
+export const AI_ERROR_TIMEOUT_UPSTREAM_MESSAGE =
+  'A gateway or proxy in front of the AI model gave up waiting for the answer. ' +
+  'Try again, or raise the timeout of that gateway or of the model server.';
+
 // Detail sentences appended to the class message (messages/en/common.ts,
 // `aiErrors.detail*`).
 export const AI_ERROR_DETAIL_MESSAGES = {
@@ -329,9 +335,19 @@ export interface LlmFailureDescription extends LlmFailure {
   body: AiErrorBody;
 }
 
+// True only for the abort of the app's own header timer while its configured
+// value is still below MAX_REQUEST_TIMEOUT_MS: the one timeout a setting of
+// this app can lengthen. Not for an upstream 408/504 (a proxy or the provider
+// gave up), a body timeout in the middle of a stream, or a timer already at
+// the ceiling.
+function raisableTimeout(err: unknown): boolean {
+  return err instanceof LlmError && err.detail?.raisableTimeout === true;
+}
+
 function variableFor(
   failureClass: LlmFailureClass,
   provider: Pick<LlmProvider, 'id' | 'apiKeyEnvVar'>,
+  err: unknown,
 ): string | null {
   switch (failureClass) {
     case 'invalid_key':
@@ -341,7 +357,9 @@ function variableFor(
     case 'truncated':
       return MAX_TOKENS_VARIABLE[provider.id];
     case 'timeout':
-      return TIMEOUT_VARIABLE[provider.id];
+      // Only the app's own header timer, set below the ceiling, can be
+      // raised by the self-hoster (see raisableTimeout).
+      return raisableTimeout(err) ? TIMEOUT_VARIABLE[provider.id] : null;
     case 'not_configured':
       // The provider already knows which required setting is missing.
       return provider.apiKeyEnvVar || null;
@@ -356,7 +374,7 @@ export function describeLlmFailure(
 ): LlmFailureDescription {
   const failure = classifyProviderFailure(err);
   let failureClass = failure.class;
-  let variable = variableFor(failureClass, provider);
+  let variable = variableFor(failureClass, provider, err);
   const template = AI_ERROR_MESSAGES[failureClass];
   // A message that needs a variable this provider does not have falls back to
   // the generic one instead of showing a hole.
@@ -364,13 +382,16 @@ export function describeLlmFailure(
     failureClass = 'unknown';
     variable = null;
   }
-  const withVariable = variable ? AI_ERROR_MESSAGES_WITH_VARIABLE[failureClass] : undefined;
-  let message = (withVariable ?? AI_ERROR_MESSAGES[failureClass]).replace(
-    '{variable}',
-    variable ?? '',
-  );
-
   const detail = detailFor(err, failureClass, failure.status);
+
+  // A 408/504 from upstream: a gateway, a proxy or the provider gave up, not
+  // the app's timer, so the hint points there.
+  const upstreamTimeout = failureClass === 'timeout' && detail.providerStatus !== undefined;
+  const withVariable = variable ? AI_ERROR_MESSAGES_WITH_VARIABLE[failureClass] : undefined;
+  let message = (
+    upstreamTimeout ? AI_ERROR_TIMEOUT_UPSTREAM_MESSAGE : (withVariable ?? AI_ERROR_MESSAGES[failureClass])
+  ).replace('{variable}', variable ?? '');
+
   if (detail.providerStatus !== undefined) {
     message += ` ${AI_ERROR_DETAIL_MESSAGES.detailStatus.replace('{status}', String(detail.providerStatus))}`;
   }

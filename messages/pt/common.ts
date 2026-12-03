@@ -114,6 +114,8 @@ export const common = {
     timeout: 'O provedor de IA não respondeu a tempo. Tente novamente.',
     timeoutWithVariable:
       'O provedor de IA não respondeu a tempo. Tente novamente; um modelo lento pode precisar de mais tempo: aumente {variable} (milissegundos).',
+    timeoutUpstream:
+      'Um gateway ou proxy na frente do modelo de IA desistiu de esperar a resposta. Tente novamente ou aumente o tempo limite desse gateway ou do servidor do modelo.',
     connection:
       'Não foi possível contatar o provedor de IA. Verifique se o servidor do modelo está em execução e se o endereço dele é acessível pelo app.',
     truncated:

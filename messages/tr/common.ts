@@ -115,6 +115,8 @@ export const common = {
     timeout: 'Yapay zeka sağlayıcısı zamanında yanıt vermedi. Tekrar dene.',
     timeoutWithVariable:
       'Yapay zeka sağlayıcısı zamanında yanıt vermedi. Tekrar dene; yavaş bir model daha uzun süreye ihtiyaç duyabilir: {variable} değerini artır (milisaniye).',
+    timeoutUpstream:
+      'Yapay zeka modelinin önündeki bir ağ geçidi veya proxy yanıtı beklemeyi bıraktı. Tekrar dene ya da o ağ geçidinin veya model sunucusunun zaman aşımını artır.',
     connection:
       'Yapay zeka sağlayıcısına ulaşılamadı. Model sunucusunun çalıştığını ve adresine uygulamadan erişilebildiğini kontrol et.',
     truncated:

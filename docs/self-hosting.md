@@ -530,8 +530,10 @@ network you trust, and `https` for anything else.
 
 Program generation and the weekly debrief wait for the whole answer before the
 model server sends anything back, so a slow local model can take minutes. The
-chat streams its reply and is not affected. Two variables set how long the app
-waits, in milliseconds:
+chat streams its reply, so the wait covers only the time until the server
+starts answering; lowering the value also cuts a chat whose server delays that
+start, for example while it loads the model. Two variables set how long the
+app waits, in milliseconds:
 
 | Variable | Provider | Default | Accepted |
 | --- | --- | --- | --- |
@@ -541,9 +543,11 @@ waits, in milliseconds:
 A value outside the range, or one that is not a whole number, keeps the default
 and writes one warning to the app log (`[llm] CODEX_LB_TIMEOUT_MS must be...`).
 The ceiling is five minutes because Node's built-in `fetch`, which the app uses,
-stops waiting for an answer after 300 seconds on its own. When the wait runs
-out, the screen says that the provider did not answer in time and names the
-variable to raise.
+stops waiting for an answer after 300 seconds on its own. When the app's own
+wait runs out, the screen says that the provider did not answer in time and,
+while the value is below that ceiling, names the variable to raise. A `504` or
+`408` from a gateway or proxy in front of the model server says so instead:
+raise that gateway's timeout.
 
 The app itself does not cut a long request: `next start` has no route time
 limit (`maxDuration` only applies on Vercel). Whatever sits between the browser
@@ -652,7 +656,7 @@ never the provider's answer:
 | `model` | 400, 404, 422: the provider rejected the request | Check the model variable named in the message (for example `OPENROUTER_MODEL`), or pick another model. The message shows the provider's HTTP status. |
 | `invalid_output` | an answer that is empty, not JSON, or a generated program that failed validation | Retry, or pick a more capable model. For a program the message names the first field that failed and its rule, for example `workouts.0.exercises.1.restSec` and `min:15`. |
 | `outage` | 5xx, including 529 "overloaded" | Retry later. |
-| `timeout` | nothing in time (the app's own timeout, or a 408 or 504) | Retry; for a slow model raise the variable named in the message, see [slow models and timeouts](#slow-models-and-timeouts). |
+| `timeout` | nothing in time (the app's own timeout, or a 408 or 504 from upstream) | Retry; for a slow model raise the variable named in the message, see [slow models and timeouts](#slow-models-and-timeouts). After a `408` or `504` (the message shows the status), raise the timeout of the gateway or proxy in front of the model server. |
 | `connection` | nothing: the server could not be reached (refused, unknown host, reset) | Check that the model server is running and that its base URL is reachable from the app container. |
 | `truncated` | an answer cut at the output token budget | Raise `OPENROUTER_MAX_TOKENS` or `OPENAI_COMPATIBLE_MAX_TOKENS`. |
 | `not_configured` | nothing: a required setting is missing or refused | Set the variable named in the message. |

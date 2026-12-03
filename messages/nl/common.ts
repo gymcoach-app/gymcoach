@@ -115,6 +115,8 @@ export const common = {
     timeout: 'De AI-provider antwoordde niet op tijd. Probeer het opnieuw.',
     timeoutWithVariable:
       'De AI-provider antwoordde niet op tijd. Probeer het opnieuw; een traag model heeft misschien meer tijd nodig: verhoog {variable} (milliseconden).',
+    timeoutUpstream:
+      'Een gateway of proxy voor het AI-model gaf het wachten op het antwoord op. Probeer het opnieuw of verhoog de time-out van die gateway of van de modelserver.',
     connection:
       'De AI-provider was niet bereikbaar. Controleer of de modelserver draait en of het adres vanuit de app bereikbaar is.',
     truncated:

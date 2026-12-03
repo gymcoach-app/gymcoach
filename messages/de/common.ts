@@ -114,6 +114,8 @@ export const common = {
     timeout: 'Der KI-Anbieter hat nicht rechtzeitig geantwortet. Versuche es erneut.',
     timeoutWithVariable:
       'Der KI-Anbieter hat nicht rechtzeitig geantwortet. Versuche es erneut; ein langsames Modell braucht eventuell mehr Zeit: erhöhe {variable} (Millisekunden).',
+    timeoutUpstream:
+      'Ein Gateway oder Proxy vor dem KI-Modell hat das Warten auf die Antwort abgebrochen. Versuche es erneut oder erhöhe das Timeout dieses Gateways oder des Modellservers.',
     connection:
       'Der KI-Anbieter war nicht erreichbar. Prüfe, ob der Modellserver läuft und seine Adresse von der App aus erreichbar ist.',
     truncated:

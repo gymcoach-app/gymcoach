@@ -120,6 +120,8 @@ export const common = {
     timeout: 'Dostawca AI nie odpowiedział na czas. Spróbuj ponownie.',
     timeoutWithVariable:
       'Dostawca AI nie odpowiedział na czas. Spróbuj ponownie; wolny model może potrzebować więcej czasu: zwiększ {variable} (milisekundy).',
+    timeoutUpstream:
+      'Brama lub proxy przed modelem AI przestały czekać na odpowiedź. Spróbuj ponownie albo zwiększ limit czasu tej bramy lub serwera modelu.',
     connection:
       'Nie udało się połączyć z dostawcą AI. Sprawdź, czy serwer modelu działa i czy jego adres jest osiągalny z aplikacji.',
     truncated:

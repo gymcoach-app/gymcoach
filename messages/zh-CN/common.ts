@@ -110,6 +110,7 @@ export const common = {
     outage: 'AI 服务商暂时不可用，请稍后重试。',
     timeout: 'AI 服务商未及时响应，请重试。',
     timeoutWithVariable: 'AI 服务商未及时响应，请重试；较慢的模型可能需要更长的超时时间：请调高 {variable}（毫秒）。',
+    timeoutUpstream: 'AI 模型前面的网关或代理已停止等待回答。请重试，或调高该网关或模型服务器的超时时间。',
     connection: '无法连接 AI 服务商。请检查模型服务器是否在运行，以及应用能否访问它的地址。',
     truncated: 'AI 的回答被截断：模型的输出令牌已用完。请调高 {variable} 或重试。',
     notConfigured: 'AI 服务商配置不正确。请检查 .env 中的 {variable} 并重启。',

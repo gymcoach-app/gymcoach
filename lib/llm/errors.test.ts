@@ -14,6 +14,7 @@ import {
   AI_ERROR_DETAIL_MESSAGES,
   AI_ERROR_MESSAGES,
   AI_ERROR_MESSAGES_WITH_VARIABLE,
+  AI_ERROR_TIMEOUT_UPSTREAM_MESSAGE,
   classifyProviderFailure,
   describeLlmFailure,
   logLlmFailure,
@@ -384,6 +385,7 @@ describe('describeLlmFailure', () => {
       expect(AI_ERROR_MESSAGES[failureClass], failureClass).toBe(catalog[key]);
     }
     expect(AI_ERROR_MESSAGES_WITH_VARIABLE.timeout).toBe(catalog.timeoutWithVariable);
+    expect(AI_ERROR_TIMEOUT_UPSTREAM_MESSAGE).toBe(catalog.timeoutUpstream);
     for (const [key, text] of Object.entries(AI_ERROR_DETAIL_MESSAGES)) {
       expect(text, key).toBe(catalog[key as keyof typeof AI_ERROR_DETAIL_MESSAGES]);
     }
@@ -428,8 +430,8 @@ describe('describeLlmFailure: actionable codes (issue #601)', () => {
     expect(describeLlmFailure(ours, codexLb).body).not.toHaveProperty('providerStatus');
   });
 
-  it('a timeout names the timeout variable of the providers that have one', () => {
-    const err = new LlmError(504, 'timed out', 'timeout');
+  it('the app\'s own timer, below the ceiling, names the variable to raise', () => {
+    const err = new LlmError(504, 'timed out', 'timeout', { raisableTimeout: true });
     const codex = describeLlmFailure(err, codexLb);
     expect(codex).toMatchObject({ code: 'ai_timeout', httpStatus: 504, variable: 'CODEX_LB_TIMEOUT_MS' });
     expect(codex.message).toBe(
@@ -440,6 +442,47 @@ describe('describeLlmFailure: actionable codes (issue #601)', () => {
     // OpenRouter has no timeout setting: the plain message, not the generic one.
     const plain = describeLlmFailure(err, openrouter);
     expect(plain.body).toEqual({ error: AI_ERROR_MESSAGES.timeout, code: 'ai_timeout' });
+    // The flag never reaches the client.
+    expect(JSON.stringify(codex.body)).not.toContain('raisable');
+  });
+
+  it('a timer already at the 300 s ceiling names no variable', () => {
+    const err = new LlmError(504, 'timed out', 'timeout', { raisableTimeout: false });
+    for (const provider of [codexLb, compatible]) {
+      expect(describeLlmFailure(err, provider).body).toEqual({
+        error: AI_ERROR_MESSAGES.timeout,
+        code: 'ai_timeout',
+      });
+    }
+    // Nor does an untagged timeout.
+    expect(describeLlmFailure(new LlmError(504, 'x', 'timeout'), codexLb).variable).toBeNull();
+  });
+
+  it('an upstream 504 or 408 points at the gateway, not at the app\'s variable', () => {
+    for (const providerStatus of [504, 408]) {
+      const err = new LlmError(providerStatus, 'Gateway Timeout', 'timeout', { providerStatus });
+      for (const provider of [codexLb, compatible, openrouter]) {
+        const d = describeLlmFailure(err, provider);
+        expect(d.variable).toBeNull();
+        expect(d.body).toEqual({
+          error: `${AI_ERROR_TIMEOUT_UPSTREAM_MESSAGE} Provider status: HTTP ${providerStatus}.`,
+          code: 'ai_timeout',
+          providerStatus,
+        });
+      }
+    }
+    // The same from an SDK error that was never wrapped.
+    const sdk = anthropicHttpError(504, 'api_error', 'upstream timed out');
+    const anthropic = { id: 'anthropic', apiKeyEnvVar: 'ANTHROPIC_API_KEY' } as const;
+    expect(describeLlmFailure(sdk, anthropic).message).toContain(AI_ERROR_TIMEOUT_UPSTREAM_MESSAGE);
+  });
+
+  it('a body timeout in the middle of a stream names no variable in the chat marker', () => {
+    const d = describeLlmFailure(fetchFailed('UND_ERR_BODY_TIMEOUT'), compatible);
+    expect(d).toMatchObject({ class: 'timeout', variable: null });
+    const marker = formatStreamError(d.code, d.variable, d.message);
+    expect(marker).toBe(`\n\n[error:ai_timeout] ${AI_ERROR_MESSAGES.timeout}`);
+    expect(parseStreamError(`Half${marker}`)).toMatchObject({ code: 'ai_timeout', variable: null });
   });
 
   it('a server that cannot be reached is a connection failure, apart from a timeout', () => {

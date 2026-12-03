@@ -183,7 +183,12 @@ describe('CodexLbProvider', () => {
       const provider = new CodexLbProvider();
       expect(provider.timeoutMs).toBe(300_000);
       const pending = provider.complete({ system: 'S', messages: [{ role: 'user', content: 'x' }] });
-      const assertion = expect(pending).rejects.toMatchObject({ status: 504, failure: 'timeout' });
+      // At the 300 s ceiling: nothing left to raise, so no variable is named.
+      const assertion = expect(pending).rejects.toMatchObject({
+        status: 504,
+        failure: 'timeout',
+        detail: { raisableTimeout: false },
+      });
       // Still waiting past the old hard-coded 120 s, aborted at 300 s.
       expect(await settledAround(pending, 300_000)).toEqual([false, true]);
       await assertion;
@@ -210,7 +215,10 @@ describe('CodexLbProvider', () => {
         system: 'S',
         messages: [{ role: 'user', content: 'x' }],
       });
-      const assertion = expect(pending).rejects.toMatchObject({ status: 504 });
+      const assertion = expect(pending).rejects.toMatchObject({
+        status: 504,
+        detail: { raisableTimeout: true },
+      });
       expect(await settledAround(pending, 120_000)).toEqual([false, true]);
       await assertion;
     } finally {
