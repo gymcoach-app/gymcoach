@@ -58,6 +58,8 @@ export const exercises = {
     source: 'Fonte: {source} · {license}',
     missing: 'Ainda não há imagens locais verificadas para este exercício personalizado.',
     searchCommons: 'Buscar no Wikimedia Commons',
+    unavailable:
+      'Não foi possível carregar esta imagem. As imagens já vistas online continuam disponíveis offline.',
   },
   detail: {
     back: 'Voltar aos exercícios',

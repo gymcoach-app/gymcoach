@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { SessionExerciseStrip, abbreviation } from './session-exercise-strip';
 
@@ -66,6 +66,32 @@ describe('SessionExerciseStrip', () => {
     expect(onSelect).toHaveBeenCalledWith(1);
     fireEvent.click(active);
     expect(onOpen).toHaveBeenCalledWith(0);
+  });
+
+  it('shows the initials when a thumbnail fails to load (offline, never viewed)', () => {
+    render(
+      <SessionExerciseStrip
+        exercises={exercises}
+        currentIndex={0}
+        completedProgramExerciseIds={new Set()}
+        onSelect={vi.fn()}
+        onOpen={vi.fn()}
+      />,
+    );
+
+    fireEvent.error(screen.getByRole('presentation'));
+
+    expect(screen.queryByRole('presentation')).not.toBeInTheDocument();
+    expect(screen.getByText(abbreviation('Squats · Barbell'))).toBeInTheDocument();
+
+    // Back online, the thumbnail is tried again.
+    act(() => {
+      window.dispatchEvent(new Event('online'));
+    });
+    expect(screen.getByRole('presentation')).toHaveAttribute(
+      'src',
+      expect.stringContaining('Barbell_Squat'),
+    );
   });
 
   it('is always clickable (issue #542, PR1: strip stays usable during rest)', () => {

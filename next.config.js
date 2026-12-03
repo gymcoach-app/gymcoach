@@ -2,12 +2,18 @@
 // did not support Next 15). Same NetworkFirst/CacheFirst strategy as before;
 // the workbox-level options (runtimeCaching, buildExcludes, skipWaiting) now
 // live under workboxOptions.
-const { isCacheablePage } = require('./lib/pwa-runtime-caching.cjs');
+const {
+  isCacheablePage,
+  PUBLIC_PRECACHE_EXCLUDES,
+  EXERCISE_MEDIA_CACHE,
+} = require('./lib/pwa-runtime-caching.cjs');
 const withPWA = require('@ducanh2912/next-pwa').default({
   dest: 'public',
   register: true,
   // Disabled in dev to avoid aggressive caching during hot-reload.
   disable: process.env.NODE_ENV === 'development',
+  // Exercise images (about 10.9 MB) are cached when viewed, not at install.
+  publicExcludes: PUBLIC_PRECACHE_EXCLUDES,
   workboxOptions: {
     skipWaiting: true,
     clientsClaim: true,
@@ -36,6 +42,8 @@ const withPWA = require('@ducanh2912/next-pwa').default({
           expiration: { maxEntries: 100, maxAgeSeconds: 24 * 60 * 60 },
         },
       },
+      // Exercise images: CacheFirst once viewed (lib/pwa-runtime-caching.cjs).
+      EXERCISE_MEDIA_CACHE,
       {
         // Static assets: CacheFirst (long-lived).
         urlPattern: ({ url }) =>
