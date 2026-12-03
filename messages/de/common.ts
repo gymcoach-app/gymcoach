@@ -107,15 +107,23 @@ export const common = {
     quota:
       'Der KI-Anbieter hat die Anfrage abgelehnt: Ratenlimit erreicht oder Guthaben aufgebraucht. Warte kurz und versuche es erneut, oder prüfe das Guthaben deines Anbieterkontos.',
     model:
-      'Das KI-Modell hat die Anfrage abgelehnt oder eine unbrauchbare Antwort geliefert. Prüfe den Modellnamen in {variable} oder wähle ein anderes Modell.',
+      'Der KI-Anbieter hat die Anfrage abgelehnt. Prüfe den Modellnamen in {variable} oder wähle ein anderes Modell.',
+    invalidOutput:
+      'Das KI-Modell hat geantwortet, aber die Antwort war unbrauchbar (kein gültiges JSON oder Werte außerhalb der erlaubten Bereiche). Versuche es erneut oder wähle ein leistungsfähigeres Modell.',
     outage: 'Der KI-Anbieter ist gerade nicht verfügbar. Versuche es später erneut.',
-    timeout:
-      'Der KI-Anbieter hat nicht rechtzeitig geantwortet oder war nicht erreichbar. Versuche es erneut.',
+    timeout: 'Der KI-Anbieter hat nicht rechtzeitig geantwortet. Versuche es erneut.',
+    timeoutWithVariable:
+      'Der KI-Anbieter hat nicht rechtzeitig geantwortet. Versuche es erneut; ein langsames Modell braucht eventuell mehr Zeit: erhöhe {variable} (Millisekunden).',
+    connection:
+      'Der KI-Anbieter war nicht erreichbar. Prüfe, ob der Modellserver läuft und seine Adresse von der App aus erreichbar ist.',
     truncated:
       'Die KI-Antwort wurde abgeschnitten: Dem Modell sind die Ausgabe-Tokens ausgegangen. Erhöhe {variable} oder versuche es erneut.',
     notConfigured:
       'Der KI-Anbieter ist nicht richtig konfiguriert. Prüfe {variable} in deiner .env und starte neu.',
     unknown:
       'Die KI-Anfrage ist fehlgeschlagen. Versuche es erneut; wenn es weiter fehlschlägt, sieh im Serverprotokoll nach.',
+    detailStatus: 'Status des Anbieters: HTTP {status}.',
+    detailField: 'Ungültiges Feld: {field} (Regel: {rule}).',
+    detailRule: 'Regel: {rule}.',
   },
 } satisfies MessageShape<typeof english>;

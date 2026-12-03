@@ -1,9 +1,12 @@
 import {
   AI_ERROR_CODES,
+  isOutputField,
+  isOutputRule,
+  isProviderStatus,
   type AiErrorCode,
   type LlmFailureClass,
 } from './error-codes';
-import { LlmError, type LlmProvider } from './types';
+import { LlmError, type LlmErrorDetail, type LlmProvider } from './types';
 
 // ============================================================
 // Provider failure classification
@@ -21,8 +24,14 @@ export interface LlmFailure {
   status: number | null;
 }
 
-// Node / undici codes of a request that never got an HTTP answer.
-const NETWORK_CODES = new Set([
+// Node / undici codes of a request that reached the server but got no answer
+// in time.
+const TIMEOUT_CODES = new Set(['UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT']);
+
+// Node / undici codes of a request that never reached the server: refused,
+// unknown host, unreachable network, a connect that timed out, a dropped
+// socket.
+const CONNECTION_CODES = new Set([
   'ECONNREFUSED',
   'ECONNRESET',
   'ECONNABORTED',
@@ -33,21 +42,22 @@ const NETWORK_CODES = new Set([
   'ENETUNREACH',
   'EPIPE',
   'UND_ERR_CONNECT_TIMEOUT',
-  'UND_ERR_HEADERS_TIMEOUT',
-  'UND_ERR_BODY_TIMEOUT',
   'UND_ERR_SOCKET',
   'UND_ERR_ABORTED',
 ]);
 
-// Error names of an aborted, timed out or unreachable request: fetch
-// (AbortError, TimeoutError) and the Anthropic SDK connection errors.
-const NETWORK_NAMES = new Set([
+// Error names of an aborted or timed out request: fetch (AbortError,
+// TimeoutError) and the Anthropic SDK timeout errors.
+const TIMEOUT_NAMES = new Set([
   'AbortError',
   'TimeoutError',
-  'APIConnectionError',
   'APIConnectionTimeoutError',
   'APIUserAbortError',
 ]);
+
+// Error names of a request that could not reach the server (Anthropic SDK).
+// Checked after TIMEOUT_NAMES: the SDK's timeout error extends this one.
+const CONNECTION_NAMES = new Set(['APIConnectionError']);
 
 // Error type / code strings, used when the failure carries no HTTP status (an
 // error event inside a stream, an error object inside a 200 response).
@@ -74,7 +84,8 @@ const CODE_CLASSES: Record<string, LlmFailureClass> = {
 const QUOTA_HINT =
   /credit balance|insufficient[ _]quota|insufficient credits|insufficient funds|exceeded your current quota|payment required/i;
 
-const NETWORK_TEXT = /fetch failed|connection error|timed out|network (error|failure)/i;
+const TIMEOUT_TEXT = /timed out/i;
+const CONNECTION_TEXT = /fetch failed|connection error|network (error|failure)/i;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
@@ -159,12 +170,15 @@ export function classifyProviderFailure(input: unknown): LlmFailure {
       const known = CODE_CLASSES[code.toLowerCase()];
       if (known) return { class: known, status };
     }
-    if (signal.names.some((n) => NETWORK_NAMES.has(n))) return { class: 'timeout', status };
-    if (signal.codes.some((c) => NETWORK_CODES.has(c))) return { class: 'timeout', status };
+    if (signal.names.some((n) => TIMEOUT_NAMES.has(n))) return { class: 'timeout', status };
+    if (signal.codes.some((c) => TIMEOUT_CODES.has(c))) return { class: 'timeout', status };
+    if (signal.names.some((n) => CONNECTION_NAMES.has(n))) return { class: 'connection', status };
+    if (signal.codes.some((c) => CONNECTION_CODES.has(c))) return { class: 'connection', status };
     // By message, for when the name is of no help: undici rejects with a bare
     // TypeError('fetch failed'), and a minified server bundle renames the SDK
     // classes ("Connection error.", "Request timed out.").
-    if (NETWORK_TEXT.test(signal.text)) return { class: 'timeout', status };
+    if (TIMEOUT_TEXT.test(signal.text)) return { class: 'timeout', status };
+    if (CONNECTION_TEXT.test(signal.text)) return { class: 'connection', status };
     if (QUOTA_HINT.test(signal.text)) return { class: 'quota', status };
     return { class: 'unknown', status };
   }
@@ -206,6 +220,15 @@ const MODEL_VARIABLE: Record<ProviderId, string | null> = {
   demo: null,
 };
 
+// Request timeout, for the providers whose timeout the app sets itself.
+const TIMEOUT_VARIABLE: Record<ProviderId, string | null> = {
+  anthropic: null,
+  openrouter: null,
+  'openai-compatible': 'OPENAI_COMPATIBLE_TIMEOUT_MS',
+  'codex-lb': 'CODEX_LB_TIMEOUT_MS',
+  demo: null,
+};
+
 const MAX_TOKENS_VARIABLE: Record<ProviderId, string | null> = {
   anthropic: null,
   openrouter: 'OPENROUTER_MAX_TOKENS',
@@ -225,17 +248,47 @@ export const AI_ERROR_MESSAGES: Record<LlmFailureClass, string> = {
     'The AI provider refused the request: rate limit reached or credits used up. ' +
     'Wait a moment and retry, or check the credits of your provider account.',
   model:
-    'The AI model rejected the request or returned an answer that could not be used. ' +
-    'Check the model name in {variable}, or pick another model.',
+    'The AI provider rejected the request. Check the model name in {variable}, or pick another model.',
+  invalid_output:
+    'The AI model answered, but the answer could not be used (not valid JSON, or values outside ' +
+    'the allowed ranges). Try again, or pick a more capable model.',
   outage: 'The AI provider is unavailable right now. Try again later.',
-  timeout:
-    'The AI provider did not answer in time or could not be reached. Try again.',
+  timeout: 'The AI provider did not answer in time. Try again.',
+  connection:
+    'The AI provider could not be reached. Check that the model server is running and that its ' +
+    'address is reachable from the app.',
   truncated:
     'The AI answer was cut off: the model ran out of output tokens. Raise {variable} or try again.',
   not_configured:
     'The AI provider is not configured correctly. Check {variable} in your .env and restart.',
   unknown: 'The AI request failed. Try again; if it keeps failing, check the server log.',
 };
+
+// Second wording of a class whose variable is optional (see
+// AI_ERROR_OPTIONAL_VARIABLE_KEYS), used when the provider has one.
+export const AI_ERROR_MESSAGES_WITH_VARIABLE: Partial<Record<LlmFailureClass, string>> = {
+  timeout:
+    'The AI provider did not answer in time. Try again; a slow model may need a longer timeout: ' +
+    'raise {variable} (milliseconds).',
+};
+
+// Detail sentences appended to the class message (messages/en/common.ts,
+// `aiErrors.detail*`).
+export const AI_ERROR_DETAIL_MESSAGES = {
+  detailStatus: 'Provider status: HTTP {status}.',
+  detailField: 'Invalid field: {field} (rule: {rule}).',
+  detailRule: 'Rule: {rule}.',
+} as const;
+
+// Classes where the provider's HTTP status says more than the class does: a
+// rejected request (400 vs 404 vs 413), an outage (500 vs 503) and a gateway
+// timeout (504) apart from the app's own. A refused key or quota is already
+// specific.
+const STATUS_CLASSES: ReadonlySet<LlmFailureClass> = new Set<LlmFailureClass>([
+  'model',
+  'outage',
+  'timeout',
+]);
 
 // Status the route answers with. Never 401/403/429: for the browser those
 // mean "you are signed out" and "you are rate limited by this app", which is
@@ -244,8 +297,10 @@ const HTTP_STATUS: Record<LlmFailureClass, number> = {
   invalid_key: 502,
   quota: 503,
   model: 502,
+  invalid_output: 502,
   outage: 503,
   timeout: 504,
+  connection: 502,
   truncated: 502,
   not_configured: 503,
   unknown: 502,
@@ -257,11 +312,18 @@ export interface AiErrorBody {
   code: AiErrorCode;
   // Name of the environment variable the message points at, when it has one.
   variable?: string;
+  // HTTP status the provider answered with, when it rejected the request.
+  providerStatus?: number;
+  // Field path and broken rule of an answer that failed validation.
+  field?: string;
+  rule?: string;
 }
 
 export interface LlmFailureDescription extends LlmFailure {
   code: AiErrorCode;
   variable: string | null;
+  // Validated detail that may go to the client (see AiErrorBody).
+  detail: LlmErrorDetail;
   message: string;
   httpStatus: number;
   body: AiErrorBody;
@@ -278,6 +340,8 @@ function variableFor(
       return MODEL_VARIABLE[provider.id];
     case 'truncated':
       return MAX_TOKENS_VARIABLE[provider.id];
+    case 'timeout':
+      return TIMEOUT_VARIABLE[provider.id];
     case 'not_configured':
       // The provider already knows which required setting is missing.
       return provider.apiKeyEnvVar || null;
@@ -300,17 +364,65 @@ export function describeLlmFailure(
     failureClass = 'unknown';
     variable = null;
   }
-  const message = AI_ERROR_MESSAGES[failureClass].replace('{variable}', variable ?? '');
+  const withVariable = variable ? AI_ERROR_MESSAGES_WITH_VARIABLE[failureClass] : undefined;
+  let message = (withVariable ?? AI_ERROR_MESSAGES[failureClass]).replace(
+    '{variable}',
+    variable ?? '',
+  );
+
+  const detail = detailFor(err, failureClass, failure.status);
+  if (detail.providerStatus !== undefined) {
+    message += ` ${AI_ERROR_DETAIL_MESSAGES.detailStatus.replace('{status}', String(detail.providerStatus))}`;
+  }
+  if (detail.field && detail.rule) {
+    message += ` ${AI_ERROR_DETAIL_MESSAGES.detailField
+      .replace('{field}', detail.field)
+      .replace('{rule}', detail.rule)}`;
+  } else if (detail.rule) {
+    message += ` ${AI_ERROR_DETAIL_MESSAGES.detailRule.replace('{rule}', detail.rule)}`;
+  }
+
   const code = AI_ERROR_CODES[failureClass];
   return {
     class: failureClass,
     status: failure.status,
     code,
     variable,
+    detail,
     message,
     httpStatus: HTTP_STATUS[failureClass],
-    body: { error: message, code, ...(variable ? { variable } : {}) },
+    body: {
+      error: message,
+      code,
+      ...(variable ? { variable } : {}),
+      ...(detail.providerStatus !== undefined ? { providerStatus: detail.providerStatus } : {}),
+      ...(detail.field ? { field: detail.field } : {}),
+      ...(detail.rule ? { rule: detail.rule } : {}),
+    },
   };
+}
+
+// The detail that may reach the client, each part checked against a strict
+// shape so that nothing from the upstream body can ride along. An LlmError
+// carries what its throw site knew (its own `status` may be one the app
+// picked, so it is not used); an SDK error that was never wrapped has a
+// status that is the provider's own.
+function detailFor(
+  err: unknown,
+  failureClass: LlmFailureClass,
+  classifiedStatus: number | null,
+): LlmErrorDetail {
+  const raw: LlmErrorDetail =
+    err instanceof LlmError ? (err.detail ?? {}) : { providerStatus: classifiedStatus ?? undefined };
+  const detail: LlmErrorDetail = {};
+  if (STATUS_CLASSES.has(failureClass) && isProviderStatus(raw.providerStatus)) {
+    detail.providerStatus = raw.providerStatus;
+  }
+  if (failureClass === 'invalid_output' && isOutputRule(raw.rule)) {
+    detail.rule = raw.rule;
+    if (isOutputField(raw.field)) detail.field = raw.field;
+  }
+  return detail;
 }
 
 // The only trace of a provider failure in the server log: where, which
@@ -318,9 +430,12 @@ export function describeLlmFailure(
 export function logLlmFailure(
   scope: string,
   provider: Pick<LlmProvider, 'id'>,
-  failure: LlmFailure,
+  failure: LlmFailure & { detail?: LlmErrorDetail },
 ): void {
+  // The field path and the rule are validated schema names, never model text.
+  const field = failure.detail?.field ? ` field=${failure.detail.field}` : '';
+  const rule = failure.detail?.rule ? ` rule=${failure.detail.rule}` : '';
   console.error(
-    `[llm] ${scope}: provider call failed (provider=${provider.id} class=${failure.class} status=${failure.status ?? 'none'})`,
+    `[llm] ${scope}: provider call failed (provider=${provider.id} class=${failure.class} status=${failure.status ?? 'none'}${field}${rule})`,
   );
 }

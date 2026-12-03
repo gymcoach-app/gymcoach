@@ -8,6 +8,7 @@ import {
   validateOpenAiCompatibleBaseUrl,
 } from './openai-compatible';
 import { OpenRouterProvider } from './openrouter';
+import { resetRequestTimeoutWarningsForTests } from './timeout';
 import { LlmError } from './types';
 
 // generateProgram reads the profile and the exercise list before it calls the
@@ -25,6 +26,7 @@ const ENV_KEYS = [
   'OPENAI_COMPATIBLE_MODEL',
   'OPENAI_COMPATIBLE_API_KEY',
   'OPENAI_COMPATIBLE_MAX_TOKENS',
+  'OPENAI_COMPATIBLE_TIMEOUT_MS',
   'OPENROUTER_API_KEY',
   'OPENROUTER_MODEL',
   'OPENROUTER_APP_NAME',
@@ -38,6 +40,7 @@ beforeEach(() => {
   for (const k of ENV_KEYS) savedEnv[k] = process.env[k];
   for (const k of ENV_KEYS) delete process.env[k];
   resetOpenAiCompatibleLogForTests();
+  resetRequestTimeoutWarningsForTests();
   // The provider logs a refused setting; keep the test output quiet.
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
@@ -636,6 +639,8 @@ describe('structured outputs from a weak model stay validated', () => {
     expect(failure).toBeInstanceOf(LlmError);
     expect((failure as LlmError).status).toBe(502);
     expect((failure as LlmError).message).toContain('could not be parsed');
+    // Issue #601: tagged as an unusable answer, not as a rejected request.
+    expect(failure).toMatchObject({ failure: 'invalid_output', detail: { rule: 'no_json' } });
   });
 
   it('a generated program with the wrong shape is refused before anything is saved', async () => {
@@ -644,6 +649,9 @@ describe('structured outputs from a weak model stay validated', () => {
     await expect(generateProgram('user-1', 'get stronger')).rejects.toMatchObject({
       status: 502,
       message: expect.stringContaining('could not be parsed'),
+      // Issue #601: the first field that failed and its rule, for the UI.
+      failure: 'invalid_output',
+      detail: { field: 'workouts', rule: 'type:array' },
     });
   });
 
@@ -655,5 +663,102 @@ describe('structured outputs from a weak model stay validated', () => {
     expect(url).toBe('http://host.docker.internal:11434/v1/chat/completions');
     expect(JSON.parse(init.body as string).max_tokens).toBe(4096);
     expect(getLlmProvider().id).toBe('openai-compatible');
+  });
+});
+
+// Issue #601: the provider waits OPENAI_COMPATIBLE_TIMEOUT_MS for the response
+// headers (a non-streamed answer sends them after the whole generation).
+describe('OpenAiCompatibleProvider request timeout', () => {
+  function hangingFetch() {
+    const fn = vi.fn(
+      (_url: string, init: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init.signal?.addEventListener('abort', () =>
+            reject(new DOMException('This operation was aborted', 'AbortError')),
+          );
+        }),
+    );
+    vi.stubGlobal('fetch', fn);
+    return fn;
+  }
+
+  async function settledAround(pending: Promise<unknown>, ms: number): Promise<[boolean, boolean]> {
+    let settled = false;
+    pending.then(
+      () => (settled = true),
+      () => (settled = true),
+    );
+    await vi.advanceTimersByTimeAsync(ms - 1);
+    const before = settled;
+    await vi.advanceTimersByTimeAsync(1);
+    return [before, settled];
+  }
+
+  it('defaults to 300 s, the limit Node fetch already had', () => {
+    configure();
+    expect(new OpenAiCompatibleProvider().timeoutMs).toBe(300_000);
+  });
+
+  it('aborts after OPENAI_COMPATIBLE_TIMEOUT_MS and tags the failure as a timeout', async () => {
+    configure({ OPENAI_COMPATIBLE_TIMEOUT_MS: '5000' });
+    vi.useFakeTimers();
+    try {
+      const fetchFn = hangingFetch();
+      const pending = new OpenAiCompatibleProvider().complete(ASK);
+      const assertion = expect(pending).rejects.toMatchObject({ status: 504, failure: 'timeout' });
+      expect(await settledAround(pending, 5_000)).toEqual([false, true]);
+      await assertion;
+      await expect(pending).rejects.toThrow('OPENAI_COMPATIBLE_TIMEOUT_MS');
+      expect(fetchFn.mock.calls[0]![1].signal).toBeInstanceOf(AbortSignal);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('clears the timer once the headers arrive, so a stream is not capped', async () => {
+    configure({ OPENAI_COMPATIBLE_TIMEOUT_MS: '5000' });
+    vi.useFakeTimers();
+    try {
+      const fetchFn = mockFetch(() => reply('hello'));
+      await new OpenAiCompatibleProvider().complete(ASK);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(fetchFn.mock.calls[0]![1].signal?.aborted).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps the default, with one warning, for an invalid value', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    for (const value of ['soon', '0', '999', '300001', '3e5']) {
+      configure({ OPENAI_COMPATIBLE_TIMEOUT_MS: value });
+      expect(new OpenAiCompatibleProvider().timeoutMs, value).toBe(300_000);
+    }
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0]![0])).toContain('OPENAI_COMPATIBLE_TIMEOUT_MS');
+  });
+
+  it('sets no timer for OpenRouter, whose behaviour is unchanged', async () => {
+    process.env.OPENROUTER_API_KEY = 'sk-or-test';
+    const fetchFn = mockFetch(() => reply('hello'));
+    await new OpenRouterProvider().complete(ASK);
+    expect(fetchFn.mock.calls[0]![1].signal).toBeUndefined();
+  });
+
+  it('keeps Chat Completions messages to role and content, as the spec defines them', async () => {
+    configure();
+    const fetchFn = mockFetch(() => reply('hello'));
+    await new OpenAiCompatibleProvider().complete({
+      system: 'SYSTEM',
+      messages: [
+        { role: 'user', content: 'q' },
+        { role: 'assistant', content: 'a' },
+      ],
+    });
+    expect(JSON.parse(fetchFn.mock.calls[0]![1].body as string).messages).toEqual([
+      { role: 'system', content: 'SYSTEM' },
+      { role: 'user', content: 'q' },
+      { role: 'assistant', content: 'a' },
+    ]);
   });
 });

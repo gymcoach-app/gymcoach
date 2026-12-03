@@ -78,12 +78,14 @@ describe.each(providers)('%s failure classes', (_name, make) => {
   ] as const)('HTTP %i -> %s (complete and stream)', async (status, body, expected) => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(body, { status })));
     const completeError = await failureOf(() => make().complete(REQUEST));
-    expect(completeError).toMatchObject({ status, failure: expected });
+    // The upstream status travels apart from the error's own status (#601).
+    const detail = { providerStatus: status };
+    expect(completeError).toMatchObject({ status, failure: expected, detail });
     const streamError = await failureOf(() => drain(make().stream(REQUEST)));
-    expect(streamError).toMatchObject({ status, failure: expected });
+    expect(streamError).toMatchObject({ status, failure: expected, detail });
   });
 
-  it('a fetch that rejects is a network failure', async () => {
+  it('a fetch that rejects is a connection failure', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async () => {
@@ -92,25 +94,32 @@ describe.each(providers)('%s failure classes', (_name, make) => {
         });
       }),
     );
-    expect(await failureOf(() => make().complete(REQUEST))).toMatchObject({ failure: 'timeout' });
+    expect(await failureOf(() => make().complete(REQUEST))).toMatchObject({
+      failure: 'connection',
+    });
   });
 
-  it('a rejection of an unknown shape is still a network failure', async () => {
+  it('a rejection of an unknown shape is still a connection failure', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async () => {
         throw new Error('socket hang up');
       }),
     );
-    expect(await failureOf(() => make().complete(REQUEST))).toMatchObject({ failure: 'timeout' });
+    expect(await failureOf(() => make().complete(REQUEST))).toMatchObject({
+      failure: 'connection',
+    });
   });
 
-  it('an empty answer is a model failure', async () => {
+  it('an empty answer is an invalid output', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async () => Response.json({ choices: [{ message: { content: '' } }], output: [] })),
     );
-    expect(await failureOf(() => make().complete(REQUEST))).toMatchObject({ failure: 'model' });
+    expect(await failureOf(() => make().complete(REQUEST))).toMatchObject({
+      failure: 'invalid_output',
+      detail: { rule: 'empty' },
+    });
   });
 });
 
@@ -124,6 +133,7 @@ describe('chat completions specifics', () => {
     );
     expect(await failureOf(() => new OpenRouterProvider().complete(REQUEST))).toMatchObject({
       failure: 'quota',
+      detail: { providerStatus: 429 },
     });
   });
 

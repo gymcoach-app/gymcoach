@@ -1,7 +1,10 @@
 import { db } from '@/lib/db';
-import { getLlmProvider, LlmError } from '@/lib/llm';
+import { getLlmProvider, LlmError, type LlmErrorDetail } from '@/lib/llm';
+import { detailOfIssue } from '@/lib/llm/output-detail';
 import { PROGRAM_GEN_SYSTEM_PROMPT } from '@/lib/prompts/program-system-prompt';
 import {
+  extractJsonObject,
+  generatedProgramSchema,
   parseGeneratedProgram,
   type GeneratedProgram,
   type GeneratedWorkout,
@@ -56,10 +59,28 @@ export async function generateProgram(userId: string, goal: string): Promise<Gen
     throw new LlmError(
       502,
       `The generated program could not be parsed: ${parsed.error}`,
-      'model',
+      'invalid_output',
+      generatedProgramFailureDetail(text),
     );
   }
   return parsed.program;
+}
+
+// Which part of a rejected program draft failed, for the error the user sees
+// (issue #601): no JSON at all, JSON that does not parse, or the first field
+// that broke the schema with its rule ("workouts.0.exercises.1.restSec",
+// "min:15"). Only reached after parseGeneratedProgram refused the text.
+export function generatedProgramFailureDetail(text: string): LlmErrorDetail {
+  const json = extractJsonObject(text);
+  if (!json) return { rule: 'no_json' };
+  let raw: unknown;
+  try {
+    raw = JSON.parse(json);
+  } catch {
+    return { rule: 'invalid_json' };
+  }
+  const result = generatedProgramSchema.safeParse(raw);
+  return result.success ? { rule: 'invalid' } : detailOfIssue(result.error.issues[0]);
 }
 
 // Persists a (possibly user-edited) generated program in a single transaction.

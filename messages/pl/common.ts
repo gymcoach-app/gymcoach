@@ -113,15 +113,23 @@ export const common = {
     quota:
       'Dostawca AI odrzucił żądanie: osiągnięto limit lub wyczerpano środki. Odczekaj chwilę i spróbuj ponownie albo sprawdź środki na koncie u dostawcy.',
     model:
-      'Model AI odrzucił żądanie lub zwrócił odpowiedź, której nie dało się użyć. Sprawdź nazwę modelu w {variable} albo wybierz inny model.',
+      'Dostawca AI odrzucił żądanie. Sprawdź nazwę modelu w {variable} albo wybierz inny model.',
+    invalidOutput:
+      'Model AI odpowiedział, ale odpowiedzi nie dało się użyć (niepoprawny JSON lub wartości spoza dozwolonych zakresów). Spróbuj ponownie albo wybierz mocniejszy model.',
     outage: 'Dostawca AI jest teraz niedostępny. Spróbuj ponownie później.',
-    timeout:
-      'Dostawca AI nie odpowiedział na czas lub nie udało się z nim połączyć. Spróbuj ponownie.',
+    timeout: 'Dostawca AI nie odpowiedział na czas. Spróbuj ponownie.',
+    timeoutWithVariable:
+      'Dostawca AI nie odpowiedział na czas. Spróbuj ponownie; wolny model może potrzebować więcej czasu: zwiększ {variable} (milisekundy).',
+    connection:
+      'Nie udało się połączyć z dostawcą AI. Sprawdź, czy serwer modelu działa i czy jego adres jest osiągalny z aplikacji.',
     truncated:
       'Odpowiedź AI została ucięta: modelowi zabrakło tokenów wyjściowych. Zwiększ {variable} albo spróbuj ponownie.',
     notConfigured:
       'Dostawca AI nie jest poprawnie skonfigurowany. Sprawdź {variable} w pliku .env i uruchom ponownie.',
     unknown:
       'Żądanie do AI nie powiodło się. Spróbuj ponownie; jeśli błąd się powtarza, sprawdź log serwera.',
+    detailStatus: 'Status dostawcy: HTTP {status}.',
+    detailField: 'Niepoprawne pole: {field} (reguła: {rule}).',
+    detailRule: 'Reguła: {rule}.',
   },
 } satisfies MessageShape<typeof english>;

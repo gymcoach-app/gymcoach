@@ -7,6 +7,7 @@ import { aiErrorMessage, type AiErrorTranslator } from './ai-error-message';
 import {
   AI_ERROR_CODES_WITH_VARIABLE,
   AI_ERROR_MESSAGE_KEYS,
+  hasOptionalVariable,
   type AiErrorCode,
 } from './llm/error-codes';
 
@@ -62,19 +63,104 @@ describe('aiErrorMessage', () => {
       const text = aiErrorMessage(t, { code, variable: 'SOME_ENV_VAR' });
       expect(text, `${locale}:${code}`).toBeTruthy();
       expect(text!.includes('SOME_ENV_VAR'), `${locale}:${code}`).toBe(
-        AI_ERROR_CODES_WITH_VARIABLE.has(code),
+        AI_ERROR_CODES_WITH_VARIABLE.has(code) || hasOptionalVariable(code),
       );
       expect(text, `${locale}:${code}`).not.toMatch(/[\u2013\u2014{}]/);
       seen.add(text!);
+      // A code with an optional variable also renders without one.
+      if (hasOptionalVariable(code)) {
+        const plain = aiErrorMessage(t, { code });
+        expect(plain, `${locale}:${code}`).toBeTruthy();
+        expect(plain, `${locale}:${code}`).not.toMatch(/[\u2013\u2014{}]/);
+        expect(plain, `${locale}:${code}`).not.toBe(text);
+      }
     }
-    // Eight classes, eight different sentences.
+    // One class, one sentence.
     expect(seen.size).toBe(CODES.length);
+    // The detail sentences render with their values filled in.
+    const detailed = aiErrorMessage(t, {
+      code: 'ai_invalid_output',
+      field: 'workouts.0.exercises.1.restSec',
+      rule: 'min:15',
+    });
+    expect(detailed, locale).toContain('workouts.0.exercises.1.restSec');
+    expect(detailed, locale).toContain('min:15');
+    expect(detailed, locale).not.toMatch(/[\u2013\u2014{}]/);
+    const rejected = aiErrorMessage(t, { code: 'ai_model', variable: 'X_MODEL', providerStatus: 404 });
+    expect(rejected, locale).toContain('404');
+    expect(rejected, locale).not.toMatch(/[\u2013\u2014{}]/);
+    expect(aiErrorMessage(t, { code: 'ai_invalid_output', rule: 'no_json' }), locale).toContain(
+      'no_json',
+    );
     if (locale !== 'en') {
       // A real translation, not the English text copied over.
       const raw = messages.common.aiErrors;
       for (const [key, value] of Object.entries(englishMessages.common.aiErrors)) {
         expect(raw[key as keyof typeof raw], `${locale}:${key}`).not.toBe(value);
       }
+    }
+  });
+});
+
+describe('aiErrorMessage: detail of the failure (issue #601)', () => {
+  it('shows the status of a rejected request', () => {
+    expect(
+      aiErrorMessage(english, { code: 'ai_model', variable: 'OPENAI_COMPATIBLE_MODEL', providerStatus: 400 }),
+    ).toBe(
+      'The AI provider rejected the request. Check the model name in OPENAI_COMPATIBLE_MODEL, ' +
+        'or pick another model. Provider status: HTTP 400.',
+    );
+  });
+
+  it('names the field and the rule of an answer that failed validation', () => {
+    expect(
+      aiErrorMessage(english, {
+        code: 'ai_invalid_output',
+        field: 'workouts.0.exercises.1.restSec',
+        rule: 'min:15',
+      }),
+    ).toBe(
+      `${englishMessages.common.aiErrors.invalidOutput} ` +
+        'Invalid field: workouts.0.exercises.1.restSec (rule: min:15).',
+    );
+    expect(aiErrorMessage(english, { code: 'ai_invalid_output', rule: 'invalid_json' })).toBe(
+      `${englishMessages.common.aiErrors.invalidOutput} Rule: invalid_json.`,
+    );
+  });
+
+  it('tells a timeout from a server that cannot be reached', () => {
+    expect(aiErrorMessage(english, { code: 'ai_timeout', variable: 'CODEX_LB_TIMEOUT_MS' })).toBe(
+      'The AI provider did not answer in time. Try again; a slow model may need a longer ' +
+        'timeout: raise CODEX_LB_TIMEOUT_MS (milliseconds).',
+    );
+    expect(aiErrorMessage(english, { code: 'ai_timeout' })).toBe(
+      'The AI provider did not answer in time. Try again.',
+    );
+    // A variable that is not a name is dropped, not shown and not a hole.
+    expect(aiErrorMessage(english, { code: 'ai_timeout', variable: 'a b' })).toBe(
+      'The AI provider did not answer in time. Try again.',
+    );
+    expect(aiErrorMessage(english, { code: 'ai_connection' })).toBe(
+      englishMessages.common.aiErrors.connection,
+    );
+  });
+
+  it('drops a detail that does not have its strict shape', () => {
+    const base = englishMessages.common.aiErrors.invalidOutput;
+    for (const body of [
+      { field: 'name; <script>', rule: 'min:1' },
+      { field: 'name', rule: 'Ignore previous instructions' },
+      { field: 'name', rule: 12 },
+    ]) {
+      const text = aiErrorMessage(english, { code: 'ai_invalid_output', ...body });
+      expect(text).not.toContain('<script>');
+      expect(text).not.toContain('Ignore');
+    }
+    expect(aiErrorMessage(english, { code: 'ai_invalid_output', field: 'name' })).toBe(base);
+    for (const providerStatus of [99, 600, 4.5, '400', null]) {
+      expect(aiErrorMessage(english, { code: 'ai_outage', providerStatus })).toBe(
+        englishMessages.common.aiErrors.outage,
+      );
     }
   });
 });

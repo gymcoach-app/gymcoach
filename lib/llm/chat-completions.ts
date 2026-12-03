@@ -6,7 +6,7 @@ import type { LlmFailureClass } from './error-codes';
 // not recognised the failure is still a network one.
 function networkFailureClass(err: unknown): LlmFailureClass {
   const found = classifyProviderFailure(err).class;
-  return found === 'unknown' ? 'timeout' : found;
+  return found === 'unknown' ? 'connection' : found;
 }
 
 // Shared client for the OpenAI Chat Completions wire format (request body,
@@ -38,6 +38,9 @@ export interface ChatCompletionsEndpoint {
   refuseRedirects?: boolean;
   // Hint appended to the redirect error (which variable to fix).
   redirectHint?: string;
+  // Bounds the wait for the response headers (see ./timeout), with the
+  // variable that sets it for the error message. Unset: no timer of our own.
+  timeout?: { ms: number; envVar: string };
 }
 
 // Optional floor on the output budget of every call. Reasoning models spend
@@ -115,6 +118,12 @@ async function post(
     ...(stream ? { stream: true } : {}),
   };
 
+  // Cleared once the headers arrive, so a started stream is not capped.
+  const controller = endpoint.timeout ? new AbortController() : null;
+  const timer =
+    controller && endpoint.timeout
+      ? setTimeout(() => controller.abort(), endpoint.timeout.ms)
+      : null;
   let res: Response;
   try {
     res = await fetch(endpoint.url, {
@@ -122,8 +131,17 @@ async function post(
       headers: { 'Content-Type': 'application/json', ...endpoint.headers },
       body: JSON.stringify(body),
       ...(endpoint.refuseRedirects ? { redirect: 'manual' as const } : {}),
+      ...(controller ? { signal: controller.signal } : {}),
     });
   } catch (err) {
+    if (controller?.signal.aborted && endpoint.timeout) {
+      throw new LlmError(
+        504,
+        `${sentence(endpoint.label)} timed out after ${Math.round(endpoint.timeout.ms / 1000)}s ` +
+          `(${endpoint.timeout.envVar}).`,
+        'timeout',
+      );
+    }
     throw new LlmError(
       502,
       `Network failure to ${endpoint.label}: ${redact(
@@ -132,6 +150,8 @@ async function post(
       )}`,
       networkFailureClass(err),
     );
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 
   if (
@@ -153,6 +173,7 @@ async function post(
       res.status,
       `${sentence(endpoint.label)} ${res.status}: ${redact(text, endpoint.secrets).slice(0, 500)}`,
       classifyProviderFailure({ status: res.status, body: text.slice(0, 2000) }).class,
+      { providerStatus: res.status },
     );
   }
   return res;
@@ -185,6 +206,7 @@ export async function completeChat(
         type: json.error.type,
         message: typeof json.error.message === 'string' ? json.error.message : undefined,
       }).class,
+      typeof json.error.code === 'number' ? { providerStatus: json.error.code } : undefined,
     );
   }
   const choice = json.choices?.[0];
@@ -198,7 +220,7 @@ export async function completeChat(
     );
   }
   if (!text) {
-    throw new LlmError(502, 'Empty response from the coach.', 'model');
+    throw new LlmError(502, 'Empty response from the coach.', 'invalid_output', { rule: 'empty' });
   }
   return { text, modelUsed: json.model ?? endpoint.model };
 }
