@@ -73,7 +73,7 @@ export const programs = {
     supersetUpdateError: 'Nie udało się zaktualizować superserii.',
     reorderError: 'Nie udało się zapisać nowej kolejności.',
     reorderStale:
-      'Ta sesja została zmieniona gdzie indziej i została wczytana ponownie. Spróbuj przenieść ją jeszcze raz.',
+      'Ta sesja została zmieniona gdzie indziej i została wczytana ponownie. Spróbuj ponownie przenieść ćwiczenie.',
     reorderAnnouncement: '{name}: pozycja {position} z {total}.',
     supersetLimit: 'Osiągnięto limit superserii w tej sesji.',
     supersetPaired: 'Ćwiczenia połączone w superserię.',

@@ -179,26 +179,37 @@ describe('WorkoutCard reordering (issue #557)', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  // After a server answer the rows are reloaded, so a stale editor does not
+  // fail every retry; without one (offline) they are not, since a failed
+  // refresh would fall back to a full page reload.
   it.each([
-    ['the server refuses', () => Promise.resolve(Response.json({ error: 'no' }, { status: 400 }))],
-    ['the network fails', () => Promise.reject(new TypeError('offline'))],
-  ])('restores the previous order and shows an error when %s', async (_label, respond) => {
-    fetchMock.mockImplementation(respond);
-    const user = userEvent.setup({ delay: null });
-    render(<WorkoutCard workout={workout(three())} catalog={[]} />);
+    [
+      'the server refuses',
+      () => Promise.resolve(Response.json({ error: 'no' }, { status: 400 })),
+      1,
+    ],
+    ['the network fails', () => Promise.reject(new TypeError('offline')), 0],
+  ])(
+    'restores the previous order and shows an error when %s',
+    async (_label, respond, refreshes) => {
+      fetchMock.mockImplementation(respond);
+      const user = userEvent.setup({ delay: null });
+      render(<WorkoutCard workout={workout(three())} catalog={[]} />);
 
-    await user.click(within(await openMenu(user, 2)).getByRole('menuitem', { name: 'Move up' }));
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Could not save the new order.'));
-    expect(shown()).toEqual(['Bench', 'Squat', 'Running']);
-    // The rows are reloaded, so a stale editor does not fail every retry.
-    expect(refresh).toHaveBeenCalledTimes(1);
+      await user.click(within(await openMenu(user, 2)).getByRole('menuitem', { name: 'Move up' }));
+      await waitFor(() =>
+        expect(toast.error).toHaveBeenCalledWith('Could not save the new order.'),
+      );
+      expect(shown()).toEqual(['Bench', 'Squat', 'Running']);
+      expect(refresh).toHaveBeenCalledTimes(refreshes);
 
-    // The row can be moved again afterwards.
-    const menu = await openMenu(user, 2);
-    expect(within(menu).getByRole('menuitem', { name: 'Move up' })).not.toHaveAttribute(
-      'aria-disabled',
-    );
-  });
+      // The row can be moved again afterwards.
+      const menu = await openMenu(user, 2);
+      expect(within(menu).getByRole('menuitem', { name: 'Move up' })).not.toHaveAttribute(
+        'aria-disabled',
+      );
+    },
+  );
 
   it('says the session changed elsewhere and reloads it when the server refuses a superset split', async () => {
     // Another tab or an MCP client paired Bench and Running meanwhile: this

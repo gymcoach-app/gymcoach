@@ -240,9 +240,11 @@ export function WorkoutCard({ workout, catalog }: Props) {
           : null;
         const stale = res?.status === 400 && body?.error === WORKOUT_ORDER_SPLITS_SUPERSET_MESSAGE;
         toast.error(t(stale ? 'reorderStale' : 'reorderError'));
-        // Reload the rows either way, so the next move starts from what the
-        // server holds instead of failing again until a manual reload.
-        router.refresh();
+        // When the server answered, reload the rows, so the next move starts
+        // from what it holds instead of failing again until a manual reload.
+        // Not without an answer (offline): a refresh whose data request fails
+        // falls back to a full page reload, losing other unsaved state.
+        if (res) router.refresh();
         return;
       }
       router.refresh();

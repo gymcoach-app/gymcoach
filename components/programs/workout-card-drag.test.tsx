@@ -761,33 +761,38 @@ describe('WorkoutCard drag-and-drop (issue #557)', () => {
   });
 
   describe('saving', () => {
+    // After a server answer the rows are reloaded (#602), so a stale editor
+    // does not fail every retry; without one (offline) they are not, since a
+    // failed refresh would fall back to a full page reload.
     it.each([
       [
         'the server refuses',
         () => Promise.resolve(Response.json({ error: 'no' }, { status: 400 })),
+        1,
       ],
-      ['the network fails', () => Promise.reject(new TypeError('offline'))],
-    ])('restores the previous order and shows an error when %s', async (_label, respond) => {
-      fetchMock.mockImplementation(respond);
-      render(<WorkoutCard workout={workout(three())} catalog={[]} />);
-      dragTo('Running', middleOf(0) - 10);
-      expect(shown()).toEqual(['Running', 'Bench', 'Squat']);
+      ['the network fails', () => Promise.reject(new TypeError('offline')), 0],
+    ])(
+      'restores the previous order and shows an error when %s',
+      async (_label, respond, refreshes) => {
+        fetchMock.mockImplementation(respond);
+        render(<WorkoutCard workout={workout(three())} catalog={[]} />);
+        dragTo('Running', middleOf(0) - 10);
+        expect(shown()).toEqual(['Running', 'Bench', 'Squat']);
 
-      await waitFor(() =>
-        expect(toast.error).toHaveBeenCalledWith('Could not save the new order.'),
-      );
-      expect(shown()).toEqual(['Bench', 'Squat', 'Running']);
-      // The rows are reloaded after a failure (#602), so a stale editor does
-      // not fail every retry.
-      expect(refresh).toHaveBeenCalledTimes(1);
+        await waitFor(() =>
+          expect(toast.error).toHaveBeenCalledWith('Could not save the new order.'),
+        );
+        expect(shown()).toEqual(['Bench', 'Squat', 'Running']);
+        expect(refresh).toHaveBeenCalledTimes(refreshes);
 
-      // The row can be dragged again afterwards.
-      fetchMock.mockResolvedValue(Response.json({ ok: true }));
-      await waitFor(() => expect(grip('Running')).not.toHaveAttribute('aria-disabled'));
-      dragTo('Running', middleOf(0) - 10);
-      expect(shown()).toEqual(['Running', 'Bench', 'Squat']);
-      await waitFor(() => expect(refresh).toHaveBeenCalledTimes(2));
-    });
+        // The row can be dragged again afterwards.
+        fetchMock.mockResolvedValue(Response.json({ ok: true }));
+        await waitFor(() => expect(grip('Running')).not.toHaveAttribute('aria-disabled'));
+        dragTo('Running', middleOf(0) - 10);
+        expect(shown()).toEqual(['Running', 'Bench', 'Squat']);
+        await waitFor(() => expect(refresh).toHaveBeenCalledTimes(refreshes + 1));
+      },
+    );
 
     it('keeps an earlier saved drop when a later one fails', async () => {
       render(<WorkoutCard workout={workout(three())} catalog={[]} />);
