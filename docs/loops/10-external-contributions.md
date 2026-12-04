@@ -483,6 +483,31 @@ the author's text - it re-derives the work itself.
    `autonomy-baseline-<date>[suffix]` is pushed at the pre-merge `main` before the
    merge call. Any other hard-block path, alone or next to `messages/**` (a Prisma
    migration, `i18n/**`, any group B path), keeps the issue human-only.
+   **The merge gate checks this rule** (#596 part B,
+   `automation/publish/external-request.ts`). For a PR authored by a maintainer
+   account it reads the PR body's `Closes`, `Fixes`, `Resolves`, `Refs` and
+   `Adopted from` links, and the author of each linked issue from the API; an issue
+   of ours derived from an external one (a batch issue, a leftover, an adoption)
+   carries **one line, `Adopted from #n`**, naming the external issue, and the gate
+   follows it to the external author. An issue of ours labelled `adopted` without
+   that line refuses the merge until it is added. When the PR touches a hard-block
+   path (group A or B), the gate refuses unless an **operator authorization is
+   recorded on the PR** for every such path: a comment posted with
+   `automation/review/authorize.ts <pr> --paths ... --words "..." --date YYYY-MM-DD`,
+   quoting the operator's words verbatim and the day they said them, for the paths
+   they agreed to. Record only what the operator said, for this PR and these paths;
+   never turn a broader or older answer into one. The `messages/**` exception above
+   needs no authorization when every request is an issue (a contributor's own PR is not
+   an adopted issue, so a follow-up to one, like #548 to #544, needs an authorization); its lens condition is enforced by lens routing, which
+   requires both security lenses on the group A diff of any PR of ours that
+   implements an external request; the rollback tag stays a step of `ship-pr`. **The
+   loop and the operator share one GitHub account**, so the gate cannot tell who
+   posted an authorization: the check prevents slips, not forgery. Within that limit,
+   a request that no PR body link and no `Adopted from` marker names (a contributor
+   credited only in prose, a batch issue with no marker) is not seen, and the PR body is
+   read live when the gate runs, so an edit that drops the link before the merge
+   bypasses the check. The accepted link forms are listed in `automation/README.md`
+   ("Merge gate").
 3. **Adoption**: for a clean, in-scope issue, the loop verifies the claim
    against the code, re-derives the requirement in its own words (never
    copying text verbatim), then implements it through the normal pipeline -

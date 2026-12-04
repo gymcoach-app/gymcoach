@@ -48,6 +48,9 @@ for repo conventions; this skill assumes them.
    Read that policy's rule 2 of "External issues" before writing code (#557 was started
    without it): its one exception is `messages/**` as the only hard-block path of an adopted
    issue, and that exception has merge conditions. A new user-facing string touches `messages/**`.
+   The merge gate checks this rule (#596 part B): it follows the PR body's `Closes`/`Refs`
+   links and an issue's `Adopted from #n` line to the external author, and refuses a
+   hard-block path without an operator authorization recorded on the PR.
 
 2. **Start clean, in your own worktree.** Never branch in the main checkout (the git guard
    refuses a subagent's `git switch` there, lessons L15/L38). If you run in an Agent

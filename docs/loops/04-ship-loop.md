@@ -157,6 +157,45 @@ that is pushed for merge (or on a clean checkout of it), on its own line, and re
 exit code (L55). When `main` is merged in without hand edits afterwards, that run still
 counts. After any fixup, run it again.
 
+## An external request on a hard-block path needs a recorded authorization
+
+Rule 2 of "External issues" (`10-external-contributions.md`) makes a PR of ours that
+implements an external author's request a human task when it touches a hard-block path.
+The rule lived in prose: #346, #565 and #568 were merged without it being checked. Since
+#596 (part B) the merge gate checks it for every PR authored by a maintainer account:
+
+- **The request.** The PR body's `Closes`, `Fixes`, `Resolves`, `Refs` and `Adopted from`
+  links are read, and each linked issue's author comes from the API. A non-maintainer
+  author makes it an external request. An issue of ours derived from an external one
+  carries one line, `Adopted from #n`, and the gate follows it to the external author
+  (#333 reads "Adopted from #331"). An issue of ours labelled `adopted` without that line
+  refuses until it is added.
+- **The paths.** Group A or group B, read with git at the approved SHA.
+- **The authorization.** A PR comment posted with `automation/review/authorize.ts`,
+  quoting the operator's words and their date, for the paths they agreed to (exact paths
+  or `dir/**`). Every hard-block path the PR touches must be covered. It binds paths, not
+  a head, so a fixup inside the scope keeps it and one that adds a hard-block path does
+  not.
+- **`messages/**` alone**, for an external issue (not a contributor's PR), needs no
+  authorization (operator, 2026-11-25), and, as on every
+  PR of ours that implements an external request, lens routing then requires the
+  egress/backdoor (`security`) and `threat-model` lenses on the group A diff instead of
+  advising them. The rollback tag before the merge stays a step of the skill.
+- **The refusal** (`external-request-unauthorized`) names the issue, its external author,
+  the hard-block paths not covered, and the exact `authorize.ts` command to run once the
+  operator has said yes. Ask first; never record an answer the operator did not give.
+
+Replayed on the history (a test in `automation/publish/gate.test.ts`): #568, and without
+a recorded authorization #597, #603 and #604, are refused (their OKs were given in
+conversation, not on GitHub); so is #548 (`messages/**` only, but a follow-up to f1dot4's
+PR #544, not an adopted issue). #346 and #565 (`messages/**` only) are refused by the
+now-required security lenses (#346 has no review record, #565's has no threat-model
+lens); #591 and #605 (`messages/**` only, both security lenses) pass. The loop and the
+operator share one GitHub account, so the check prevents slips, not forgery, and the PR
+body is read live at merge time, so an edit that drops the link bypasses it. Details in
+[`automation/README.md`](../../automation/README.md), "Merge gate"; the code is
+[`external-request.ts`](../../automation/publish/external-request.ts).
+
 ## How it chains
 
 `implement-issue` (`02`) and `write-up` (`05`) both produce PRs; the ship loop merges

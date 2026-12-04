@@ -37,6 +37,14 @@
 // default tier for a docs-only diff), on the content of the approved head or
 // of a head whose records carry over to it. The rule, its exemptions and its
 // limits are in local-gate.ts; the decision names the ledger line it accepted.
+//
+// A maintainer-authored PR that implements an external author's request (a
+// linked issue by a non-maintainer, directly or through `Adopted from #n`) and
+// touches a hard-block path also needs an operator authorization recorded on
+// the PR for each such path (#596 part B, rule 2 of "External issues" in
+// docs/loops/10-external-contributions.md), unless every hard-block path is
+// under messages/; either way its group A paths then require both security
+// lenses. The rule and its limits are in external-request.ts.
 
 import type { ReviewEvidence } from '@/automation/review/comment';
 import { STOPPING_SEVERITIES, type StructuredReview } from '@/automation/review/schema';
@@ -53,6 +61,13 @@ import {
   type LocalGateReport,
   evaluateLocalGate,
 } from '@/automation/publish/local-gate';
+import {
+  type ExternalRequestEvidence,
+  type ExternalRequestRefusalCode,
+  type ExternalRequestReport,
+  evaluateExternalRequest,
+} from '@/automation/publish/external-request';
+import type { ParsedAuthorizations } from '@/automation/review/authorization';
 
 export const FULL_SHA = /^[0-9a-f]{40}$/;
 
@@ -131,6 +146,11 @@ export interface GateInput {
   // made before an update-branch still counts, #596). Never used for review
   // records. Absent: the local gate uses `baseUpdates`.
   localGateBaseUpdates?: BaseUpdateEvidence;
+  // The external requests the PR body links, followed through `Adopted from`
+  // markers (external-request-collect.ts), and the operator authorizations
+  // recorded on the PR (review/authorization.ts).
+  externalRequest: ExternalRequestEvidence;
+  authorizations: ParsedAuthorizations;
 }
 
 // One verified hop: `head` is a merge commit whose first parent is
@@ -204,7 +224,8 @@ export type RefusalCode =
   | 'review-comment-invalid'
   | 'changed-files-unreadable'
   | 'review-lens-missing'
-  | LocalGateRefusalCode;
+  | LocalGateRefusalCode
+  | ExternalRequestRefusalCode;
 
 export interface Refusal {
   code: RefusalCode;
@@ -255,6 +276,9 @@ export type GateDecision =
       // The local gate run that allowed the merge (the ledger line), or why
       // none is required for this author.
       localGate: LocalGateReport;
+      // Whether the PR implements an external request on a hard-block path,
+      // and what allowed it.
+      externalRequest: ExternalRequestReport;
     }
   | { mergeable: false; refusals: Refusal[] };
 
@@ -396,6 +420,16 @@ export function evaluateMergeGate(input: GateInput): GateDecision {
   });
   if (!localGate.ok) refuse(localGate.code, localGate.detail);
 
+  // An external request on a hard-block path (#596 part B).
+  const external = evaluateExternalRequest({
+    pr: pull.number,
+    authorTier: input.authorTier,
+    changedPaths: input.changedFiles.paths,
+    requests: input.externalRequest,
+    authorizations: input.authorizations,
+  });
+  if (!external.ok) refuse(external.code, external.detail);
+
   if (pull.mergeableState !== 'clean') {
     refuse(
       'not-clean',
@@ -403,7 +437,9 @@ export function evaluateMergeGate(input: GateInput): GateDecision {
     );
   }
 
-  if (refusals.length || !reviews || !localGate.ok) return { mergeable: false, refusals };
+  if (refusals.length || !reviews || !localGate.ok || !external.ok) {
+    return { mergeable: false, refusals };
+  }
   return {
     mergeable: true,
     sha: approvedSha,
@@ -412,6 +448,7 @@ export function evaluateMergeGate(input: GateInput): GateDecision {
     reviews,
     advisories,
     localGate: localGate.report,
+    externalRequest: external.report,
   };
 }
 
@@ -431,7 +468,11 @@ function evaluateLenses(
     );
     return [];
   }
-  const requirements = requiredLenses({ files: input.changedFiles.paths, tier: input.authorTier });
+  const requirements = requiredLenses({
+    files: input.changedFiles.paths,
+    tier: input.authorTier,
+    externalRequest: implementsExternalRequest(input.externalRequest),
+  });
   const lenses = [...new Set(reviews.flatMap((r) => r.lenses.map(normaliseLens)))];
   const { missing, advisoryMissing } = lensCoverage(requirements, lenses);
   for (const r of missing) {
@@ -441,6 +482,13 @@ function evaluateLenses(
     );
   }
   return advisoryMissing.map((r) => `${r.rule}: one of [${r.anyOf.join(', ')}] (${r.reason})`);
+}
+
+// Whether the PR links an external request for lens routing. An unresolved
+// link counts (it refuses on a hard-block path anyway), and so does a GitHub
+// error: the stricter lenses fail safe.
+export function implementsExternalRequest(e: ExternalRequestEvidence): boolean {
+  return e.error !== null || e.external.length > 0 || e.unresolved.length > 0;
 }
 
 // A record that stops the merge: not ready, or ready with a blocking or major
