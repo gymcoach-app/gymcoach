@@ -11,6 +11,7 @@ import {
   parseTodayWorkout,
   restrictToAllowedExercises,
   withCatalogSpelling,
+  type TodayAdjustment,
   type TodayWorkout,
   type TodayWorkoutRequest,
 } from '@/lib/schemas/today-workout';
@@ -192,7 +193,10 @@ function numericMap(value: unknown): Record<string, number> | null {
 // Validates the model's text against the contract and, with a gym, against
 // the exercises listed for it. Throws LlmError (invalid_output) otherwise, so
 // the caller never holds a workout that did not pass both checks.
-export function validateTodayWorkout(text: string, plan: TodayWorkoutPlan): TodayWorkout {
+export function validateTodayWorkout(
+  text: string,
+  plan: TodayWorkoutPlan,
+): { workout: TodayWorkout; adjustments: TodayAdjustment[] } {
   const parsed = parseTodayWorkout(text);
   if (!parsed.ok) {
     throw new LlmError(
@@ -203,7 +207,10 @@ export function validateTodayWorkout(text: string, plan: TodayWorkoutPlan): Toda
     );
   }
   if (!plan.gymConstrained) {
-    return withCatalogSpelling(parsed.workout, plan.context.availableExercises);
+    return {
+      workout: withCatalogSpelling(parsed.workout, plan.context.availableExercises),
+      adjustments: parsed.adjustments,
+    };
   }
 
   const checked = restrictToAllowedExercises(parsed.workout, plan.context.availableExercises);
@@ -215,7 +222,7 @@ export function validateTodayWorkout(text: string, plan: TodayWorkoutPlan): Toda
       { field: `exercises.${checked.exerciseIndex}.name`, rule: 'not_in_gym' },
     );
   }
-  return checked.workout;
+  return { workout: checked.workout, adjustments: parsed.adjustments };
 }
 
 export interface GeneratedTodayWorkout {
@@ -223,6 +230,8 @@ export interface GeneratedTodayWorkout {
   workoutId: string;
   name: string;
   exerciseCount: number;
+  // Values the repair step moved into range before saving (issue #601 rule).
+  adjustments: TodayAdjustment[];
 }
 
 // Generates today's session and saves it as an ordinary workout of the user's
@@ -239,7 +248,7 @@ export async function generateTodayWorkout(
     messages: [{ role: 'user', content: todayUserMessage(plan.context) }],
     maxTokens: 4000,
   });
-  const workout = validateTodayWorkout(text, plan);
+  const { workout, adjustments } = validateTodayWorkout(text, plan);
   const saved = await addWorkoutToGeneratedSessions(userId, workout);
-  return { ...saved, name: workout.name, exerciseCount: workout.exercises.length };
+  return { ...saved, name: workout.name, exerciseCount: workout.exercises.length, adjustments };
 }

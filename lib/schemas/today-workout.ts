@@ -3,6 +3,10 @@ import type { ZodIssue } from 'zod';
 import type { MuscleGroup } from '@/lib/prisma-client';
 import { extractJsonObject, generatedWorkoutSchema } from '@/lib/schemas/program-generation';
 import {
+  normalizeGeneratedProgram,
+  type NormalizedExerciseField,
+} from '@/lib/schemas/program-generation-normalize';
+import {
   TODAY_FOCUS_VALUES,
   TODAY_MINUTES_MAX,
   TODAY_MINUTES_MIN,
@@ -14,8 +18,8 @@ import {
 // ============================================================
 // A SEPARATE contract from the coach <adjustments> block and from whole-program
 // generation: the model returns ONE workout for today. Its exercises reuse the
-// generated-exercise shape, so the saved result is an ordinary workout. Pure
-// module (no DB imports). The request bounds live in today-workout-options.ts.
+// generated-exercise shape and the same bounded repair, so the saved result is
+// an ordinary workout. Pure module (no DB imports). The request bounds live in today-workout-options.ts.
 
 export * from '@/lib/schemas/today-workout-options';
 
@@ -66,13 +70,41 @@ export const todayWorkoutSchema = z.object({
 
 export type TodayWorkout = z.infer<typeof todayWorkoutSchema>;
 
+// A prescription value moved into range before validation.
+export interface TodayAdjustment {
+  exerciseIndex: number;
+  field: NormalizedExerciseField;
+  received: number;
+  used: number;
+}
+
 export type TodayWorkoutParseResult =
-  | { ok: true; workout: TodayWorkout }
+  | { ok: true; workout: TodayWorkout; adjustments: TodayAdjustment[] }
   | { ok: false; error: string; rule: 'no_json' | 'invalid_json' | 'invalid'; issue?: ZodIssue };
 
-// Extracts, parses and validates the workout from raw model text. Strict: no
-// value is repaired here, so anything outside the schema is refused and the
-// caller writes nothing.
+// The bounded repair of program generation (program-generation-normalize.ts,
+// issues #601 and #605), applied to the one workout: a few numeric
+// prescription values are moved to the nearest value the schema accepts, and
+// never in a direction that adds volume or intensity. Everything else is
+// returned untouched for the strict schema to refuse.
+function repairTodayWorkout(raw: unknown): { value: unknown; adjustments: TodayAdjustment[] } {
+  const { value, adjustments } = normalizeGeneratedProgram({ workouts: [raw] });
+  const workouts = (value as { workouts: unknown[] }).workouts;
+  return {
+    value: workouts[0],
+    adjustments: adjustments.map(({ exerciseIndex, field, received, used }) => ({
+      exerciseIndex,
+      field,
+      received,
+      used,
+    })),
+  };
+}
+
+// Extracts, parses and validates the workout from raw model text. Values the
+// repair step can fix safely are fixed and listed in `adjustments`; the strict
+// schema then runs on the repaired data, so anything else outside it is
+// refused and the caller writes nothing.
 export function parseTodayWorkout(text: string): TodayWorkoutParseResult {
   const json = extractJsonObject(text);
   if (!json) {
@@ -88,7 +120,8 @@ export function parseTodayWorkout(text: string): TodayWorkoutParseResult {
       rule: 'invalid_json',
     };
   }
-  const result = todayWorkoutSchema.safeParse(raw);
+  const repaired = repairTodayWorkout(raw);
+  const result = todayWorkoutSchema.safeParse(repaired.value);
   if (!result.success) {
     return {
       ok: false,
@@ -97,7 +130,7 @@ export function parseTodayWorkout(text: string): TodayWorkoutParseResult {
       issue: result.error.issues[0],
     };
   }
-  return { ok: true, workout: result.data };
+  return { ok: true, workout: result.data, adjustments: repaired.adjustments };
 }
 
 // One exercise the lifter can do today, as the route knows it.

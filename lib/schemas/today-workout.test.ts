@@ -119,12 +119,18 @@ describe('parseTodayWorkout', () => {
       'more exercises than a session holds',
       { exercises: Array.from({ length: TODAY_MAX_EXERCISES + 1 }, () => exercise()) },
     ],
-    ['an absurd set count', { exercises: [exercise({ targetSets: 999 })] }],
+    // No safe repair: raising these would add volume or intensity.
     ['zero sets', { exercises: [exercise({ targetSets: 0 })] }],
-    ['a negative rest', { exercises: [exercise({ restSec: -5 })] }],
+    ['negative sets', { exercises: [exercise({ targetSets: -3 })] }],
+    ['zero reps', { exercises: [exercise({ targetRepsMin: 0, targetRepsMax: 0 })] }],
+    ['reps in reserve above the scale', { exercises: [exercise({ targetRIR: 9 })] }],
+    [
+      'a backwards rep range holding an invalid count',
+      { exercises: [exercise({ targetRepsMin: 60, targetRepsMax: 8 })] },
+    ],
+    ['a set count that is not a number', { exercises: [exercise({ targetSets: null })] }],
     ['an unknown muscle group', { exercises: [exercise({ muscleGroup: 'WINGS' })] }],
     ['an unknown category', { exercises: [exercise({ category: 'DROP TABLE' })] }],
-    ['a rep range written backwards', { exercises: [exercise({ targetRepsMin: 12, targetRepsMax: 8 })] }],
     ['a number sent as text', { exercises: [exercise({ targetSets: '3' })] }],
     ['an oversized exercise name', { exercises: [exercise({ name: 'x'.repeat(121) })] }],
     ['an empty exercise name', { exercises: [exercise({ name: '   ' })] }],
@@ -136,6 +142,58 @@ describe('parseTodayWorkout', () => {
     const parsed = parseTodayWorkout(answer(overrides));
     expect(parsed).toMatchObject({ ok: false, rule: 'invalid' });
     if (!parsed.ok) expect(parsed.issue).toBeDefined();
+  });
+
+  // Same bounded repair as program generation (issues #601, #605): a value a
+  // local model got slightly wrong does not cost the whole session, and a
+  // repair never asks more of the lifter than the model did.
+  it('repairs out-of-range prescription values toward less load and lists them', () => {
+    const parsed = parseTodayWorkout(
+      answer({
+        exercises: [
+          exercise({ targetSets: 25, restSec: 0 }),
+          exercise({ name: 'Leg extension', targetRepsMin: 12, targetRepsMax: 8, restSec: 900 }),
+          exercise({ name: 'EZ-bar curl', targetSets: 3.7, targetRIR: -1 }),
+        ],
+      }),
+    );
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    const [first, second, third] = parsed.workout.exercises;
+    // Fewer sets, more rest.
+    expect(first).toMatchObject({ targetSets: 20, restSec: 15 });
+    // The reversed range is swapped, both numbers being ones the model wrote;
+    // rest above ten minutes is capped at ten.
+    expect(second).toMatchObject({ targetRepsMin: 8, targetRepsMax: 12, restSec: 600 });
+    // A fractional set count is rounded down; a negative RIR becomes 0, the
+    // nearest valid value, which is more reps in reserve than asked.
+    expect(third).toMatchObject({ targetSets: 3, targetRIR: 0 });
+    expect(parsed.adjustments).toEqual([
+      { exerciseIndex: 0, field: 'targetSets', received: 25, used: 20 },
+      { exerciseIndex: 0, field: 'restSec', received: 0, used: 15 },
+      { exerciseIndex: 1, field: 'restSec', received: 900, used: 600 },
+      { exerciseIndex: 1, field: 'targetRepsMin', received: 12, used: 8 },
+      { exerciseIndex: 1, field: 'targetRepsMax', received: 8, used: 12 },
+      { exerciseIndex: 2, field: 'targetSets', received: 3.7, used: 3 },
+      { exerciseIndex: 2, field: 'targetRIR', received: -1, used: 0 },
+    ]);
+  });
+
+  it('never repairs a value upward in volume or intensity', () => {
+    const parsed = parseTodayWorkout(
+      answer({ exercises: [exercise({ targetSets: 25, targetRepsMin: 80, targetRepsMax: 90 })] }),
+    );
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    const repaired = parsed.workout.exercises[0]!;
+    expect(repaired.targetSets).toBeLessThanOrEqual(25);
+    expect(repaired.targetRepsMin).toBeLessThanOrEqual(80);
+    expect(repaired.targetRepsMax).toBeLessThanOrEqual(90);
+  });
+
+  it('reports no adjustment for a workout that needed none', () => {
+    const parsed = parseTodayWorkout(answer());
+    expect(parsed.ok && parsed.adjustments).toEqual([]);
   });
 
   it('refuses a whole program in place of one session', () => {
