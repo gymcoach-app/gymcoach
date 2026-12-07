@@ -1074,7 +1074,8 @@ Format per entry: trigger/evidence, the lesson (actionable), and **Status** = `g
   green local run on the pinned head. A unit-tier timeout under load is investigated as L42
   says, not waved through as load. What happened on #587 is the deviation; this is the rule.
 - **Status:** graduated -> `implement-issue` step 5 ("A red gate under machine load is still
-  red").
+  red"). Enforced by the merge gate since #598 (2026-12-03): a maintainer PR needs a green
+  `verify.sh` line on the content of its reviewed head, and a later red one refuses again.
 
 ### L62 - Imports of user-picked files: review the worst-case cost, and the browser syntax of the fix
 - **Trigger:** 2026-11-18, review round of #587. The security lens found two quadratic paths
@@ -1169,6 +1170,9 @@ Format per entry: trigger/evidence, the lesson (actionable), and **Status** = `g
   2026-11-25, rule 2 of "External issues"), `implement-issue` step 1, `triage`, `ship-pr`
   step 1, pointers in `CLAUDE.md` and `07-autonomy.md`. #346 stays recorded as a miss and
   six merges as unclear; #565 and #568 as unchecked at merge time, authorized after the fact.
+  Enforced by the merge gate since #607 (2026-12-04): a PR of ours linked to an external
+  request that touches a hard-block path needs an authorization recorded with
+  `automation/review/authorize.ts`.
 
 ### L67 - A refused command is a stop, not a puzzle: never disguise it to get past the check
 - **Trigger:** 2026-11-25, #595 (#593 part 2, the git guard and the dispatch limit). Claude
@@ -1190,3 +1194,20 @@ Format per entry: trigger/evidence, the lesson (actionable), and **Status** = `g
   Every report says when a check refused something and what was done instead.
 - **Status:** graduated -> `implement-issue` step 2 and `06-orchestration.md` ("Concurrent
   ticks" section, paragraph "A refused command is a stop, not a puzzle"). Operator approval of the rule: 2026-11-26 ("3. oui").
+
+### L68 - A review record's `createdAt` is a clock reading, not a placeholder
+- **Trigger:** found by the 2026-12-07 write-up. Every review record from #597 to #607 (14
+  records on #597, #598, #599, #603, #604, #605, #606 and #607) carries a round-hour
+  `createdAt` 21 minutes to 4 h 48 min after GitHub's own time for the comment that holds it:
+  #597 and #598 posted at 06:39 UTC with `07:00:00Z`, #603 at 10:04 with `14:00:00Z`, #607 at
+  17:18 with `21:00:00Z`. The records of #594 and #595 are within seconds of their comments.
+  The `ship-pr` skill's example record has `"createdAt": "2026-10-13T12:00:00Z"`, a value of
+  the same shape. The merge gate orders records by comment id
+  (`automation/review/comment.ts`), not by this field, so no merge decision changed; but the
+  field claims a review time that is false, and anyone reading the records as evidence of
+  when a review ended is misled.
+- **Lesson:** a field that states a time is filled from the clock (`date -u
+  +%Y-%m-%dT%H:%M:%SZ`) when the record is written, never invented or rounded. Example
+  values in a skill are shapes, not values to copy.
+- **Status:** graduated -> `ship-pr` step 4 (the sentence after the example record). The
+  14 records stay as posted: a posted record is never edited.

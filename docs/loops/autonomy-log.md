@@ -3964,3 +3964,104 @@ page (Edit, "Attach a watch file", heart rate, "Share as image"), the program ed
 Move up / Move down, cardio rows), the print sheet with a cardio row, and the settings page
 with the distance unit and the import sources. The recorded session clip still predates free
 switching, RPE and the free session (past its staleness cap).
+
+## 2026-11-25 to 2026-12-04 - Reliability under load, two merge-gate checks, mattordev's requests: ten PRs, rules turned into code
+
+**Context.** Since the last write-up (#592, merged 2026-11-26, which covered up to #591):
+ten loop-authored PRs, all merged by the maintainer account. **#594** and **#595**
+(2026-11-25, #593 parts 1 and 2: tests red under load, signup in one write, credentials in
+auth form URLs, the local guards), **#597** (2026-11-27, #558 slice 2: RPE and heart rate
+targets for cardio, migration `20261126090000_add_program_exercise_cardio_intensity`),
+**#599** (2026-11-27, #593 part 3: cost bounds instead of wall-clock bounds in tests),
+**#598** (2026-12-03, #596 part A: the merge gate requires a green local run), **#603**
+(2026-12-03, closes #602: MCP `reorder_workout_exercises`), **#604** and **#605**
+(2026-12-03, #601 parts 1 and 2: provider compatibility, timeouts, errors, repair of a
+generated program), **#606** (2026-12-03: exercise images cached when shown, not at
+install) and **#607** (2026-12-04, #596 part B: the external-request check). #597, #602 and
+#601 come from @mattordev. One external PR was declined: #600 (LLMTR as a named provider,
+closed on 2026-12-03 with the generic `openai-compatible` settings that already cover it).
+No revert.
+
+**Rules that became code.** Two rules that lived only in prose were each broken in November,
+and are now checks of `automation/publish/merge.ts`. #598: a maintainer PR needs a green
+`verify.sh` line in the local run ledger on the content of the reviewed head (`--full`, or
+the default tier for a docs-only diff), matched by tree, and a later red run on the same
+content refuses again (L61; #587 had six red runs and no green one). #607: a PR of ours
+that implements an external author's request (`Closes`, `Fixes`, `Resolves`, `Refs`,
+`Adopted from #n`) and touches a hard-block path needs the operator's authorization
+recorded on the PR with `automation/review/authorize.ts` (L66). Both PRs say what they do not
+prove: the ledger and the authorization comment are written by the loop's own account, so
+they prevent slips, not forgery. #607's replay refuses #568, #597, #603 and #604 for lack
+of a recorded authorization; its body and `04-ship-loop.md` say the OKs for #597, #603 and
+#604 were given in conversation. Only #597's is on record in the repository (the 2026-11-26
+answer quoted in `10-external-contributions.md`); for #603 and #604 (whose group B paths,
+`docker-compose*.yml` and `.env.example`, its body says were held for an explicit OK) this
+write-up could not verify the OK. Whether #598 and #607 were themselves merged through
+the checks they add is not established. A first real `authorize.ts` run is still to come
+(#607 review nit: does GitHub return the comment byte for byte).
+
+**Trust policy at merge.** Rollback tags at the pre-merge `main`, checked on the remote:
+`autonomy-baseline-2026-11-27` (`0db48e6`, before #597), `-2026-12-03` (`0a04f51`, before
+#603), `-2026-12-03-604` (`4371134`), `-2026-12-03-605` (`8824fe1`) and `-2026-12-03-606`
+(`d8a488b`). #597, #603, #604, #605 and #606 each have a security and threat-model record
+with no finding next to their correctness and tests record. #598 and #599 have one
+correctness and tests record each.
+
+**Reliability under load (#593, still open).** #594 found why signup stalled in E2E: the
+starter catalog was written as about 50 transactions on one busy Node thread; it is now one
+write. Under 24 busy loops signup specs still failed in 3 runs of 4. The same PR found two
+product defects while reproducing it: a login or signup form submitted before hydration
+sent the password in the URL (CHANGELOG, Security; operator steps in `docs/faq.md`), and
+early typing was erased. #595 did not reproduce the dispatch-limit exit 0 (360 replays) but
+closed three paths that lifted the limit without a word, and made the git guard refuse a
+subagent every `git worktree remove|move|prune`. #599 replaced wall-clock bounds with growth,
+count or reference-cost bounds and capped local E2E at 3 workers. Its review asked for the
+CI headroom of those bounds; the issue records the first CI figures (split 259 of 900 units,
+guard 5.7 of 24, zip 438 of 1400, dispatch-limit 0.2 of 10).
+
+**Green gate.** Ledger `verify` lines from the #591 merge (2026-11-25 07:40 UTC) to the #607
+merge: 36. Six are the #592 write-up's own default-tier runs (4 green, 2 red at the unit
+tier), not counted in its entry. The other 30 are `--full`: 16 green, 14 red. Of the red: 5
+at E2E, 2 at the unit tier, and 7 with no exit code (interrupted: one at the slot wait on
+2026-11-26, six on 2026-12-03 at the unit or build step, each on a head that a later commit
+of its PR replaced; why they stopped is not recorded). Every merged PR has a green `--full`
+line on the tree of its reviewed head: #594 `a44d5a1`, #595 `f22296d`, #597 `623fbf8`, #598
+`ed12ee0`, #599 `a1b6ea8`, #603 `3de0e12`, #604 `c3211f9`, #605 `25bde95`, #606 `23b06c0`,
+#607 `ed4de07`. On 2026-11-26 the same trees were red, #597's at the unit tier and at E2E,
+#598's at E2E, and green the next morning; under #598's rule the later green decides. #598 and #604 were merged on a
+head that adds only a merge of `main` (`0791687`, `b235b9d`); CI was green (five checks) on
+every merged head. The PR bodies say each gate ran pinned (`GYMCOACH_HEAVY_SLOTS=1 taskset -c
+4-11`); the ledger does not record the pinning.
+
+**Still open, causes not established.**
+- Signup specs under very heavy load; `editable-sets-table`, the evals `runner` and
+  `canary-live` timings (#593).
+- The possible 502 behind a proxy that pools upstream connections, from Node's 6 s idle close
+  (#594, untested). No issue was found for it.
+- The original dispatch-limit exit 0 (#595: not reproduced).
+- The seven interrupted gate runs above.
+- #607 follow-ups: a quadratic regex on a body of tens of thousands of spaces (only our own
+  bodies are parsed); #598 nit: one recorder test try may stop testing the race when a
+  second boundary falls inside it under load.
+
+**One metric.** 10 PRs merged, 0 abandoned, 0 reverted (one external PR declined). Token
+spend: the ledger has 24 agents in the window. Two of them name #588 and #592 (the previous
+write-up and its review, about $33 at API list prices) and are left out. The other 22: 5
+Fable 5.2 (implementers; no list price in `automation/usage/prices.ts`) and 17 Opus 5.5
+(reviews, review rounds) at about $57 at API list prices. Agents are assigned to this batch
+by time window, not by PR (their `prRefs` are empty). The orchestrating session's ledger
+lines are cumulative from 2026-11-16 and span this batch and the last one, so its share is
+not computed, and neither is cost per accepted change.
+
+**Lessons.** L61 and L66 are now enforced by the merge gate (#598, #607; statuses updated).
+L68 (new): from #597 on, all 14 review records carry a round-hour `createdAt` 21 minutes to
+4 h 48 min after their comment was posted; the gate orders records by comment id, so no
+merge changed, but the field was false. -> `ship-pr` step 4.
+
+**Media.** No captured page changed visibly at rest: the generator's new adjustments notice
+appears only after a generation that needed a repair, and the catalog's offline notice only
+offline. No re-shoot. Owed, as before plus this batch: the program editor (grips, cardio rows
+with RPE and heart rate), `print-sheet.png` (a cardio row now reads "20 min · RPE 6 · 140-150
+bpm"; the script has no shot for it), the history session page, the settings page (distance
+unit, import sources). The recorded session clip still predates free switching, RPE and the
+free session (past its staleness cap).

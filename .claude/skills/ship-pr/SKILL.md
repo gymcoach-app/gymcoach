@@ -184,6 +184,8 @@ changes on.
    }
    ```
 
+   `createdAt` is the time the record is written, read from the clock (`date -u
+   +%Y-%m-%dT%H:%M:%SZ`), never a placeholder or a rounded guess (lesson L68).
    Severities are `blocking`, `major`, `minor`, `nit`; a `ready` verdict cannot carry a
    blocking or major finding (the schema rejects it), and a file not read in full is
    listed, never implied (lesson L26). Review subagents count against the session's

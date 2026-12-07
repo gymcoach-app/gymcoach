@@ -269,8 +269,11 @@ on your own key - all self-hosted.
   curve), so a hard run reads differently from an easy one.
 - **Conversational coach** - streaming chat grounded in your training data,
   including mid-session with the live workout attached in one tap.
-- **Program generation** - a full program from a one-sentence goal, editable
-  before saving.
+- **Program generation** - a full program from a one-sentence goal (up to 5000
+  characters), editable before saving. A value slightly out of range, such as
+  a rest of 0 s from a local model, is moved to the nearest allowed value in
+  the direction that adds no volume or intensity, and the preview lists every
+  value it adjusted.
 - **Explainable by design** - a "What your coach sees" card shows the exact
   structured context the AI receives.
 - **Your provider** - Anthropic SDK, any OpenRouter model, or any
@@ -323,9 +326,10 @@ on your own key - all self-hosted.
   own key. No subscription, no rate-limited free tier.
 - **ChatGPT / MCP connector** - external agents can analyse your training data
   and, when you enable "Allow changes to saved data" on the connection, change
-  it: create or edit programs, maintain your gym inventory (free weights,
-  equipment and its photos), backfill the equipment on past sets with an
-  audited undo, and update your current bodyweight. Every write asks for
+  it: create or edit programs (reordering a workout's exercises included),
+  maintain your gym inventory (free weights, equipment and its photos),
+  backfill the equipment on past sets with an audited undo, and update your
+  current bodyweight. Every write asks for
   confirmation and is rate limited per connection token, and a capability
   index tool tells a client which tools exist and whether it can write. Details in
   [docs/chatgpt-mcp.md](docs/chatgpt-mcp.md).
@@ -605,8 +609,8 @@ than CI reaching in to a small VPS.
 - [x] RPE as an alternative effort scale to RIR
 - [x] Free session without a program
 - [x] Reorder the exercises of a workout, by drag-and-drop or from the menu
-- [x] Cardio exercises prescribed by duration and distance in a program (first
-      slice of #558)
+- [x] Cardio exercises prescribed by duration and distance in a program, with
+      an optional RPE and heart rate target (slices 1 and 2 of #558)
 - [x] Heart rate in the coach context, and a watch file attached to a logged
       session
 - [x] Heart rate per set from an attached watch file
@@ -616,6 +620,9 @@ than CI reaching in to a small VPS.
 - [x] Kilometers or miles for cardio distance
 - [x] Edit a finished session and log a past workout
 - [x] Filter the exercise catalog by muscle and by your gym's equipment
+- [x] Reorder a workout's exercises from an MCP client
+- [x] Configurable AI request timeouts, AI errors that name their cause, and
+      generated programs kept when a value is slightly out of range
 
 ## Contributing
 
@@ -687,8 +694,10 @@ Notable changes are tracked in the [CHANGELOG](CHANGELOG.md).
   made the case for publishing the production image so self-hosters can pull
   instead of build (#310).
 - [@mattordev](https://github.com/mattordev) - asked for exercise reordering
-  in the program builder (#557, shipped: menu and drag-and-drop) and for
-  cardio-specific prescriptions (#558, the first step has shipped).
+  in the program builder (#557, shipped: menu and drag-and-drop) and through
+  MCP (#602, shipped), for cardio-specific prescriptions (#558, the first two
+  steps have shipped), and reported what a llama.cpp setup needed (#601,
+  shipped: message format, timeouts, errors, program repair).
 - [@gogoku121](https://github.com/gogoku121) - proposed the browsable
   exercise library built on an MIT-licensed dataset (#308, scoped and tracked
   as #320).
