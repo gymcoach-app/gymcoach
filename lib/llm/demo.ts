@@ -3,6 +3,7 @@ import {
   type LlmCompletionResult,
   type LlmProvider,
 } from './types';
+import { demoTodayWorkout } from './demo-today-workout';
 
 // ============================================================
 // Demo provider (LLM_PROVIDER=demo)
@@ -162,6 +163,9 @@ function cannedResponse(system: string, userText = ''): string {
       : DEMO_SET_PARSE_STRENGTH;
   }
   if (system.includes('<adjustments>')) return DEBRIEF; // weekly debrief prompt
+  // "Plan today for me" (issue #539). Checked before program generation: both
+  // prompts ask for a SINGLE JSON object, only this one for a single session.
+  if (system.includes('ONE training session for today')) return demoTodayWorkout(userText);
   if (system.includes('SINGLE JSON object')) return JSON.stringify(DEMO_PROGRAM, null, 2); // program generation prompt
   // In-session chat: the appended payload JSON carries a "currentSession" key
   // only when a live session is attached (the quoted form cannot appear in the
