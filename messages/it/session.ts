@@ -31,7 +31,7 @@ export const session = {
       'Il coach compone una sessione in base ai muscoli recuperati, al tempo che hai e all’attrezzatura della palestra selezionata. Viene salvata nel tuo programma «Generated sessions».',
     minutes: 'Tempo disponibile',
     minutesOption: '{minutes} min',
-    focus: 'Obiettivo',
+    focus: 'Focus',
     focusAuto: 'Muscoli più riposati',
     focusOptions: {
       FULL_BODY: 'Tutto il corpo',
