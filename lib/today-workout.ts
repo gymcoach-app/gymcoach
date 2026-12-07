@@ -10,6 +10,7 @@ import { TODAY_WORKOUT_SYSTEM_PROMPT } from '@/lib/prompts/program-system-prompt
 import {
   parseTodayWorkout,
   restrictToAllowedExercises,
+  withCatalogSpelling,
   type TodayWorkout,
   type TodayWorkoutRequest,
 } from '@/lib/schemas/today-workout';
@@ -201,7 +202,9 @@ export function validateTodayWorkout(text: string, plan: TodayWorkoutPlan): Toda
       parsed.rule === 'invalid' ? detailOfIssue(parsed.issue) : { rule: parsed.rule },
     );
   }
-  if (!plan.gymConstrained) return parsed.workout;
+  if (!plan.gymConstrained) {
+    return withCatalogSpelling(parsed.workout, plan.context.availableExercises);
+  }
 
   const checked = restrictToAllowedExercises(parsed.workout, plan.context.availableExercises);
   if (!checked.ok) {

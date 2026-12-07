@@ -47,6 +47,8 @@ const COVERED_ELSEWHERE: Record<string, string> = {
   'app/api/sessions/[id]/watch-file/route.ts': 'tests/integration/session-watch-file.test.ts',
   // Log a past workout (issue #389): a stranger's workoutId is 404 there.
   'app/api/sessions/past/route.ts': 'tests/integration/session-edit.test.ts',
+  // Plan today's session (issue #539): a stranger's gymId is 404 there.
+  'app/api/coach/today/route.ts': 'tests/integration/coach-today-route.test.ts',
 };
 
 // Routes that take a resource id in the request body AND are not already
@@ -62,6 +64,7 @@ const BODY_ADDRESSED_ROUTES: string[] = [
   'app/api/sets/parse/route.ts', // exerciseId
   'app/api/coach/chat/route.ts', // conversationId
   'app/api/gyms/route.ts', // exerciseConfigs[].exerciseId
+  'app/api/coach/today/route.ts', // gymId
 ];
 
 function findParameterizedRoutes(dir: string): string[] {

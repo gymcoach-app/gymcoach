@@ -122,14 +122,41 @@ export function restrictToAllowedExercises(
   workout: TodayWorkout,
   allowed: readonly AllowedExercise[],
 ): GymCheckResult {
-  const byFoldedName = new Map(allowed.map((e) => [foldName(e.name), e.name]));
+  const lookup = catalogNameLookup(allowed);
   const exercises: TodayWorkout['exercises'] = [];
   for (const [index, exercise] of workout.exercises.entries()) {
-    const catalogName = byFoldedName.get(foldName(exercise.name));
-    if (catalogName === undefined) return { ok: false, exerciseIndex: index };
+    const catalogName = lookup(exercise.name);
+    if (catalogName === null) return { ok: false, exerciseIndex: index };
     exercises.push({ ...exercise, name: catalogName });
   }
   return { ok: true, workout: { ...workout, exercises } };
+}
+
+// Without a gym nothing is refused, but an exercise the catalog already holds
+// under another case still takes the catalog's spelling, for the same reason.
+export function withCatalogSpelling(
+  workout: TodayWorkout,
+  catalog: readonly AllowedExercise[],
+): TodayWorkout {
+  const lookup = catalogNameLookup(catalog);
+  return {
+    ...workout,
+    exercises: workout.exercises.map((exercise) => ({
+      ...exercise,
+      name: lookup(exercise.name) ?? exercise.name,
+    })),
+  };
+}
+
+// An exact name wins; otherwise the first catalog name equal without case.
+function catalogNameLookup(catalog: readonly AllowedExercise[]): (name: string) => string | null {
+  const exact = new Set(catalog.map((e) => e.name));
+  const folded = new Map<string, string>();
+  for (const { name } of catalog) {
+    const key = foldName(name);
+    if (!folded.has(key)) folded.set(key, name);
+  }
+  return (name) => (exact.has(name) ? name : (folded.get(foldName(name)) ?? null));
 }
 
 function foldName(name: string): string {

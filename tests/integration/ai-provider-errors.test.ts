@@ -7,6 +7,7 @@ const mockUserId = vi.mocked(getCurrentUserId);
 
 import { POST as requestDebrief } from '@/app/api/coach/route';
 import { POST as postChat } from '@/app/api/coach/chat/route';
+import { POST as planToday } from '@/app/api/coach/today/route';
 import { POST as generateProgram } from '@/app/api/programs/generate/route';
 import { POST as parseSet } from '@/app/api/sets/parse/route';
 
@@ -105,6 +106,7 @@ const routes: [string, (exerciseId: string) => Promise<Response>][] = [
     'POST /api/sets/parse',
     (exerciseId) => parseSet(jsonReq('/api/sets/parse', { exerciseId, text: '100 for 8' })),
   ],
+  ['POST /api/coach/today', () => planToday(jsonReq('/api/coach/today', { minutes: 45 }))],
 ];
 
 function expectNothingLeaked(raw: string) {

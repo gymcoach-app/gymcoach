@@ -10,6 +10,7 @@ import {
   parseTodayWorkout,
   restrictToAllowedExercises,
   todayWorkoutRequestSchema,
+  withCatalogSpelling,
   type TodayWorkout,
 } from './today-workout';
 
@@ -182,5 +183,28 @@ describe('restrictToAllowedExercises', () => {
       exerciseIndex: 1,
     });
     expect(restrictToAllowedExercises(workout, [])).toEqual({ ok: false, exerciseIndex: 0 });
+  });
+
+  it('prefers the exact name when the catalog holds two spellings', () => {
+    const exact: TodayWorkout = {
+      name: 'x',
+      exercises: [exercise({ name: 'bench' })] as TodayWorkout['exercises'],
+    };
+    const checked = restrictToAllowedExercises(exact, [{ name: 'Bench' }, { name: 'bench' }]);
+    expect(checked.ok && checked.workout.exercises[0]?.name).toBe('bench');
+  });
+});
+
+describe('withCatalogSpelling', () => {
+  it('takes the catalog spelling of a known exercise and keeps an unknown one', () => {
+    const workout: TodayWorkout = {
+      name: 'Anywhere',
+      exercises: [
+        exercise({ name: 'barbell BENCH press' }),
+        exercise({ name: 'Landmine press' }),
+      ] as TodayWorkout['exercises'],
+    };
+    const result = withCatalogSpelling(workout, [{ name: 'Barbell bench press' }]);
+    expect(result.exercises.map((e) => e.name)).toEqual(['Barbell bench press', 'Landmine press']);
   });
 });
