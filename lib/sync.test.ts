@@ -11,9 +11,13 @@ vi.mock('@/lib/indexeddb', async (importOriginal) => {
 
 import { NO_ACCOUNT, recordSignedInAccount } from '@/lib/signed-in-account';
 import {
+  CLAIM_TTL_MS,
+  LEGACY_REFUSAL_CAP,
   bindAutoSync,
+  countRefusedLegacySets,
   countUnsyncedSets,
   deleteSyncedSets,
+  discardRefusedLegacySets,
   drainDroppedEquipment,
   flushPendingSets,
   onEquipmentDropped,
@@ -48,6 +52,8 @@ function pendingSet(): PendingSet {
 const io = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 // Minimal Dexie stand-in: one queued item, patched in place by update().
+// `get` hands back a copy, as Dexie does: a caller that keeps the row it read
+// does not see later writes (issue #496).
 // `where(index)` answers for the two queries sync.ts makes, `status.anyOf` for
 // the flush and `sessionId.equals` for the drain, and `modify` mutates the item
 // through the query as a cursor does rather than handing back a copy.
@@ -60,7 +66,7 @@ function fakeDB(item: PendingSet) {
   const matching = (index: string, value: string) =>
     index === 'sessionId' && item.sessionId === value ? [item] : [];
   const table = {
-    get: vi.fn(async (id: string) => (id === item.localId ? item : undefined)),
+    get: vi.fn(async (id: string) => (id === item.localId ? { ...item } : undefined)),
     where: vi.fn((index: string) => ({
       anyOf: vi.fn((statuses: string[]) => ({
         // Answers like Dexie: only while the item is in a requested status, so
@@ -125,7 +131,8 @@ describe('offline set sync', () => {
           count: vi.fn(async () => (item.status === 'synced' ? 0 : 1)),
         })),
       })),
-      get: vi.fn(async (id: string) => (id === item.localId ? item : undefined)),
+      // A copy, as Dexie returns.
+      get: vi.fn(async (id: string) => (id === item.localId ? { ...item } : undefined)),
       update: vi.fn(async (_id: string, patch: Partial<PendingSet>) => {
         Object.assign(item, patch);
         updates.push(patch);
@@ -479,6 +486,11 @@ describe('per-account offline queue (#490)', () => {
             ),
             filter: vi.fn((keep: (row: PendingSet) => boolean) => ({
               count: vi.fn(async () => byStatus(statuses).filter(keep).length),
+              delete: vi.fn(async () => {
+                const gone = byStatus(statuses).filter(keep);
+                rows.splice(0, rows.length, ...rows.filter((row) => !gone.includes(row)));
+                return gone.length;
+              }),
             })),
           })),
         })),
@@ -616,6 +628,246 @@ describe('per-account offline queue (#490)', () => {
     await flushPendingSets('user-a');
 
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('skips a row that another account claimed between the read and the send (#496)', async () => {
+    const rows = queue().filter((row) => row.localId === 'legacy');
+    const db = rowsDB(rows);
+    // The queue read sees it untagged; by the time this flush claims it, its
+    // owner's session page has tagged it (`hydrateFromServerSets`).
+    db.pendingSets.get.mockImplementation(async (id: string) => {
+      const row = rows.find((candidate) => candidate.localId === id);
+      return row ? { ...row, userId: 'user-a' } : undefined;
+    });
+    mockGetDB.mockReturnValue(db);
+    const fetchMock = vi.spyOn(globalThis, 'fetch');
+
+    const result = await flushPendingSets('user-b');
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(db.pendingSets.update).not.toHaveBeenCalled();
+    expect(rows[0]?.status).toBe('pending');
+    expect(result).toMatchObject({ flushed: 0, failed: 0 });
+  });
+
+  describe('timed claims (#496)', () => {
+    const NOW = 1_800_000_000_000;
+
+    function stuck(claimedAt: number | undefined): PendingSet[] {
+      return [
+        {
+          ...pendingSet(),
+          localId: 'a1',
+          sessionId: 'session-a',
+          userId: 'user-a',
+          status: 'syncing',
+          ...(claimedAt === undefined ? {} : { claimedAt }),
+        },
+      ];
+    }
+
+    beforeEach(() => {
+      vi.spyOn(Date, 'now').mockReturnValue(NOW);
+    });
+
+    it('records when it claims a row', async () => {
+      const rows = queue().filter((row) => row.localId === 'a1');
+      mockGetDB.mockReturnValue(rowsDB(rows));
+      let duringSend: PendingSet | undefined;
+      vi.spyOn(globalThis, 'fetch').mockImplementationOnce(async () => {
+        duringSend = { ...rows[0]! };
+        return created('srv-a1');
+      });
+
+      await flushPendingSets('user-a');
+
+      expect(duringSend).toMatchObject({ status: 'syncing', claimedAt: NOW });
+      expect(rows[0]?.status).toBe('synced');
+    });
+
+    it('leaves a row whose claim has not expired to the flush that holds it', async () => {
+      const rows = stuck(NOW - CLAIM_TTL_MS + 1);
+      mockGetDB.mockReturnValue(rowsDB(rows));
+      const fetchMock = vi.spyOn(globalThis, 'fetch');
+
+      const result = await flushPendingSets('user-a');
+
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(rows[0]).toMatchObject({ status: 'syncing', claimedAt: NOW - CLAIM_TTL_MS + 1 });
+      expect(result).toMatchObject({ flushed: 0, failed: 0, pending: 0 });
+    });
+
+    it('takes over a row whose claim expired and sends it', async () => {
+      const rows = stuck(NOW - CLAIM_TTL_MS);
+      mockGetDB.mockReturnValue(rowsDB(rows));
+      const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(created('srv-a1'));
+
+      const result = await flushPendingSets('user-a');
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/sessions/session-a/sets');
+      expect(rows[0]).toMatchObject({ status: 'synced', serverId: 'srv-a1', claimedAt: NOW });
+      expect(result).toMatchObject({ flushed: 1, failed: 0, pending: 0 });
+    });
+
+    it('starts the clock of a syncing row that has no claim time, then takes it over', async () => {
+      const rows = stuck(undefined);
+      mockGetDB.mockReturnValue(rowsDB(rows));
+      const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(created('srv-a1'));
+
+      await flushPendingSets('user-a');
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(rows[0]).toMatchObject({ status: 'syncing', claimedAt: NOW });
+
+      vi.spyOn(Date, 'now').mockReturnValue(NOW + CLAIM_TTL_MS - 1);
+      await flushPendingSets('user-a');
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      vi.spyOn(Date, 'now').mockReturnValue(NOW + CLAIM_TTL_MS);
+      await flushPendingSets('user-a');
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(rows[0]?.status).toBe('synced');
+    });
+
+    it('restarts the clock of a claim dated in the future instead of waiting for it', async () => {
+      const rows = stuck(NOW + 24 * 60 * 60 * 1000);
+      mockGetDB.mockReturnValue(rowsDB(rows));
+      const fetchMock = vi.spyOn(globalThis, 'fetch');
+
+      await flushPendingSets('user-a');
+
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(rows[0]).toMatchObject({ status: 'syncing', claimedAt: NOW });
+    });
+
+    it("does not take over another account's expired claim", async () => {
+      const rows = stuck(NOW - CLAIM_TTL_MS);
+      mockGetDB.mockReturnValue(rowsDB(rows));
+      const fetchMock = vi.spyOn(globalThis, 'fetch');
+
+      await flushPendingSets('user-b');
+
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(rows[0]).toMatchObject({ status: 'syncing', claimedAt: NOW - CLAIM_TTL_MS });
+    });
+
+    it('puts a taken-over legacy row back as pending, not syncing, on a 404', async () => {
+      const rows = stuck(NOW - CLAIM_TTL_MS).map((row) => ({ ...row, userId: undefined }));
+      mockGetDB.mockReturnValue(rowsDB(rows));
+      vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+        new Response(JSON.stringify({ error: 'Session not found.' }), { status: 404 }),
+      );
+
+      const result = await flushPendingSets('user-b');
+
+      expect(rows[0]?.status).toBe('pending');
+      expect(rows[0]?.userId).toBeUndefined();
+      expect(result).toMatchObject({ flushed: 0, failed: 0, pending: 1 });
+    });
+  });
+
+  describe('legacy rows the server keeps refusing (#496)', () => {
+    const notFound = () =>
+      new Response(JSON.stringify({ error: 'Session not found.' }), { status: 404 });
+
+    function legacyRows(): PendingSet[] {
+      return queue().filter((row) => row.localId === 'legacy');
+    }
+
+    it('stops sending the row for an account after the cap, and keeps it', async () => {
+      const rows = legacyRows();
+      mockGetDB.mockReturnValue(rowsDB(rows));
+      const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => notFound());
+
+      for (let flush = 1; flush <= LEGACY_REFUSAL_CAP; flush += 1) {
+        expect(await countRefusedLegacySets('user-b')).toBe(0);
+        await flushPendingSets('user-b');
+        expect(fetchMock).toHaveBeenCalledTimes(flush);
+        expect(rows[0]?.refusals).toEqual({ 'user-b': flush });
+      }
+      const result = await flushPendingSets('user-b');
+
+      expect(fetchMock).toHaveBeenCalledTimes(LEGACY_REFUSAL_CAP);
+      expect(result).toMatchObject({ flushed: 0, failed: 0, pending: 0 });
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ status: 'pending', attempts: 0, lastError: null });
+      expect(rows[0]?.userId).toBeUndefined();
+      expect(await countRefusedLegacySets('user-b')).toBe(1);
+    });
+
+    it('counts refusals per account: the owner still sends a row refused to someone else', async () => {
+      const rows = legacyRows().map((row) => ({
+        ...row,
+        refusals: { 'user-b': LEGACY_REFUSAL_CAP },
+      }));
+      mockGetDB.mockReturnValue(rowsDB(rows));
+      const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(created('srv-legacy'));
+
+      expect(await countRefusedLegacySets('user-a')).toBe(0);
+      const result = await flushPendingSets('user-a');
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(result).toMatchObject({ flushed: 1, pending: 0 });
+      expect(rows[0]).toMatchObject({ status: 'synced', serverId: 'srv-legacy', userId: 'user-a' });
+      // Tagged now, so it is nobody's to discard.
+      expect(await countRefusedLegacySets('user-b')).toBe(0);
+    });
+
+    it('keeps the counts of the other accounts when one more refusal is recorded', async () => {
+      const rows = legacyRows().map((row) => ({ ...row, refusals: { 'user-b': 2 } }));
+      mockGetDB.mockReturnValue(rowsDB(rows));
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async () => notFound());
+
+      await flushPendingSets('user-c');
+
+      expect(rows[0]?.refusals).toEqual({ 'user-b': 2, 'user-c': 1 });
+    });
+
+    it('does not cap a refused row that has an owner: it stays failed and counted', async () => {
+      const rows = queue().filter((row) => row.localId === 'a1');
+      mockGetDB.mockReturnValue(rowsDB(rows));
+      const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => notFound());
+
+      for (let flush = 0; flush <= LEGACY_REFUSAL_CAP; flush += 1) {
+        await flushPendingSets('user-a');
+      }
+
+      expect(fetchMock).toHaveBeenCalledTimes(LEGACY_REFUSAL_CAP + 1);
+      expect(rows[0]).toMatchObject({ status: 'failed', attempts: LEGACY_REFUSAL_CAP + 1 });
+      expect(rows[0]?.refusals).toBeUndefined();
+      expect(await countUnsyncedSets('user-a')).toBe(1);
+      expect(await countRefusedLegacySets('user-a')).toBe(0);
+    });
+
+    it('discards only the rows refused to this account, on request', async () => {
+      const refused = { 'user-b': LEGACY_REFUSAL_CAP, 'user-c': 1 };
+      const rows: PendingSet[] = [
+        { ...legacyRows()[0]!, localId: 'refused', refusals: refused },
+        { ...legacyRows()[0]!, localId: 'refused-failed', status: 'failed', refusals: refused },
+        // Another account's flush is sending it right now: it may be theirs.
+        { ...legacyRows()[0]!, localId: 'refused-syncing', status: 'syncing', refusals: refused },
+        { ...legacyRows()[0]!, localId: 'below-cap', refusals: { 'user-b': LEGACY_REFUSAL_CAP - 1 } },
+        { ...legacyRows()[0]!, localId: 'never-tried' },
+        ...queue().filter((row) => row.localId !== 'legacy'),
+      ];
+      mockGetDB.mockReturnValue(rowsDB(rows));
+
+      expect(await countRefusedLegacySets('user-b')).toBe(2);
+      expect(await countRefusedLegacySets('user-c')).toBe(0);
+      expect(await discardRefusedLegacySets('user-c')).toBe(0);
+      expect(rows).toHaveLength(7);
+
+      expect(await discardRefusedLegacySets('user-b')).toBe(2);
+
+      expect(rows.map((row) => row.localId)).toEqual([
+        'refused-syncing',
+        'below-cap',
+        'never-tried',
+        'a1',
+        'b1',
+      ]);
+      expect(await countRefusedLegacySets('user-b')).toBe(0);
+    });
   });
 
   it('sends nothing once another tab signed in a different account or logged out', async () => {
