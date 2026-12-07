@@ -55,6 +55,18 @@ export interface PendingSet {
 
   createdAt: number; // epoch ms
   status: PendingSetStatus;
+  // When the flush that set `syncing` claimed the row, epoch ms (issue #496).
+  // A claim older than CLAIM_TTL_MS (lib/sync.ts) belongs to a flush that died
+  // and is taken over. Only read while `status` is `syncing`; a later status
+  // leaves the old value in place. Optional, and not indexed, so there is no
+  // schema version bump: rows written before the field simply lack it, and a
+  // `syncing` one among them gets its clock started by the next flush.
+  claimedAt?: number;
+  // Untagged legacy rows only (issue #496): how many times the server answered
+  // 404 to each account that tried to send the row, by user id. An account at
+  // LEGACY_REFUSAL_CAP (lib/sync.ts) stops sending it and is offered to
+  // discard it. Optional and not indexed, like `claimedAt`.
+  refusals?: Record<string, number>;
   // If synced: server id returned by the API. Allows reconciliation
   // with the UI state and avoids double-POST on retry.
   serverId: string | null;
@@ -84,6 +96,7 @@ class GymCoachDB extends Dexie {
       // a session's sets), status (to scan the pending ones).
       // `userId` (#490) is not indexed: every read that needs it already
       // narrows by status or sessionId first, so no schema version bump.
+      // Same for `claimedAt` and `refusals` (#496).
       pendingSets: 'localId, sessionId, status, createdAt',
     });
   }

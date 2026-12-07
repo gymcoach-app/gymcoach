@@ -3,6 +3,7 @@ import { LogoutButton } from '@/components/auth/logout-button';
 import { NavLinks } from '@/components/shared/nav-links';
 import { OfflineIndicator } from '@/components/shared/offline-indicator';
 import { SyncBootstrap } from '@/components/shared/sync-bootstrap';
+import { UnsentSetsNotice } from '@/components/shared/unsent-sets-notice';
 import { ThemeToggle } from '@/components/shared/theme-toggle';
 import { LanguageSelector } from '@/components/shared/language-selector';
 import Link from 'next/link';
@@ -24,6 +25,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           </Link>
           <div className="flex items-center gap-2">
             <OfflineIndicator userId={userId} />
+            <UnsentSetsNotice userId={userId} />
             <LanguageSelector />
             <ThemeToggle />
             <LogoutButton />
