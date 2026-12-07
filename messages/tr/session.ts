@@ -24,6 +24,28 @@ export const session = {
     '{count, plural, other {Bu seansta # set zaten kaydedildi}}. Özette görmek için seansı bitir.',
   starting: 'Başlatılıyor...',
   startError: 'Seans başlatılamadı.',
+  planToday: {
+    title: 'Bugünkü seansımı planla',
+    description:
+      'Koç; toparlanmış kaslarına, ayırabildiğin süreye ve seçili spor salonunun ekipmanına göre tek bir seans hazırlar. Seans "Generated sessions" programına kaydedilir.',
+    minutes: 'Ayırabildiğin süre',
+    minutesOption: '{minutes} dk',
+    focus: 'Odak',
+    focusAuto: 'En dinlenmiş kaslar',
+    focusOptions: {
+      FULL_BODY: 'Tüm vücut',
+      UPPER: 'Üst vücut',
+      LOWER: 'Alt vücut',
+      PUSH: 'İtiş',
+      PULL: 'Çekiş',
+    },
+    action: 'Planla ve başlat',
+    planning: 'Seansın planlanıyor...',
+    error: 'Seans planlanamadı. Lütfen tekrar dene.',
+    noAvailableExercise:
+      'Kataloğundaki hiçbir egzersiz bu spor salonunda yapılamıyor. Başka bir salon seç veya ayarlardan ekipmanını gözden geçir.',
+    rateLimited: 'Çok fazla istek. Lütfen biraz bekle.',
+  },
   trainingGym: 'Bu seansın spor salonu',
   trainingGymDescription:
     'Seçilen ekipman, sonradan salon değiştirsen bile bu antrenmana bağlı kalır.',

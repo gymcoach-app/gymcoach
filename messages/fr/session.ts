@@ -25,6 +25,28 @@ export const session = {
     '{count, plural, one {# série est déjà enregistrée} other {# séries sont déjà enregistrées}} dans cette séance. Terminez-la pour les voir dans le récapitulatif.',
   starting: 'Démarrage...',
   startError: 'Impossible de démarrer la séance.',
+  planToday: {
+    title: 'Planifier ma séance du jour',
+    description:
+      'Le coach compose une séance à partir des muscles récupérés, du temps dont vous disposez et du matériel de la salle sélectionnée. Elle est enregistrée dans votre programme « Generated sessions ».',
+    minutes: 'Temps disponible',
+    minutesOption: '{minutes} min',
+    focus: 'Objectif',
+    focusAuto: 'Muscles les plus frais',
+    focusOptions: {
+      FULL_BODY: 'Corps entier',
+      UPPER: 'Haut du corps',
+      LOWER: 'Bas du corps',
+      PUSH: 'Poussée',
+      PULL: 'Tirage',
+    },
+    action: 'Planifier et démarrer',
+    planning: 'Préparation de votre séance...',
+    error: 'Impossible de planifier une séance. Veuillez réessayer.',
+    noAvailableExercise:
+      'Aucun exercice de votre catalogue n’est disponible dans cette salle. Choisissez une autre salle ou vérifiez son matériel dans les réglages.',
+    rateLimited: 'Trop de demandes. Veuillez patienter un instant.',
+  },
   trainingGym: 'Salle pour cette séance',
   trainingGymDescription:
     'L’inventaire sélectionné reste attaché à cette séance même si vous changez de salle ensuite.',

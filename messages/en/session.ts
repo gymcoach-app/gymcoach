@@ -21,6 +21,28 @@ export const session = {
     '{count, plural, one {# set is} other {# sets are}} already logged in this session. Finish to see them in the summary.',
   starting: 'Starting...',
   startError: 'Could not start the session.',
+  planToday: {
+    title: 'Plan today for me',
+    description:
+      'The coach builds one session from the muscles that are recovered, the time you have and the equipment of the selected gym. It is saved in your "Generated sessions" program.',
+    minutes: 'Time available',
+    minutesOption: '{minutes} min',
+    focus: 'Focus',
+    focusAuto: 'Freshest muscles',
+    focusOptions: {
+      FULL_BODY: 'Full body',
+      UPPER: 'Upper body',
+      LOWER: 'Lower body',
+      PUSH: 'Push',
+      PULL: 'Pull',
+    },
+    action: 'Plan and start',
+    planning: 'Planning your session...',
+    error: 'Could not plan a session. Please try again.',
+    noAvailableExercise:
+      'No exercise of your catalog is available at this gym. Choose another gym or review its equipment in the settings.',
+    rateLimited: 'Too many requests. Please wait a moment.',
+  },
   trainingGym: 'Gym for this session',
   trainingGymDescription:
     'The selected inventory stays attached to this workout even if you switch gyms later.',

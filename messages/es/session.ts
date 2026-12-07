@@ -25,6 +25,28 @@ export const session = {
     '{count, plural, one {Ya hay # serie registrada} other {Ya hay # series registradas}} en esta sesión. Termínala para verlas en el resumen.',
   starting: 'Empezando...',
   startError: 'No se pudo empezar la sesión.',
+  planToday: {
+    title: 'Planifica mi sesión de hoy',
+    description:
+      'El coach crea una sesión con los músculos recuperados, el tiempo que tienes y el equipamiento del gimnasio seleccionado. Se guarda en tu programa «Generated sessions».',
+    minutes: 'Tiempo disponible',
+    minutesOption: '{minutes} min',
+    focus: 'Enfoque',
+    focusAuto: 'Músculos más descansados',
+    focusOptions: {
+      FULL_BODY: 'Cuerpo completo',
+      UPPER: 'Tren superior',
+      LOWER: 'Tren inferior',
+      PUSH: 'Empuje',
+      PULL: 'Tirón',
+    },
+    action: 'Planificar y empezar',
+    planning: 'Planificando tu sesión...',
+    error: 'No se pudo planificar la sesión. Inténtalo de nuevo.',
+    noAvailableExercise:
+      'Ningún ejercicio de tu catálogo está disponible en este gimnasio. Elige otro gimnasio o revisa su equipamiento en los ajustes.',
+    rateLimited: 'Demasiadas solicitudes. Espera un momento.',
+  },
   trainingGym: 'Gimnasio para esta sesión',
   trainingGymDescription:
     'El inventario seleccionado queda asociado a este entrenamiento aunque cambies de gimnasio más tarde.',

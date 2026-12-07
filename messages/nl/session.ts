@@ -25,6 +25,28 @@ export const session = {
     '{count, plural, one {Er is al # set} other {Er zijn al # sets}} gelogd in deze sessie. Rond af om ze in het overzicht te zien.',
   starting: 'Starten...',
   startError: 'Kon de sessie niet starten.',
+  planToday: {
+    title: 'Plan mijn sessie van vandaag',
+    description:
+      'De coach stelt één sessie samen op basis van de herstelde spieren, de tijd die je hebt en de apparatuur van de gekozen sportschool. Ze wordt opgeslagen in je programma "Generated sessions".',
+    minutes: 'Beschikbare tijd',
+    minutesOption: '{minutes} min',
+    focus: 'Focus',
+    focusAuto: 'Best herstelde spieren',
+    focusOptions: {
+      FULL_BODY: 'Hele lichaam',
+      UPPER: 'Bovenlichaam',
+      LOWER: 'Onderlichaam',
+      PUSH: 'Duwen',
+      PULL: 'Trekken',
+    },
+    action: 'Plannen en starten',
+    planning: 'Je sessie wordt gepland...',
+    error: 'Kon geen sessie plannen. Probeer het opnieuw.',
+    noAvailableExercise:
+      'Geen enkele oefening uit je catalogus is beschikbaar in deze sportschool. Kies een andere sportschool of controleer de apparatuur in de instellingen.',
+    rateLimited: 'Te veel verzoeken. Wacht even.',
+  },
   trainingGym: 'Sportschool voor deze sessie',
   trainingGymDescription:
     'Het gekozen materiaal blijft aan deze training gekoppeld, ook als je later van sportschool wisselt.',

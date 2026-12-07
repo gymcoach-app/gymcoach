@@ -2,6 +2,12 @@ import { z } from 'zod';
 import type { ZodIssue } from 'zod';
 import type { MuscleGroup } from '@/lib/prisma-client';
 import { extractJsonObject, generatedWorkoutSchema } from '@/lib/schemas/program-generation';
+import {
+  TODAY_FOCUS_VALUES,
+  TODAY_MINUTES_MAX,
+  TODAY_MINUTES_MIN,
+  type TodayFocus,
+} from '@/lib/schemas/today-workout-options';
 
 // ============================================================
 // "Plan today for me" (issue #539): request and model-output contracts
@@ -9,18 +15,9 @@ import { extractJsonObject, generatedWorkoutSchema } from '@/lib/schemas/program
 // A SEPARATE contract from the coach <adjustments> block and from whole-program
 // generation: the model returns ONE workout for today. Its exercises reuse the
 // generated-exercise shape, so the saved result is an ordinary workout. Pure
-// module (no DB imports): the client imports the request bounds from here.
+// module (no DB imports). The request bounds live in today-workout-options.ts.
 
-export const TODAY_MINUTES_MIN = 10;
-export const TODAY_MINUTES_MAX = 180;
-
-// Session lengths the UI offers. The route accepts any whole number in range.
-export const TODAY_MINUTES_OPTIONS = [20, 30, 45, 60, 90] as const;
-export const TODAY_DEFAULT_MINUTES = 45;
-
-// What the lifter wants to train. Omitted: the freshest muscle groups decide.
-export const TODAY_FOCUS_VALUES = ['FULL_BODY', 'UPPER', 'LOWER', 'PUSH', 'PULL'] as const;
-export type TodayFocus = (typeof TODAY_FOCUS_VALUES)[number];
+export * from '@/lib/schemas/today-workout-options';
 
 // Muscle groups each focus covers. Used to list a focus's exercises first in
 // the model's context and by the demo provider's draft; FULL_BODY covers all.

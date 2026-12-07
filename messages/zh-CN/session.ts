@@ -22,6 +22,28 @@ export const session = {
   freestyleLoggedSets: '{count, plural, other {本次训练已记录 # 个训练组}}。结束训练后可在总结中查看。',
   starting: '正在开始...',
   startError: '无法开始训练。',
+  planToday: {
+    title: '为我安排今天的训练',
+    description:
+      '教练会根据已恢复的肌群、你的可用时间和所选健身房的器械，安排一次训练，并保存到你的“Generated sessions”训练计划中。',
+    minutes: '可用时间',
+    minutesOption: '{minutes} 分钟',
+    focus: '训练重点',
+    focusAuto: '恢复最好的肌群',
+    focusOptions: {
+      FULL_BODY: '全身',
+      UPPER: '上肢',
+      LOWER: '下肢',
+      PUSH: '推',
+      PULL: '拉',
+    },
+    action: '安排并开始',
+    planning: '正在安排训练...',
+    error: '无法安排训练，请重试。',
+    noAvailableExercise:
+      '动作库中没有可在该健身房完成的动作。请选择其他健身房，或在设置中检查其器械。',
+    rateLimited: '请求过多，请稍候再试。',
+  },
   trainingGym: '本次训练使用的健身房',
   trainingGymDescription: '本次训练选择的器械清单会保持关联，即使之后切换健身房也不会改变。',
   noExercises: '本次训练暂无动作。',

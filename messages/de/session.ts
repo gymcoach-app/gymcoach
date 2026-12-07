@@ -25,6 +25,28 @@ export const session = {
     '{count, plural, one {# Satz ist} other {# Sätze sind}} in dieser Einheit bereits eingetragen. Beende sie, um sie in der Zusammenfassung zu sehen.',
   starting: 'Startet...',
   startError: 'Einheit konnte nicht gestartet werden.',
+  planToday: {
+    title: 'Heutige Einheit für mich planen',
+    description:
+      'Der Coach stellt eine Einheit aus den erholten Muskeln, deiner verfügbaren Zeit und der Ausstattung des gewählten Gyms zusammen. Sie wird in deinem Programm „Generated sessions“ gespeichert.',
+    minutes: 'Verfügbare Zeit',
+    minutesOption: '{minutes} Min.',
+    focus: 'Schwerpunkt',
+    focusAuto: 'Am besten erholte Muskeln',
+    focusOptions: {
+      FULL_BODY: 'Ganzkörper',
+      UPPER: 'Oberkörper',
+      LOWER: 'Unterkörper',
+      PUSH: 'Drücken',
+      PULL: 'Ziehen',
+    },
+    action: 'Planen und starten',
+    planning: 'Deine Einheit wird geplant...',
+    error: 'Die Einheit konnte nicht geplant werden. Bitte versuche es erneut.',
+    noAvailableExercise:
+      'Keine Übung aus deinem Katalog ist in diesem Gym verfügbar. Wähle ein anderes Gym oder prüfe seine Ausstattung in den Einstellungen.',
+    rateLimited: 'Zu viele Anfragen. Bitte warte einen Moment.',
+  },
   trainingGym: 'Gym für diese Einheit',
   trainingGymDescription:
     'Das ausgewählte Inventar bleibt an dieses Workout gebunden, auch wenn du später das Gym wechselst.',
