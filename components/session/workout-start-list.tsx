@@ -13,6 +13,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { PlanTodayCard } from '@/components/session/plan-today-card';
 import { StartWorkoutButton } from '@/components/session/start-workout-button';
 
 interface WorkoutOption {
@@ -100,6 +101,10 @@ export function WorkoutStartList({
           </Card>
         </li>
       </ul>
+
+      {/* Plan today for me (issue #539): a generated session for the gym
+          selected above. Outside the list: it is not a saved workout. */}
+      <PlanTodayCard gymId={gymId === 'none' ? null : gymId} />
     </>
   );
 }

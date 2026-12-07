@@ -25,6 +25,28 @@ export const session = {
     '{count, plural, one {# serie è già registrata} other {# serie sono già registrate}} in questa sessione. Terminala per vederle nel riepilogo.',
   starting: 'Avvio...',
   startError: 'Impossibile iniziare la sessione.',
+  planToday: {
+    title: 'Pianifica la mia sessione di oggi',
+    description:
+      'Il coach compone una sessione in base ai muscoli recuperati, al tempo che hai e all’attrezzatura della palestra selezionata. Viene salvata nel tuo programma «Generated sessions».',
+    minutes: 'Tempo disponibile',
+    minutesOption: '{minutes} min',
+    focus: 'Focus',
+    focusAuto: 'Muscoli più riposati',
+    focusOptions: {
+      FULL_BODY: 'Tutto il corpo',
+      UPPER: 'Parte superiore',
+      LOWER: 'Parte inferiore',
+      PUSH: 'Spinta',
+      PULL: 'Trazione',
+    },
+    action: 'Pianifica e inizia',
+    planning: 'Pianificazione della sessione...',
+    error: 'Impossibile pianificare la sessione. Riprova.',
+    noAvailableExercise:
+      'Nessun esercizio del tuo catalogo è disponibile in questa palestra. Scegli un’altra palestra o controlla la sua attrezzatura nelle impostazioni.',
+    rateLimited: 'Troppe richieste. Attendi un momento.',
+  },
   trainingGym: 'Palestra per questa sessione',
   trainingGymDescription:
     'L’inventario selezionato resta associato a questo allenamento anche se in seguito cambi palestra.',

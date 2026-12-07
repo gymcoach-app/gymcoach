@@ -25,6 +25,28 @@ export const session = {
     '{count, plural, one {W tej sesji zapisano już # serię} few {W tej sesji zapisano już # serie} many {W tej sesji zapisano już # serii} other {W tej sesji zapisano już # serii}}. Zakończ ją, aby zobaczyć je w podsumowaniu.',
   starting: 'Rozpoczynanie...',
   startError: 'Nie udało się rozpocząć sesji.',
+  planToday: {
+    title: 'Zaplanuj mi dzisiejszą sesję',
+    description:
+      'Trener układa jedną sesję na podstawie zregenerowanych mięśni, czasu, którym dysponujesz, i sprzętu wybranej siłowni. Sesja jest zapisywana w programie „Generated sessions”.',
+    minutes: 'Dostępny czas',
+    minutesOption: '{minutes} min',
+    focus: 'Cel sesji',
+    focusAuto: 'Najbardziej wypoczęte mięśnie',
+    focusOptions: {
+      FULL_BODY: 'Całe ciało',
+      UPPER: 'Górna część ciała',
+      LOWER: 'Dolna część ciała',
+      PUSH: 'Pchanie',
+      PULL: 'Ciągnięcie',
+    },
+    action: 'Zaplanuj i rozpocznij',
+    planning: 'Planowanie sesji...',
+    error: 'Nie udało się zaplanować sesji. Spróbuj ponownie.',
+    noAvailableExercise:
+      'Żadne ćwiczenie z twojego katalogu nie jest dostępne na tej siłowni. Wybierz inną siłownię lub sprawdź jej sprzęt w ustawieniach.',
+    rateLimited: 'Zbyt wiele żądań. Poczekaj chwilę.',
+  },
   trainingGym: 'Siłownia na tę sesję',
   trainingGymDescription:
     'Wybrany sprzęt pozostaje przypisany do tego treningu, nawet jeśli później zmienisz siłownię.',
