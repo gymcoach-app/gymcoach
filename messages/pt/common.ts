@@ -95,6 +95,13 @@ export const common = {
     syncNow: 'Sincronizar agora',
     syncing: 'Sincronizando {count}...',
     pending: 'Offline · {count, plural, one {# pendente} other {# pendentes}}',
+    // Legacy sets the sync stopped sending for this account (issue #496).
+    unsentTitle: 'Séries que não puderam ser enviadas',
+    unsentDescription:
+      'Há séries salvas neste dispositivo que não puderam ser enviadas ({count}): o treino delas não foi encontrado na sua conta. Se outra pessoa usa o GymCoach neste dispositivo, elas podem ser dessa pessoa e serão enviadas quando ela entrar. Descarte-as apenas se ninguém precisar delas.',
+    unsentKeep: 'Manter',
+    unsentDiscard: 'Descartar',
+    unsentDiscardError: 'Não foi possível descartar as séries. Tente novamente.',
   },
   errors: {
     generic: 'Algo deu errado. Tente novamente.',

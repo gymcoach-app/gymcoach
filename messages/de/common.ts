@@ -95,6 +95,13 @@ export const common = {
     syncNow: 'Jetzt synchronisieren',
     syncing: 'Synchronisiere {count}...',
     pending: 'Offline · {count, plural, one {# ausstehend} other {# ausstehend}}',
+    // Legacy sets the sync stopped sending for this account (issue #496).
+    unsentTitle: 'Sätze, die nicht gesendet werden konnten',
+    unsentDescription:
+      'Auf diesem Gerät gespeicherte Sätze konnten nicht gesendet werden ({count}): Das zugehörige Training wurde in deinem Konto nicht gefunden. Wenn noch jemand GymCoach auf diesem Gerät nutzt, gehören die Sätze vielleicht dieser Person und werden gesendet, sobald sie sich anmeldet. Verwirf sie nur, wenn niemand sie braucht.',
+    unsentKeep: 'Behalten',
+    unsentDiscard: 'Verwerfen',
+    unsentDiscardError: 'Die Sätze konnten nicht verworfen werden. Bitte versuche es erneut.',
   },
   errors: {
     generic: 'Etwas ist schiefgelaufen. Bitte versuche es erneut.',
