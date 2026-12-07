@@ -198,6 +198,7 @@ describe('today prompt (issue #539)', () => {
   });
 
   it('holds no em dash or en dash', () => {
-    expect(TODAY_WORKOUT_SYSTEM_PROMPT).not.toMatch(/[–—]/);
+    const dashes = new RegExp(`[${String.fromCharCode(0x2013, 0x2014)}]`);
+    expect(TODAY_WORKOUT_SYSTEM_PROMPT).not.toMatch(dashes);
   });
 });
