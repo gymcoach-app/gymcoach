@@ -53,9 +53,12 @@ flowchart LR
 These are the operating procedures the agents are instructed to follow. Three
 transitions now have code behind them. The shipping skill routes every merge
 through [`automation/publish/merge.ts`](../../automation/publish/merge.ts), which
-merges only at the reviewed head SHA, with all required CI checks green on it and
-a structured review record for that head and base; it constrains an agent that
-follows the skill, since it runs with the caller's own GitHub token. And
+merges only at the reviewed head SHA, with all required CI checks green on it,
+a structured review record for that head and base, a green local `verify.sh` run
+on the same content in the run ledger (maintainer PRs, since #598), and, for a PR
+of ours that implements an external request on a hard-block path, the
+operator's authorization recorded on the PR (since #607); it constrains an agent
+that follows the skill, since it runs with the caller's own GitHub token. And
 `verify.sh --full` prepares its own test database. A Claude Code PreToolUse hook
 ([`automation/hooks/guard-git.cjs`](../../automation/hooks/guard-git.cjs)) refuses
 subagents' HEAD-moving git commands in checkouts they do not own. The repository does not yet
@@ -67,7 +70,7 @@ The journal also records occasions when the procedure failed.
 | Capability             | Current implementation                                                                                                                                                                                                                                                                              | Next step                                                                                 |
 | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
 | Task pipeline          | Claude Code loops invoking repository skills                                                                                                                                                                                                                                                        | Versioned controller with durable task state                                              |
-| Verification           | Local gate, CI, independent reviews; a merge gate that needs green CI and a structured review record for the exact head and base                                                                                                                                                                    | Revalidate the combined result when `main` moves under a reviewed PR                      |
+| Verification           | Local gate, CI, independent reviews; a merge gate that needs green CI and a structured review record for the exact head and base, and a green local run on that content in the ledger                                                                                                               | Revalidate the combined result when `main` moves under a reviewed PR                      |
 | Isolation              | Worktree procedures, a git guard hook for subagents, container verification scripts, a test database that `verify.sh --full` starts and migrates itself                                                                                                                                             | Enforced worker isolation and separate publishing authority                               |
 | Limits                 | Documented attempt, merge, and turn-budget limits                                                                                                                                                                                                                                                   | Runtime accounting and enforced aggregate limits                                          |
 | Memory                 | Git, issues, run journal, lessons, skills                                                                                                                                                                                                                                                           | Indexed retrieval and executable fixes for recurring mistakes                             |

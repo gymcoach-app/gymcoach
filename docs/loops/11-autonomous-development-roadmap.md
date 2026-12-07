@@ -237,6 +237,10 @@ remain attributable after a model or skill upgrade.
       proves review evidence for the exact commits exists, not that the review was
       independent; the loop posts its records from the same account that authors its
       PRs, so independence still rests on procedure (a separate reviewer agent).
+      Since #598 a maintainer PR also needs a green local `verify.sh` run on the
+      content of that head in the run ledger, matched by tree
+      ([`local-gate.ts`](../../automation/publish/local-gate.ts)); the ledger is a
+      local file the loop writes itself, so this prevents slips, not forgery.
 - [ ] Pin every merge to the approved head, including maintainer-authored PRs.
       When the base changes, validate the new combined result before merging, through
       a merge queue or an equivalent serialized integration check.

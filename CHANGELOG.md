@@ -9,6 +9,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- MCP clients can reorder the exercises of a workout with the new
+  `reorder_workout_exercises` tool: it takes the workout's complete list of
+  program exercise IDs in the new order, saves it through the same checks as the
+  program editor (a missing, extra, repeated or foreign ID is refused and nothing
+  is saved), keeps targets, notes and supersets as they were, and returns the
+  new order with names and positions. An order that splits a superset is now
+  refused, by the tool and by the order endpoint the editor uses (the editor
+  always moves a superset as one block, so it is not affected). It needs a write-enabled token and the
+  trainee's confirmation, like the other program write tools. Requested by
+  mattordev (#603, closes #602).
+- A cardio exercise in a program can carry an intensity target next to its
+  duration: an RPE from 1 to 10 and a heart rate range in bpm, both optional.
+  The workout card and the print sheet read "20 min · RPE 6 · 140-150 bpm", the
+  live session shows the intensity to hold in the set logger next to its inputs,
+  the coach reads it as the plan, and backups carry it (format version 15; older
+  backups still import). Second slice of the cardio prescription asked for by
+  mattordev (#597, part of #558).
+- Loop tooling: the merge gate refuses a PR of ours that implements an
+  external author's request (linked by `Closes`, `Fixes`, `Resolves`, `Refs` or
+  an `Adopted from #n` line) and touches a hard-block path, unless the
+  operator's authorization for those paths is recorded on the PR with
+  `automation/review/authorize.ts`; the `messages/**`-only exception for
+  external issues keeps its conditions, now with both security lenses required
+  (#607, part B of #596).
+- Loop tooling: the merge gate refuses a maintainer PR unless the local run
+  ledger holds a green `verify.sh` run on the content of the reviewed head
+  (`--full`; the default tier for a docs-only diff), matched by tree, with a
+  later red run on the same content refusing again; external PRs are exempt,
+  since their code is not run locally (#598, part A of #596).
 - Drag-and-drop reordering in the program editor: every exercise row has a
   grip that drags with a mouse, a finger or a pen, and a line shows where the
   exercise will land. A superset moves as one block and cannot be split or
@@ -325,6 +354,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Loop tooling: the subagent limit hook no longer lifts itself silently when
+  its state lock is busy or its state cannot be read (it counts without the
+  lock, and a skipped check is printed and logged), and the git guard reads
+  more command forms and refuses a subagent any `git worktree remove`, `move`
+  or `prune` (a dry run excepted) (#595, part 2 of #593).
+- AI program generation no longer throws away a usable program for one
+  out-of-range value such as `restSec: 0` from a local model: rest, sets, reps,
+  RIR and the autoregulation coefficients are moved to the nearest allowed
+  value, never toward more volume or intensity, and the review screen lists
+  every adjusted value. A program that still fails validation names the first
+  field and rule left after that repair. The program goal now accepts up to
+  5000 characters. Reported by mattordev (#605, closes #601).
+- Self-hosted models behind an OpenAI-compatible server work more reliably
+  (#604, part 1 of #601, reported by mattordev): the Responses API client (`codex-lb`) sends every history item with
+  `type: "message"`, which llama.cpp requires for the chat's earlier turns; the
+  wait for a non-streamed answer is configurable with `CODEX_LB_TIMEOUT_MS`
+  (default 2 minutes) and `OPENAI_COMPATIBLE_TIMEOUT_MS` (default 5 minutes, the
+  most Node's fetch allows), an invalid value keeping the default with one
+  warning; and a failed AI call now says which of these happened, in every
+  language: the provider rejected the request (with its HTTP status), did not
+  answer in time (naming the variable to raise), could not be reached, or
+  answered with something that failed validation (with the field and the rule,
+  for example `workouts.0.exercises.1.restSec` and `min:15`). The self-hosting
+  guide lists the reverse proxy timeouts a slow model also needs raised.
+- Signing up writes the account and its starter exercise catalog in one
+  database transaction instead of about fifty: the form answers faster on a busy
+  server, a failure can no longer leave an account with half a catalog whose
+  email cannot be registered again, and the same signup sent twice at once
+  (a double tap) answers `409` for the second one instead of a server error
+  (#594, part 1 of #593).
 - Apple Health import, hardened: the routes, ECGs and clinical document of an
   `export.zip` are dropped as they are read instead of being kept in memory,
   only the first export file of an archive is read, an export that unpacks to
@@ -531,6 +590,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Installing the app no longer downloads every exercise image: the service
+  worker precached all 164 technique frames (about 10.9 MB, taking the precache
+  from about 13.6 MB to 2.6 MB once removed) at install, even for exercises a
+  user never opens. It now keeps each image the first time it is
+  shown (cache first, at most 200 images for 90 days, only successful
+  responses), so an image seen once still works offline. The app shell and pages
+  are precached as before. On an existing install, the update drops the
+  precached images: each one works offline again only after it has been viewed
+  online once. Offline, an image never viewed shows a short notice
+  in the technique dialog, and the catalog and workout thumbnails fall back to
+  their no-image look instead of a broken image (#606).
 - Loop tooling: the merge gate carries a review record over to a newer head by
   itself when the commits added since the reviewed head are only merges of
   `main` and the PR's diff is identical (`git patch-id --stable`, same file
@@ -576,6 +646,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- A sign-in or sign-up form submitted before the page had finished loading
+  (slow phone, slow network) was sent as a page request with the email and the
+  password readable (URL-encoded) in the URL: `/login?email=...&password=...`.
+  It affects every earlier version, only the person who pressed the button that
+  early, and only their own credentials. The forms are now sent as a POST, the
+  server redirects a `/login` or `/signup` URL that carries a query string to
+  the bare page, no redirect carries a query string to or from these pages, a
+  redirected form POST is answered 303 so its body is not sent again, the two
+  pages are no longer kept in the offline cache, and entries an earlier version
+  cached for them are deleted the next time the app is opened. **Operators:**
+  such a URL may be in the access logs of your reverse proxy and of any CDN or
+  tunnel that terminates TLS in front of it (request line and referer), in the
+  history of the browser used (and the devices it syncs to) and, until the app
+  is next opened there, in its offline cache. Search your logs for `/login?`
+  and `/signup?` with `password=` and redact what you find. For an affected
+  account: change its password (an admin procedure, there is no self-service
+  change), set a new `JWT_SECRET` and recreate the app container (`docker
+  compose up -d`; a plain `restart` keeps the old secret) to end the sessions
+  already open (a new password does not end them), review and revoke its MCP tokens, which
+  depend on neither, and change the password wherever else it was used. The
+  steps are in `docs/faq.md`, "Could a password have ended up in a URL or a
+  log?". What was typed or autofilled into these forms before the page became
+  interactive is also no longer erased (#594, part 1 of #593).
 - The weekly coach debrief (`POST /api/coach`) is rate-limited per user, 3 a
   minute and 20 a day, like the chat and the program generator already were:
   each call spends the instance's AI budget and stores a row. The coach page
