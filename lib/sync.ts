@@ -16,7 +16,12 @@
 //    without a `userId` (written before the field existed) are sent too, and
 //    the server decides: a 2xx proves the session is the cookie user's, so the
 //    row is tagged with that user; a 404 means another account's session, so
-//    the row is put back untouched for its owner.
+//    the row is put back for its owner, still untagged and not failed. The
+//    refusal is counted per account: after LEGACY_REFUSAL_CAP of them that
+//    account stops sending the row and is asked what to do with it (issue
+//    #496), since a row whose session was deleted would be refused for ever.
+// 6. A claim expires (issue #496): a row left `syncing` by a tab that died
+//    mid-send is taken over once its claim is older than CLAIM_TTL_MS.
 
 import { getDB, type PendingSet } from '@/lib/indexeddb';
 import { isSignedInAccount } from '@/lib/signed-in-account';
@@ -61,34 +66,80 @@ export function onEquipmentDropped(listener: DroppedEquipmentListener): () => vo
   };
 }
 
-// A row `userId` may send: its own, or an untagged legacy one whose owner only
-// the server can tell (see `PendingSet.userId`).
-function sendableBy(row: PendingSet, userId: string): boolean {
-  return row.userId === userId || row.userId === undefined;
+// How long a claim on a row holds (issue #496). A claim is released by the
+// flush that took it as soon as the server answers, so only a flush that died
+// in between (tab closed, page reloaded, browser killed) leaves one behind.
+// Taking a row over while its request is still open would send the set twice,
+// so the delay has to outlast the slowest send: one claim covers at most two
+// requests (the POST and its retry without equipment), neither has a timeout
+// of its own, and browsers give up on a silent server after about five
+// minutes each. Fifteen minutes clears that with a margin, and waiting costs
+// little: the set stays counted as unsynced in the badge until then.
+export const CLAIM_TTL_MS = 15 * 60 * 1000;
+
+// How many 404s one account collects on an untagged legacy row before it
+// stops sending it (issue #496). A 404 there is the server saying "not your
+// session", which does not change on a retry; three leaves room for a stray
+// 404 from something in front of the app without sending a dead row on every
+// flush for ever.
+export const LEGACY_REFUSAL_CAP = 3;
+
+// An untagged legacy row the server refused `userId` often enough: this
+// account no longer sends it, and decides whether to discard it.
+function refusedFor(row: PendingSet, userId: string): boolean {
+  return row.userId === undefined && (row.refusals?.[userId] ?? 0) >= LEGACY_REFUSAL_CAP;
 }
 
-// Rows the flush may send for `userId`, oldest first.
-async function queuedRowsOf(userId: string): Promise<PendingSet[]> {
+// A row `userId` may send: its own, or an untagged legacy one whose owner only
+// the server can tell (see `PendingSet.userId`), until the server refused it
+// to this account too often.
+function sendableBy(row: PendingSet, userId: string): boolean {
+  if (row.userId === undefined) return !refusedFor(row, userId);
+  return row.userId === userId;
+}
+
+// Rows a flush for `userId` looks at, oldest first: the queued ones, and the
+// `syncing` ones, which `claimRow` takes over only when their claim expired.
+async function flushCandidatesOf(userId: string): Promise<PendingSet[]> {
   const rows = await getDB()
     .pendingSets.where('status')
-    .anyOf(['pending', 'failed'])
+    .anyOf(['pending', 'failed', 'syncing'])
     .sortBy('createdAt');
   return rows.filter((row) => sendableBy(row, userId));
 }
 
-// Marks a queued row `syncing` for this flush, unless it is no longer queued
-// (another tab's flush claimed it) or now belongs to another account. Read and
-// write share one `rw` transaction, which IndexedDB runs one at a time per
-// store, so two flushes, in this tab or another, never send the same row.
-// Returns the row as claimed, or null to skip it.
+// Marks a row `syncing` for this flush and returns it as claimed, or null to
+// skip it: the row is gone, belongs to another account, or is held by a claim
+// that has not expired (another tab's flush is sending it). Read and write
+// share one `rw` transaction, which IndexedDB runs one at a time per store, so
+// two flushes, in this tab or another, never send the same row.
+//
+// A `syncing` row is taken over once its claim is older than CLAIM_TTL_MS. One
+// without a claim time was claimed by a version that did not record it, maybe
+// a moment ago by a tab still running that version: its clock starts now, and
+// a later flush takes it over. Same for a claim time in the future (the device
+// clock was set back), which would otherwise hold the row for as long as the
+// clock was moved.
 async function claimRow(localId: string, userId: string): Promise<PendingSet | null> {
   const db = getDB();
   return db.transaction('rw', db.pendingSets, async () => {
     const row = await db.pendingSets.get(localId);
-    if (!row || (row.status !== 'pending' && row.status !== 'failed')) return null;
-    if (!sendableBy(row, userId)) return null;
-    await db.pendingSets.update(localId, { status: 'syncing' });
-    return row;
+    if (!row || !sendableBy(row, userId)) return null;
+    const now = Date.now();
+    if (row.status === 'syncing') {
+      const age = row.claimedAt === undefined ? -1 : now - row.claimedAt;
+      if (age < 0) {
+        await db.pendingSets.update(localId, { claimedAt: now });
+        return null;
+      }
+      if (age < CLAIM_TTL_MS) return null;
+    } else if (row.status !== 'pending' && row.status !== 'failed') {
+      return null;
+    }
+    await db.pendingSets.update(localId, { status: 'syncing', claimedAt: now });
+    // Whether the dead flush had found it `pending` or `failed` is lost; it
+    // was never answered, so it is handled as `pending`.
+    return row.status === 'syncing' ? { ...row, status: 'pending' } : row;
   });
 }
 
@@ -102,6 +153,28 @@ export async function countUnsyncedSets(userId: string): Promise<number> {
     .anyOf(['pending', 'syncing', 'failed'])
     .filter((row) => row.userId === userId)
     .count();
+}
+
+// Untagged legacy rows this account stopped sending, see `refusedFor`. Only
+// rows at rest: one another account's flush is sending right now may turn out
+// to be theirs.
+function refusedLegacyRowsOf(userId: string) {
+  return getDB()
+    .pendingSets.where('status')
+    .anyOf(['pending', 'failed'])
+    .filter((row) => refusedFor(row, userId));
+}
+
+// Number of sets waiting for `userId` to decide (issue #496), for the notice
+// next to the offline badge.
+export async function countRefusedLegacySets(userId: string): Promise<number> {
+  return refusedLegacyRowsOf(userId).count();
+}
+
+// Deletes the sets `countRefusedLegacySets` counts, on the user's explicit
+// request, and returns how many. Nothing else ever deletes an unsynced row.
+export async function discardRefusedLegacySets(userId: string): Promise<number> {
+  return refusedLegacyRowsOf(userId).delete();
 }
 
 let inFlight: { userId: string; run: Promise<FlushResult> } | null = null;
@@ -125,7 +198,7 @@ export async function flushPendingSets(userId: string): Promise<FlushResult> {
 
 async function doFlush(userId: string): Promise<FlushResult> {
   const db = getDB();
-  const pending = await queuedRowsOf(userId);
+  const pending = await flushCandidatesOf(userId);
 
   let flushed = 0;
   let failed = 0;
@@ -192,9 +265,13 @@ async function doFlush(userId: string): Promise<FlushResult> {
       }
 
       if (legacy && res.status === 404) {
-        // Not this account's session (or set): put the row back exactly as it
-        // was, untagged and not failed, so its owner can still send it.
-        await db.pendingSets.update(item.localId, { status: item.status });
+        // Not this account's session (or set): put the row back untagged and
+        // not failed, so its owner can still send it, and count the refusal
+        // for this account only (see LEGACY_REFUSAL_CAP).
+        await db.pendingSets.update(item.localId, {
+          status: item.status,
+          refusals: { ...item.refusals, [userId]: (item.refusals?.[userId] ?? 0) + 1 },
+        });
         continue;
       }
 
@@ -272,7 +349,11 @@ async function doFlush(userId: string): Promise<FlushResult> {
     }
   }
 
-  const remaining = (await queuedRowsOf(userId)).length;
+  // Still queued for this account. A row another flush holds is not counted,
+  // as before: it is that flush's to report.
+  const remaining = (await flushCandidatesOf(userId)).filter(
+    (row) => row.status !== 'syncing',
+  ).length;
   if (droppedEquipment.length > 0) {
     for (const listener of droppedEquipmentListeners) {
       listener(droppedEquipment);

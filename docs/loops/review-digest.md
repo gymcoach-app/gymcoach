@@ -1206,3 +1206,46 @@ and a narrow extension of the external-issue policy.
 
 **Trust the gate (lower risk):** the filter and drag component tests, the message catalogs
 (not checked by native speakers), the two screenshots.
+
+## 2026-12-07 - #594 to #607: reliability, two merge-gate checks, mattordev's requests
+
+Merged: **#594**, **#595**, **#597**, **#598**, **#599**, **#603**, **#604**, **#605**,
+**#606**, **#607**. In this PR: changelog fold, README, playbook pointers, lesson L68.
+
+**Read first:**
+
+1. **#594 - credentials and the middleware.** `gh pr diff 594`. `middleware.ts` (a `/login`
+   or `/signup` URL with a query string redirected to the bare page, redirects that no
+   longer carry the query, 303 for a redirected POST), `lib/pwa-runtime-caching.cjs` and
+   `components/shared/pwa-update-manager.tsx` (cached auth pages deleted on load), and the
+   one-write signup in `app/api/auth/register/route.ts` (409 only on the email index). The
+   Security entry and `docs/faq.md` tell operators what to search their logs for: check
+   that the advice is what you would tell a self-hoster.
+2. **#607 and #598 - what the merge gate now decides.** `gh pr diff 607`:
+   `automation/publish/external-request.ts` (which links count; an unlinked request is not
+   seen, and the body is read live) and `automation/review/authorization.ts` (an
+   authorization binds paths, not a head). Then `gh pr diff 598`:
+   `automation/publish/local-gate.ts`, the `node_modules` symlink exception and the
+   docs-only allowlist. Neither has been exercised on a real merge that I could verify, and
+   `authorize.ts` has never posted a real comment. Both rest on files and comments the loop
+   writes itself.
+3. **#597 - schema and prompt.** `gh pr diff 597`: the migration (three nullable columns),
+   `lib/schemas/program-exercise.ts`, `lib/prompts/coach-system-prompt.ts`, backup format 15.
+   An adopted external issue with a migration, authorized by you in advance on 2026-11-26.
+4. **#604 and #605 - LLM layer and generated programs.** `gh pr diff 604`: `lib/llm/errors.ts`
+   and `detailFor` (what of a provider's answer reaches the client), `lib/llm/timeout.ts`, and
+   the two compose files and `.env.example` (group B). Its body says those were held for your
+   explicit OK; that OK is not on GitHub, and this write-up could not verify it. `gh pr diff
+   605`: the repair table in `lib/schemas/program-generation-normalize.ts` (each field moves
+   only toward less volume or intensity; `restSec` above 600 is the stated exception).
+5. **#603 - an MCP write tool.** `gh pr diff 603`: `reorder_workout_exercises` in
+   `lib/mcp/server.ts` and `lib/programs/workout-order.ts` (owner check inside the
+   transaction, the new superset-split refusal that also applies to the editor's endpoint).
+6. **#595 - the guards.** `gh pr diff 595`: a subagent may no longer remove any worktree,
+   and the dispatch limit counts without its lock when the lock is busy (N calls at once can
+   overshoot by N-1). Its "Limits" list in `automation/README.md` is what the guard still
+   misses.
+
+**Trust the gate (lower risk):** #599 (test bounds only; the CI figures are on #593), #606
+(precache list and a runtime cache rule; check `next.config.js` only if you touch the PWA),
+the message catalogs (not checked by native speakers), the docs here.

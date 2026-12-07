@@ -96,6 +96,13 @@ export const common = {
     syncNow: 'Şimdi eşitle',
     syncing: 'Eşitleniyor ({count})...',
     pending: 'Çevrimdışı · {count, plural, one {# bekliyor} other {# bekliyor}}',
+    // Legacy sets the sync stopped sending for this account (issue #496).
+    unsentTitle: 'Gönderilemeyen setler',
+    unsentDescription:
+      'Bu cihazda kaydedilen setler gönderilemedi ({count}): antrenmanları hesabında bulunamadı. Bu cihazda GymCoach kullanan başka biri varsa setler ona ait olabilir ve o kişi giriş yaptığında gönderilir. Yalnızca kimsenin ihtiyacı yoksa sil.',
+    unsentKeep: 'Sakla',
+    unsentDiscard: 'Sil',
+    unsentDiscardError: 'Setler silinemedi. Lütfen tekrar dene.',
   },
   errors: {
     generic: 'Bir şeyler ters gitti. Lütfen tekrar dene.',

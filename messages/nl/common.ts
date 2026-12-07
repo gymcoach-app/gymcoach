@@ -96,6 +96,13 @@ export const common = {
     syncNow: 'Nu synchroniseren',
     syncing: 'Synchroniseren ({count})...',
     pending: 'Offline · {count, plural, one {# in wachtrij} other {# in wachtrij}}',
+    // Legacy sets the sync stopped sending for this account (issue #496).
+    unsentTitle: 'Sets die niet verzonden konden worden',
+    unsentDescription:
+      'Sets die op dit apparaat zijn opgeslagen konden niet worden verzonden ({count}): hun training is niet gevonden in je account. Als iemand anders GymCoach op dit apparaat gebruikt, zijn ze misschien van die persoon en worden ze verzonden zodra die inlogt. Verwijder ze alleen als niemand ze nodig heeft.',
+    unsentKeep: 'Bewaren',
+    unsentDiscard: 'Verwijderen',
+    unsentDiscardError: 'De sets konden niet worden verwijderd. Probeer het opnieuw.',
   },
   errors: {
     generic: 'Er ging iets mis. Probeer het opnieuw.',
