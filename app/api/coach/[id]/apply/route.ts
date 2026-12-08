@@ -1,7 +1,13 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { ApiError, handleApiError, parseJsonBody, requireApiUserId } from '@/lib/api';
-import { applyAdjustmentsSchema } from '@/lib/coach-adjustments';
+import { adjustmentCardioPrescription, applyAdjustmentsSchema } from '@/lib/coach-adjustments';
+import { isCardioExercise } from '@/lib/cardio-target';
+import {
+  applyCardioPrescription,
+  hasCardioPrescription,
+  type StoredCardioTarget,
+} from '@/lib/schemas/cardio-target';
 
 interface Params {
   params: Promise<{ id: string }>;
@@ -10,6 +16,11 @@ interface Params {
 // POST /api/coach/[id]/apply
 // Applies the adjustments validated by the user to the active program:
 // - updates the matching `ProgramExercise` records by exercise name
+// - on a cardio exercise, lays the proposed cardio targets (duration,
+//   distance, RPE, heart rate range, speed, incline, resistance) over the ones
+//   the row stores and writes them only when the result holds the rules of the
+//   program editor; the sets, reps, RIR and rest of a cardio row are
+//   placeholders and are left alone
 // - appends any notes to `ProgramExercise.notes` (prefixed with the date for
 //   traceability)
 // - marks the `CoachSession` as applied (`appliedAt`).
@@ -34,7 +45,7 @@ export async function POST(req: Request, props: Params) {
         workouts: {
           include: {
             exercises: {
-              include: { exercise: { select: { id: true, name: true } } },
+              include: { exercise: { select: { id: true, name: true, category: true } } },
             },
           },
         },
@@ -97,6 +108,40 @@ export async function POST(req: Request, props: Params) {
         data.targetRepsMax = tmp;
       }
 
+      // Cardio targets (issue #558, slice 4). Only a cardio exercise takes
+      // them, as in the program editor; on any other row they are ignored.
+      // Each matching row is checked before anything is written, so an
+      // adjustment whose result would break a rule (a distance on a row with
+      // no duration, half a heart rate range) changes none of them.
+      const prescription = adjustmentCardioPrescription(adj);
+      const cardioTargets = new Map<string, StoredCardioTarget>();
+      let refusal: string | null = null;
+      if (hasCardioPrescription(prescription)) {
+        for (const pe of matches) {
+          if (!isCardioExercise(pe.exercise)) continue;
+          const result = applyCardioPrescription(prescription, {
+            targetDurationSec: pe.targetDurationSec,
+            targetDistanceM: pe.targetDistanceM,
+            targetRpe: pe.targetRpe,
+            targetHrMin: pe.targetHrMin,
+            targetHrMax: pe.targetHrMax,
+            targetSpeedKmh: pe.targetSpeedKmh,
+            targetInclinePct: pe.targetInclinePct,
+            targetResistanceLevel: pe.targetResistanceLevel,
+          });
+          if (!result.ok) {
+            const rules = [...new Set(result.issues.map((issue) => issue.message))];
+            refusal = `Invalid cardio target: ${rules.join('; ')}.`;
+            break;
+          }
+          cardioTargets.set(pe.id, result.target);
+        }
+      }
+      if (refusal) {
+        skipped.push({ exerciseName: adj.exerciseName, reason: refusal });
+        continue;
+      }
+
       const ids: string[] = [];
       for (const pe of matches) {
         // Build the notes block: we add a dated line on top of the existing
@@ -111,7 +156,7 @@ export async function POST(req: Request, props: Params) {
         await db.programExercise.update({
           where: { id: pe.id },
           data: {
-            ...data,
+            ...(isCardioExercise(pe.exercise) ? (cardioTargets.get(pe.id) ?? {}) : data),
             ...(nextNotes !== undefined ? { notes: nextNotes } : {}),
           },
         });

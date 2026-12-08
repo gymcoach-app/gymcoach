@@ -9,6 +9,14 @@ import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { Badge } from '@/components/ui/badge';
 import type { Adjustment } from '@/lib/coach-adjustments';
+import {
+  CARDIO_PRESCRIPTION_KEYS,
+  SUGGESTED_CARDIO_FIELD,
+  hasCardioPrescription,
+  readCardioPrescription,
+  type CardioPrescription,
+} from '@/lib/schemas/cardio-target';
+import { CardioPrescriptionFields } from '@/components/shared/cardio-prescription-fields';
 import type { ProgramExerciseDefaults } from './coach-client';
 import { useExerciseName } from '@/components/shared/use-exercise-name';
 import { useEffortScale } from '@/components/shared/effort-scale-provider';
@@ -24,7 +32,20 @@ interface Props {
 
 interface Row {
   selected: boolean;
+  // True when the row is edited in cardio terms (issue #558): the exercise is
+  // cardio in the active program. An exercise the program no longer holds is
+  // read from the adjustment itself; the server skips it either way.
+  cardio: boolean;
   data: Adjustment;
+}
+
+// A change made in the cardio fields, under the keys of an adjustment.
+function suggestedCardioPatch(patch: CardioPrescription): Partial<Adjustment> {
+  const out: Partial<Adjustment> = {};
+  for (const key of CARDIO_PRESCRIPTION_KEYS) {
+    if (key in patch) out[SUGGESTED_CARDIO_FIELD[key]] = patch[key];
+  }
+  return out;
 }
 
 export function CoachAdjustments({
@@ -42,8 +63,21 @@ export function CoachAdjustments({
   const [rows, setRows] = useState<Row[]>(() =>
     initialAdjustments.map((a) => {
       const def = programDefaults[a.exerciseName];
+      const proposed = readCardioPrescription(a, SUGGESTED_CARDIO_FIELD);
+      const cardio = def ? def.cardio != null : hasCardioPrescription(proposed);
+      if (cardio) {
+        // The fields show the target the row would have: the current one with
+        // the proposed values over it. The strength fields are not filled in:
+        // on a cardio exercise they are placeholders the server leaves alone.
+        return {
+          selected: !alreadyApplied,
+          cardio,
+          data: { ...a, ...suggestedCardioPatch({ ...def?.cardio, ...proposed }) },
+        };
+      }
       return {
         selected: !alreadyApplied,
+        cardio,
         data: {
           ...a,
           suggestedRepsMin: a.suggestedRepsMin ?? def?.targetRepsMin ?? null,
@@ -69,8 +103,23 @@ export function CoachAdjustments({
     setRows((rs) => rs.map((r, i) => (i === index ? { ...r, selected } : r)));
   }
 
+  // A cardio row shows its whole target, but only what differs from the
+  // current one is sent: the current values are shown rounded (minutes to one
+  // decimal), and sending them back would rewrite a stored value nobody
+  // touched. The server keeps every value an adjustment does not carry.
+  function withoutUnchangedCardio(row: Row): Adjustment {
+    const current = programDefaults[row.data.exerciseName]?.cardio;
+    if (!row.cardio || !current) return row.data;
+    const data = { ...row.data };
+    for (const key of CARDIO_PRESCRIPTION_KEYS) {
+      const field = SUGGESTED_CARDIO_FIELD[key];
+      if (data[field] != null && data[field] === current[key]) delete data[field];
+    }
+    return data;
+  }
+
   async function applyAll() {
-    const selected = rows.filter((r) => r.selected).map((r) => r.data);
+    const selected = rows.filter((r) => r.selected).map((r) => withoutUnchangedCardio(r));
     if (selected.length === 0) {
       setError('Select at least one adjustment.');
       return;
@@ -149,55 +198,66 @@ export function CoachAdjustments({
                 />
               </div>
 
-              <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
-                <NumberField
-                  label={t('repsMin')}
-                  value={row.data.suggestedRepsMin ?? null}
-                  onChange={(v) => patchRow(i, { suggestedRepsMin: v })}
-                  disabled={!row.selected || pending}
-                />
-                <NumberField
-                  label={t('repsMax')}
-                  value={row.data.suggestedRepsMax ?? null}
-                  onChange={(v) => patchRow(i, { suggestedRepsMax: v })}
-                  disabled={!row.selected || pending}
-                />
-                <NumberField
-                  label={t('sets')}
-                  value={row.data.suggestedSets ?? null}
-                  onChange={(v) => patchRow(i, { suggestedSets: v })}
-                  disabled={!row.selected || pending}
-                />
-                <div className="flex flex-col gap-1">
-                  <span className="text-xs uppercase tracking-wide text-muted-foreground">
-                    {effortScale}
-                  </span>
-                  <EffortInput
-                    aria-label={effortScale}
-                    rir={row.data.suggestedRIR ?? null}
-                    onRirChange={(rir) => patchRow(i, { suggestedRIR: rir })}
+              {row.cardio ? (
+                <div className="mt-3">
+                  <CardioPrescriptionFields
+                    idPrefix={`adjustment-${i}`}
+                    value={readCardioPrescription(row.data, SUGGESTED_CARDIO_FIELD)}
+                    onChange={(patch) => patchRow(i, suggestedCardioPatch(patch))}
                     disabled={!row.selected || pending}
-                    className="h-9 text-center text-sm"
                   />
                 </div>
-                <NumberField
-                  label={t('rest')}
-                  value={row.data.suggestedRestSec ?? null}
-                  onChange={(v) => patchRow(i, { suggestedRestSec: v })}
-                  disabled={!row.selected || pending}
-                />
-                {row.data.suggestedLoad != null && (
+              ) : (
+                <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
+                  <NumberField
+                    label={t('repsMin')}
+                    value={row.data.suggestedRepsMin ?? null}
+                    onChange={(v) => patchRow(i, { suggestedRepsMin: v })}
+                    disabled={!row.selected || pending}
+                  />
+                  <NumberField
+                    label={t('repsMax')}
+                    value={row.data.suggestedRepsMax ?? null}
+                    onChange={(v) => patchRow(i, { suggestedRepsMax: v })}
+                    disabled={!row.selected || pending}
+                  />
+                  <NumberField
+                    label={t('sets')}
+                    value={row.data.suggestedSets ?? null}
+                    onChange={(v) => patchRow(i, { suggestedSets: v })}
+                    disabled={!row.selected || pending}
+                  />
                   <div className="flex flex-col gap-1">
                     <span className="text-xs uppercase tracking-wide text-muted-foreground">
-                      {t('targetLoad')}
+                      {effortScale}
                     </span>
-                    <span className="text-sm font-medium">
-                      {row.data.suggestedLoad} kg
-                      {row.data.currentLoad != null && t('versus', { value: row.data.currentLoad })}
-                    </span>
+                    <EffortInput
+                      aria-label={effortScale}
+                      rir={row.data.suggestedRIR ?? null}
+                      onRirChange={(rir) => patchRow(i, { suggestedRIR: rir })}
+                      disabled={!row.selected || pending}
+                      className="h-9 text-center text-sm"
+                    />
                   </div>
-                )}
-              </div>
+                  <NumberField
+                    label={t('rest')}
+                    value={row.data.suggestedRestSec ?? null}
+                    onChange={(v) => patchRow(i, { suggestedRestSec: v })}
+                    disabled={!row.selected || pending}
+                  />
+                  {row.data.suggestedLoad != null && (
+                    <div className="flex flex-col gap-1">
+                      <span className="text-xs uppercase tracking-wide text-muted-foreground">
+                        {t('targetLoad')}
+                      </span>
+                      <span className="text-sm font-medium">
+                        {row.data.suggestedLoad} kg
+                        {row.data.currentLoad != null && t('versus', { value: row.data.currentLoad })}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
             </li>
           ))}
         </ul>

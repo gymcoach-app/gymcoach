@@ -312,7 +312,11 @@ on your own key - all self-hosted.
   intensity to hold: an RPE from 1 to 10 and a heart rate range
   ("20 min · RPE 6 · 140-150 bpm"), and the settings of the machine: speed,
   incline and resistance level ("20 min · 5 km/h · 2% incline",
-  "15 min · level 6"), which the session logs and the history shows.
+  "15 min · level 6"), which the session logs and the history shows. The AI
+  writes cardio the same way: a generated program or a planned session gives a
+  cardio exercise a duration and the targets that fit it, and the weekly
+  debrief can suggest a new duration, speed or effort for one, held to the
+  same limits as the fields you type.
 - **Exercise catalog** - searchable by name, on top of your custom exercises and
   muscle-group grouping. Star your favourites: they get their own section at
   the top of the catalog and come first in the in-session pickers. Filter it by
@@ -619,7 +623,8 @@ than CI reaching in to a small VPS.
 - [x] Reorder the exercises of a workout, by drag-and-drop or from the menu
 - [x] Cardio exercises prescribed by duration and distance in a program, with
       an optional RPE and heart rate target, and machine settings (speed,
-      incline, resistance level) planned and logged (slices 1 to 3 of #558)
+      incline, resistance level) planned and logged, and written in those
+      terms by the program generator and the coach (#558)
 - [x] Heart rate in the coach context, and a watch file attached to a logged
       session
 - [x] Heart rate per set from an attached watch file

@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { extractAdjustments } from './coach-adjustments';
+import {
+  adjustmentCardioPrescription,
+  applyAdjustmentsSchema,
+  extractAdjustments,
+} from './coach-adjustments';
 
 describe('extractAdjustments', () => {
   it('returns the original markdown when no tag is present', () => {
@@ -84,6 +88,79 @@ Great progression on the squat.
     const r = extractAdjustments(md);
     expect(r.adjustments).toEqual([]);
     expect(r.parseErrors).toHaveLength(1);
+  });
+});
+
+// Issue #558, slice 4: the coach retunes a cardio exercise in cardio terms.
+describe('cardio targets of an adjustment', () => {
+  const wrap = (adjustment: Record<string, unknown>) =>
+    `<adjustments>${JSON.stringify([{ exerciseName: 'Running', summary: 'x', ...adjustment }])}</adjustments>`;
+
+  it('parses every cardio field and reads it as a prescription', () => {
+    const r = extractAdjustments(
+      wrap({
+        suggestedDurationMin: 25,
+        suggestedDistanceKm: 4,
+        suggestedSpeedKmh: 9.5,
+        suggestedInclinePct: 1.25,
+        suggestedResistanceLevel: 6,
+        suggestedRpe: 5,
+        suggestedHrMinBpm: 135,
+        suggestedHrMaxBpm: 150,
+      }),
+    );
+    expect(r.parseErrors).toEqual([]);
+    expect(adjustmentCardioPrescription(r.adjustments[0]!)).toEqual({
+      durationMin: 25,
+      distanceKm: 4,
+      speedKmh: 9.5,
+      // Stored to one decimal, like the editor's incline.
+      inclinePct: 1.3,
+      resistanceLevel: 6,
+      rpe: 5,
+      hrMinBpm: 135,
+      hrMaxBpm: 150,
+    });
+  });
+
+  it('reads an absent or null cardio field as unchanged', () => {
+    const r = extractAdjustments(wrap({ suggestedDurationMin: 25, suggestedRpe: null }));
+    expect(r.parseErrors).toEqual([]);
+    expect(adjustmentCardioPrescription(r.adjustments[0]!)).toEqual({ durationMin: 25 });
+    const none = extractAdjustments(wrap({ suggestedSets: 3 }));
+    expect(adjustmentCardioPrescription(none.adjustments[0]!)).toEqual({});
+  });
+
+  it.each([
+    ['suggestedDurationMin', 0],
+    ['suggestedDurationMin', 1441],
+    ['suggestedDistanceKm', 1001],
+    ['suggestedSpeedKmh', 0],
+    ['suggestedSpeedKmh', 101],
+    ['suggestedInclinePct', 41],
+    ['suggestedInclinePct', -16],
+    ['suggestedResistanceLevel', 0],
+    ['suggestedResistanceLevel', 2.5],
+    ['suggestedRpe', 11],
+    ['suggestedRpe', 5.5],
+    ['suggestedHrMinBpm', 39],
+    ['suggestedHrMaxBpm', 251],
+    ['suggestedDurationMin', '25'],
+  ])('refuses %s %s, with the editor bounds', (field, value) => {
+    expect(applyAdjustmentsSchema.safeParse({
+      adjustments: [{ exerciseName: 'Running', summary: 'x', [field]: value }],
+    }).success).toBe(false);
+    const r = extractAdjustments(wrap({ [field]: value }));
+    expect(r.adjustments).toEqual([]);
+    expect(r.parseErrors[0]).toContain(field);
+  });
+
+  it('puts a heart rate range written backwards in order', () => {
+    const r = extractAdjustments(wrap({ suggestedHrMinBpm: 150, suggestedHrMaxBpm: 135 }));
+    expect(adjustmentCardioPrescription(r.adjustments[0]!)).toEqual({
+      hrMinBpm: 135,
+      hrMaxBpm: 150,
+    });
   });
 });
 

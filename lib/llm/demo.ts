@@ -118,6 +118,10 @@ const DEMO_PROGRAM = {
         { name: 'Lat pulldown (wide grip)', muscleGroup: 'BACK_WIDTH', category: 'COMPOUND', targetSets: 3, targetRepsMin: 10, targetRepsMax: 12, targetRIR: 1, restSec: 90 },
         { name: 'Machine rear delt fly', muscleGroup: 'SHOULDERS_REAR', category: 'ISOLATION', targetSets: 3, targetRepsMin: 12, targetRepsMax: 20, targetRIR: 1, restSec: 60 },
         { name: 'EZ-bar curl', muscleGroup: 'BICEPS', category: 'ISOLATION', targetSets: 3, targetRepsMin: 8, targetRepsMax: 12, targetRIR: 2, restSec: 75 },
+        // Cardio is prescribed in cardio terms (issue #558): a duration, then
+        // what fits the machine. Sets, reps, RIR and rest are the placeholders
+        // every cardio row carries.
+        { name: 'Rowing machine', muscleGroup: 'OTHER', category: 'CARDIO', equipmentType: 'CARDIO', targetSets: 1, targetRepsMin: 1, targetRepsMax: 1, targetRIR: 0, restSec: 60, targetDurationMin: 10, targetDistanceKm: 2, targetResistanceLevel: 5, targetRpe: 6, notes: 'Steady finisher: legs, hips, then arms.' },
       ],
     },
     {
@@ -129,6 +133,7 @@ const DEMO_PROGRAM = {
         { name: 'Leg extension', muscleGroup: 'QUADS', category: 'ISOLATION', targetSets: 3, targetRepsMin: 12, targetRepsMax: 15, targetRIR: 1, restSec: 75 },
         { name: 'Seated leg curl', muscleGroup: 'HAMSTRINGS', category: 'ISOLATION', targetSets: 3, targetRepsMin: 10, targetRepsMax: 15, targetRIR: 1, restSec: 75 },
         { name: 'Standing calf raise (or machine)', muscleGroup: 'CALVES', category: 'ISOLATION', targetSets: 4, targetRepsMin: 10, targetRepsMax: 15, targetRIR: 1, restSec: 60 },
+        { name: 'Running', muscleGroup: 'OTHER', category: 'CARDIO', equipmentType: 'CARDIO', targetSets: 1, targetRepsMin: 1, targetRepsMax: 1, targetRIR: 0, restSec: 60, targetDurationMin: 15, targetSpeedKmh: 8, targetInclinePct: 1, targetRpe: 4, notes: 'Easy treadmill cooldown, conversational pace.' },
       ],
     },
   ],

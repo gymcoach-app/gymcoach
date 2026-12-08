@@ -4,6 +4,7 @@ import { detailOfIssue } from '@/lib/llm/output-detail';
 import { PROGRAM_GEN_SYSTEM_PROMPT } from '@/lib/prompts/program-system-prompt';
 import {
   extractJsonObject,
+  generatedCardioPrescription,
   generatedProgramSchema,
   parseGeneratedProgram,
   type GeneratedProgram,
@@ -14,6 +15,8 @@ import {
   type ProgramAdjustment,
 } from '@/lib/schemas/program-generation-normalize';
 import { defaultIntraSetConfig } from '@/lib/intra-set-autoregulation';
+import { isCardioExercise } from '@/lib/cardio-target';
+import { applyCardioPrescription } from '@/lib/schemas/cardio-target';
 import type { Prisma } from '@/lib/prisma-client';
 
 export interface GeneratedProgramDraft {
@@ -241,9 +244,21 @@ async function createGeneratedWorkout(
       },
     });
 
+    // Cardio prescription (issue #558, slice 4): written only when the
+    // exercise is cardio in the catalog, the rule of the program editor. A
+    // catalog exercise reused by name keeps its own category, so a duration
+    // the model put on what the user files as a strength exercise is not
+    // saved. The schema already checked the prescription as a whole; it is
+    // checked again here because this function also takes callers that did
+    // not go through that schema's refinements.
+    const cardioTarget = isCardioExercise(exercise)
+      ? applyCardioPrescription(generatedCardioPrescription(ex))
+      : null;
+
     const autoregDefaults = defaultIntraSetConfig(exercise);
     await tx.programExercise.create({
       data: {
+        ...(cardioTarget?.ok ? cardioTarget.target : {}),
         workoutId: workout.id,
         exerciseId: exercise.id,
         order: exerciseOrder++,

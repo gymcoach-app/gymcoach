@@ -1,5 +1,11 @@
 import { z } from 'zod';
 import { stripLeadingReasoning } from '@/lib/llm/reasoning';
+import {
+  SUGGESTED_CARDIO_FIELD,
+  readCardioPrescription,
+  suggestedCardioShape,
+  type CardioPrescription,
+} from '@/lib/schemas/cardio-target';
 
 // ============================================================
 // Adjustments proposed by the coach (BATCH 10)
@@ -20,9 +26,30 @@ export const adjustmentSchema = z.object({
   currentLoad: z.number().min(0).max(1000).optional().nullable(),
   suggestedLoad: z.number().min(0).max(1000).optional().nullable(),
   note: z.string().trim().max(500).optional().nullable(),
+  // Cardio targets (issue #558, slice 4): suggestedDurationMin,
+  // suggestedDistanceKm, suggestedRpe, suggestedHrMinBpm, suggestedHrMaxBpm,
+  // suggestedSpeedKmh, suggestedInclinePct, suggestedResistanceLevel. Same
+  // bounds as the program editor (lib/schemas/cardio-target.ts). Like the
+  // fields above, an absent or null value means "unchanged". Applied only to
+  // a cardio exercise, and only when the row's target as a whole still holds
+  // the editor's rules once they are laid over it (the apply route).
+  ...suggestedCardioShape,
 });
 
 export type Adjustment = z.infer<typeof adjustmentSchema>;
+
+// The cardio targets an adjustment proposes, under neutral names. A heart
+// rate range written backwards is put in order, as the apply route does for
+// a rep range: both bounds are the ones proposed.
+export function adjustmentCardioPrescription(adjustment: Adjustment): CardioPrescription {
+  const prescription = readCardioPrescription(adjustment, SUGGESTED_CARDIO_FIELD);
+  const { hrMinBpm, hrMaxBpm } = prescription;
+  if (hrMinBpm != null && hrMaxBpm != null && hrMinBpm > hrMaxBpm) {
+    prescription.hrMinBpm = hrMaxBpm;
+    prescription.hrMaxBpm = hrMinBpm;
+  }
+  return prescription;
+}
 
 const ADJUSTMENTS_TAG_RE = /<adjustments>([\s\S]*?)<\/adjustments>/i;
 

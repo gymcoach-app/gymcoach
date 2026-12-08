@@ -9,6 +9,7 @@ import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { extractAdjustments, type Adjustment } from '@/lib/coach-adjustments';
 import { aiErrorMessage, type AiErrorFields } from '@/lib/ai-error-message';
+import type { CardioPrescription } from '@/lib/schemas/cardio-target';
 import { CoachAdjustments } from './coach-adjustments';
 
 interface DebriefItem {
@@ -26,6 +27,9 @@ export interface ProgramExerciseDefaults {
   targetSets: number;
   targetRIR: number;
   restSec: number;
+  // Set on a cardio exercise (issue #558): its current cardio target, empty
+  // when it has none yet. Null or absent on any other exercise.
+  cardio?: CardioPrescription | null;
 }
 
 interface Props {

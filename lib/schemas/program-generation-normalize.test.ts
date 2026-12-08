@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  NORMALIZED_CARDIO_FIELDS,
   NORMALIZED_EXERCISE_FIELDS,
   normalizeGeneratedProgram,
   repairValue,
@@ -247,5 +248,289 @@ describe('normalizeGeneratedProgram: meaning-changing errors stay errors', () =>
     if (r.ok) return;
     // The rest value was repaired, so only the meaning-changing error is left.
     expect(r.issues.map((i) => i.path)).toEqual([`${PATH}.muscleGroup`]);
+  });
+});
+
+// Issue #558, slice 4: a cardio exercise is prescribed by a duration and what
+// goes with it. The same rule holds: a repair never asks more of the athlete.
+describe('normalizeGeneratedProgram: cardio prescriptions', () => {
+  const run = {
+    name: 'Running',
+    muscleGroup: 'OTHER',
+    category: 'CARDIO',
+    equipmentType: 'CARDIO',
+    targetSets: 1,
+    targetDurationMin: 20,
+  };
+
+  function parseCardio(patch: Record<string, unknown>) {
+    const raw = programWith({});
+    raw.workouts[1]!.exercises[1] = { ...run, ...patch } as never;
+    return parseGeneratedProgram(JSON.stringify(raw));
+  }
+
+  function saved(patch: Record<string, unknown>) {
+    const r = parseCardio(patch);
+    if (!r.ok) throw new Error(r.error);
+    return { exercise: r.program.workouts[1]!.exercises[1]!, adjustments: r.adjustments };
+  }
+
+  it('accepts a cardio exercise written without reps, RIR or rest', () => {
+    const { exercise: ex, adjustments } = saved({
+      targetDistanceKm: 3,
+      targetSpeedKmh: 9,
+      targetInclinePct: 1,
+      targetRpe: 5,
+    });
+    expect(adjustments).toEqual([]);
+    expect(ex).toMatchObject({
+      targetSets: 1,
+      targetRepsMin: 1,
+      targetRepsMax: 1,
+      targetRIR: 0,
+      restSec: 60,
+      targetDurationMin: 20,
+      targetDistanceKm: 3,
+      targetSpeedKmh: 9,
+      targetInclinePct: 1,
+      targetRpe: 5,
+    });
+  });
+
+  it('does not fail on a model that still writes sets, reps and RIR for cardio', () => {
+    // Reps and RIR become the placeholders of a cardio row, silently: the app
+    // never shows them there. Interval sets and their rest are kept.
+    const { exercise: ex, adjustments } = saved({
+      targetSets: 6,
+      targetRepsMin: 12,
+      targetRepsMax: 8,
+      targetRIR: 9,
+      restSec: 90,
+      targetDurationMin: 1,
+    });
+    expect(adjustments).toEqual([]);
+    expect(ex).toMatchObject({
+      targetSets: 6,
+      targetRepsMin: 1,
+      targetRepsMax: 1,
+      targetRIR: 0,
+      restSec: 90,
+      targetDurationMin: 1,
+    });
+  });
+
+  it.each([
+    [{ targetRepsMin: 0, targetRepsMax: 0 }],
+    [{ targetRepsMin: null, targetRepsMax: null, targetRIR: null }],
+    [{ targetSets: 0 }],
+    [{ targetSets: null, restSec: null }],
+    [{ targetRIR: 'easy' }],
+  ])('does not fail on unusable strength values next to a duration: %j', (patch) => {
+    const { exercise: ex } = saved(patch);
+    expect(ex).toMatchObject({
+      targetSets: 1,
+      targetRepsMin: 1,
+      targetRepsMax: 1,
+      targetRIR: 0,
+      restSec: 60,
+      targetDurationMin: 20,
+    });
+  });
+
+  it('still bounds the sets and rest of cardio intervals, and reports it', () => {
+    const { exercise: ex, adjustments } = saved({ targetSets: 30, restSec: 0 });
+    expect(ex.targetSets).toBe(20);
+    expect(ex.restSec).toBe(15);
+    expect(adjustments.map((a) => [a.field, a.received, a.used])).toEqual([
+      ['targetSets', 30, 20],
+      ['restSec', 0, 15],
+    ]);
+  });
+
+  it('treats an exercise on a cardio machine as cardio whatever its category', () => {
+    const { exercise: ex } = saved({ category: 'COMPOUND' });
+    expect(ex.targetDurationMin).toBe(20);
+    expect(ex.targetRepsMin).toBe(1);
+  });
+
+  it.each([
+    // [field, received, used]
+    ['targetDurationMin', 2000, 1440],
+    ['targetDistanceKm', 5000, 1000],
+    ['targetRpe', 12, 10],
+    ['targetRpe', 6.8, 6],
+    ['targetSpeedKmh', 250, 100],
+    ['targetInclinePct', 60, 40],
+    ['targetInclinePct', -30, -15],
+    ['targetResistanceLevel', 500, 100],
+    ['targetResistanceLevel', 6.9, 6],
+  ] as const)('%s %s becomes %s and is reported', (field, received, used) => {
+    const { exercise: ex, adjustments } = saved({ [field]: received });
+    expect(ex[field]).toBe(used);
+    expect(adjustments).toEqual([
+      {
+        path: `${PATH}.${field}`,
+        workoutIndex: 1,
+        exerciseIndex: 1,
+        field,
+        received,
+        used,
+      },
+    ]);
+  });
+
+  it('lowers a heart rate range above the window and rounds its bounds down', () => {
+    const { exercise: ex, adjustments } = saved({ targetHrMinBpm: 139.6, targetHrMaxBpm: 300 });
+    expect(ex.targetHrMinBpm).toBe(139);
+    expect(ex.targetHrMaxBpm).toBe(250);
+    expect(adjustments.map((a) => [a.field, a.received, a.used])).toEqual([
+      ['targetHrMinBpm', 139.6, 139],
+      ['targetHrMaxBpm', 300, 250],
+    ]);
+  });
+
+  it.each([
+    ['targetDistanceKm', 0],
+    ['targetDistanceKm', -3],
+    ['targetRpe', 0],
+    ['targetSpeedKmh', 0],
+    ['targetSpeedKmh', -8],
+    ['targetResistanceLevel', 0],
+    ['targetResistanceLevel', 0.5],
+  ] as const)('removes %s %s instead of raising it, and reports it', (field, received) => {
+    expect(repairValue(field, received)).toBeNull();
+    const { exercise: ex, adjustments } = saved({ [field]: received });
+    expect(ex[field]).toBeNull();
+    expect(ex.targetDurationMin).toBe(20);
+    expect(adjustments.map((a) => [a.path, a.received, a.used])).toEqual([
+      [`${PATH}.${field}`, received, null],
+    ]);
+  });
+
+  it('keeps a flat belt: an incline of 0 is a value, not "none"', () => {
+    const { exercise: ex, adjustments } = saved({ targetInclinePct: 0 });
+    expect(ex.targetInclinePct).toBe(0);
+    expect(adjustments).toEqual([]);
+  });
+
+  it('removes half a heart rate range, whichever half is missing or unusable', () => {
+    for (const patch of [
+      { targetHrMinBpm: 130 },
+      { targetHrMaxBpm: 150 },
+      { targetHrMinBpm: 130, targetHrMaxBpm: null },
+      { targetHrMinBpm: 0, targetHrMaxBpm: 150 },
+      { targetHrMinBpm: 20, targetHrMaxBpm: 30 },
+    ]) {
+      const { exercise: ex, adjustments } = saved(patch);
+      expect(ex.targetHrMinBpm ?? null).toBeNull();
+      expect(ex.targetHrMaxBpm ?? null).toBeNull();
+      const numbers = Object.values(patch).filter((v) => typeof v === 'number').length;
+      expect(adjustments).toHaveLength(numbers);
+      expect(adjustments.every((a) => a.used === null)).toBe(true);
+    }
+  });
+
+  it('reports the value the model wrote when a bound is repaired then removed', () => {
+    const { adjustments } = saved({ targetHrMinBpm: 300 });
+    expect(adjustments.map((a) => [a.field, a.received, a.used])).toEqual([
+      ['targetHrMinBpm', 300, null],
+    ]);
+  });
+
+  it('puts a heart rate range written backwards in order', () => {
+    const { exercise: ex, adjustments } = saved({ targetHrMinBpm: 150, targetHrMaxBpm: 130 });
+    expect(ex.targetHrMinBpm).toBe(130);
+    expect(ex.targetHrMaxBpm).toBe(150);
+    expect(adjustments.map((a) => [a.field, a.received, a.used])).toEqual([
+      ['targetHrMinBpm', 150, 130],
+      ['targetHrMaxBpm', 130, 150],
+    ]);
+  });
+
+  it('removes every cardio value when no duration is left, and never invents one', () => {
+    for (const duration of [0, -10, null, undefined]) {
+      const strength = { targetRepsMin: 1, targetRepsMax: 1, targetRIR: 0, restSec: 60 };
+      const { exercise: ex, adjustments } = saved({
+        ...strength,
+        targetDurationMin: duration,
+        targetSpeedKmh: 9,
+        targetRpe: 5,
+      });
+      expect(ex.targetDurationMin ?? null).toBeNull();
+      expect(ex.targetSpeedKmh).toBeNull();
+      expect(ex.targetRpe).toBeNull();
+      expect(adjustments.map((a) => [a.field, a.used])).toEqual([
+        ...(typeof duration === 'number' ? [['targetDurationMin', null]] : []),
+        ['targetRpe', null],
+        ['targetSpeedKmh', null],
+      ]);
+    }
+  });
+
+  it('does not fill placeholders for a cardio exercise that has no duration', () => {
+    // Without a duration nothing says the reps are placeholders: the missing
+    // field is reported, as for any exercise.
+    const r = parseCardio({ targetDurationMin: undefined });
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.issues.map((i) => i.path)).toContain(`${PATH}.targetRepsMin`);
+  });
+
+  it('still accepts a cardio exercise written the old way, unchanged', () => {
+    const old = { targetRepsMin: 1, targetRepsMax: 1, targetRIR: 0, restSec: 60 };
+    const { exercise: ex, adjustments } = saved({ ...old, targetDurationMin: undefined });
+    expect(adjustments).toEqual([]);
+    expect(ex).toMatchObject(old);
+    expect(ex.targetDurationMin).toBeUndefined();
+  });
+
+  it('drops cardio values from a strength exercise without a report', () => {
+    const r = parse({ targetRpe: 8, targetDurationMin: 0, targetHrMinBpm: 'high' });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const ex = r.program.workouts[1]!.exercises[1]!;
+    for (const field of NORMALIZED_CARDIO_FIELDS) expect(ex[field]).toBeUndefined();
+    expect(r.adjustments).toEqual([]);
+    expect(ex.targetRepsMin).toBe(6);
+  });
+
+  it('leaves a cardio value of the wrong type for the schema to refuse', () => {
+    const r = parseCardio({ targetDurationMin: '20' });
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.issues.map((i) => i.path)).toContain(`${PATH}.targetDurationMin`);
+    expect(parseCardio({ targetSpeedKmh: 'fast' }).ok).toBe(false);
+  });
+
+  it('never returns a cardio value above the one received, incline aside', () => {
+    const samples = [-1000, -1, 0, 0.004, 0.3, 1.5, 7.2, 99.9, 251, 1e6];
+    for (const field of NORMALIZED_CARDIO_FIELDS) {
+      if (field === 'targetInclinePct') continue;
+      for (const value of samples) {
+        const used = repairValue(field, value);
+        if (used === null) continue;
+        expect({ field, value, ok: used <= value }).toEqual({ field, value, ok: true });
+      }
+    }
+  });
+
+  it('every repaired cardio value passes the strict exercise schema', () => {
+    const extremes = [-1000, -1, 0, 0.004, 0.3, 1.5, 7.2, 45, 99.9, 251, 1e6];
+    for (const field of NORMALIZED_CARDIO_FIELDS) {
+      for (const value of extremes) {
+        const used = repairValue(field, value);
+        if (used === null) continue;
+        // A heart rate bound is checked as a one-value range, and every value
+        // next to the duration it needs.
+        const heartRate = field === 'targetHrMinBpm' || field === 'targetHrMaxBpm';
+        const candidate = {
+          ...exercise,
+          ...run,
+          ...(heartRate ? { targetHrMinBpm: used, targetHrMaxBpm: used } : { [field]: used }),
+        };
+        const ok = generatedExerciseSchema.safeParse(candidate).success;
+        expect({ field, value, used, ok }).toEqual({ field, value, used, ok: true });
+      }
+    }
   });
 });

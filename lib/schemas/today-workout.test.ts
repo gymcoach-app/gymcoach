@@ -191,6 +191,46 @@ describe('parseTodayWorkout', () => {
     expect(repaired.targetRepsMax).toBeLessThanOrEqual(90);
   });
 
+  // Issue #558, slice 4: a cardio exercise of the session is prescribed by a
+  // duration and what goes with it, with the same bounded repair.
+  it('takes a cardio exercise written in cardio terms, and repairs it the same way', () => {
+    const parsed = parseTodayWorkout(
+      answer({
+        exercises: [
+          exercise(),
+          {
+            name: 'Rowing machine',
+            muscleGroup: 'OTHER',
+            category: 'CARDIO',
+            equipmentType: 'CARDIO',
+            targetSets: 1,
+            targetDurationMin: 10,
+            targetResistanceLevel: 5,
+            targetRpe: 12,
+            targetDistanceKm: 0,
+          },
+        ],
+      }),
+    );
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.workout.exercises[1]).toMatchObject({
+      targetSets: 1,
+      targetRepsMin: 1,
+      targetRepsMax: 1,
+      targetRIR: 0,
+      restSec: 60,
+      targetDurationMin: 10,
+      targetResistanceLevel: 5,
+      targetRpe: 10,
+      targetDistanceKm: null,
+    });
+    expect(parsed.adjustments).toEqual([
+      { exerciseIndex: 1, field: 'targetDistanceKm', received: 0, used: null },
+      { exerciseIndex: 1, field: 'targetRpe', received: 12, used: 10 },
+    ]);
+  });
+
   it('reports no adjustment for a workout that needed none', () => {
     const parsed = parseTodayWorkout(answer());
     expect(parsed.ok && parsed.adjustments).toEqual([]);

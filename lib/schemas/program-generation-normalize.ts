@@ -24,6 +24,36 @@
 // (lib/intra-set-autoregulation.ts, resolveIntraSetConfig), so storing the
 // clamped value changes nothing the athlete is asked to do.
 //
+// CARDIO (issue #558, slice 4). A cardio exercise is prescribed by a duration
+// and optional distance, effort (RPE), heart rate range and machine settings
+// (speed, incline, resistance), under the names the coach payload uses. The
+// same safety rule applies: the safe direction of every one of them is down
+// (shorter, slower, easier), so a value above its range is lowered to the top
+// of the range and a non-integer RPE, heart rate or resistance level is
+// rounded down. The incline is clamped both ways: its lowest value is the
+// steepest decline a machine is stored with, and a decline steeper than that
+// has no other reading.
+//
+// A cardio value with no safe repair (zero or negative, a heart rate under the
+// range) is REMOVED, not raised and not left to fail the draft: every cardio
+// value is optional, a model often writes 0 for "none", and taking a target
+// away asks nothing of the athlete. The removal is recorded like a repair,
+// with `used: null`. Two more removals keep what is left consistent with the
+// rules of the editor: half a heart rate range goes (a range needs both
+// bounds), and everything goes when there is no duration left to hold it for.
+// A heart rate range written backwards is swapped, like a rep range.
+//
+// A cardio exercise WITH a duration does not use reps or RIR: they are set to
+// the placeholders every cardio row carries (1 rep, RIR 0, see
+// addedExerciseTargets in lib/freestyle), whatever the model wrote there, and
+// a missing or unusable set count or rest takes the defaults of one
+// continuous effort (1 set, 60 s). Those are not reported: the app never
+// shows them on a cardio row. So a model that still writes sets and reps for
+// cardio, writes 0 reps, or leaves them out, does not fail the draft.
+// A cardio value on an exercise that is NOT cardio is dropped without a
+// report: it is never saved on a strength row, so nothing the user would see
+// changed.
+//
 // No database or provider imports: the unit tests stay cheap and the client
 // imports only its types.
 
@@ -33,7 +63,25 @@ import {
   MIN_FATIGUE_RATE,
   MIN_LOAD_ADJUSTMENT_PCT,
 } from '@/lib/intra-set-autoregulation';
+import { TARGET_HR_MAX, TARGET_HR_MIN, TARGET_RPE_MAX, TARGET_RPE_MIN } from '@/lib/cardio-target';
+import {
+  MACHINE_INCLINE_PCT_MAX,
+  MACHINE_INCLINE_PCT_MIN,
+  MACHINE_RESISTANCE_MAX,
+  MACHINE_RESISTANCE_MIN,
+  MACHINE_SPEED_KMH_MAX,
+} from '@/lib/cardio-machine';
+import {
+  CARDIO_DISTANCE_KM_MAX,
+  CARDIO_DISTANCE_KM_MIN,
+  CARDIO_DURATION_MIN_MAX,
+  CARDIO_DURATION_MIN_MIN,
+  CARDIO_PRESCRIPTION_KEYS,
+  GENERATED_CARDIO_FIELD,
+  type GeneratedCardioField,
+} from '@/lib/schemas/cardio-target';
 
+// The strength fields the repair covers.
 export const NORMALIZED_EXERCISE_FIELDS = [
   'targetSets',
   'targetRepsMin',
@@ -44,7 +92,13 @@ export const NORMALIZED_EXERCISE_FIELDS = [
   'loadAdjustmentPct',
 ] as const;
 
-export type NormalizedExerciseField = (typeof NORMALIZED_EXERCISE_FIELDS)[number];
+// The cardio fields it covers on a cardio exercise, the duration first.
+export const NORMALIZED_CARDIO_FIELDS: readonly GeneratedCardioField[] =
+  CARDIO_PRESCRIPTION_KEYS.map((key) => GENERATED_CARDIO_FIELD[key]);
+
+export type NormalizedExerciseField =
+  | (typeof NORMALIZED_EXERCISE_FIELDS)[number]
+  | GeneratedCardioField;
 
 export interface ProgramAdjustment {
   // Dotted path in the program, same format as a validation issue path,
@@ -54,7 +108,8 @@ export interface ProgramAdjustment {
   exerciseIndex: number;
   field: NormalizedExerciseField;
   received: number;
-  used: number;
+  // The value kept, or null when a cardio value was removed (see header).
+  used: number | null;
 }
 
 interface FieldRule {
@@ -84,10 +139,40 @@ const RULES: Record<NormalizedExerciseField, FieldRule> = {
     integer: false,
     safe: 'none',
   },
+  targetDurationMin: {
+    min: CARDIO_DURATION_MIN_MIN,
+    max: CARDIO_DURATION_MIN_MAX,
+    integer: false,
+    safe: 'down',
+  },
+  targetDistanceKm: {
+    min: CARDIO_DISTANCE_KM_MIN,
+    max: CARDIO_DISTANCE_KM_MAX,
+    integer: false,
+    safe: 'down',
+  },
+  targetRpe: { min: TARGET_RPE_MIN, max: TARGET_RPE_MAX, integer: true, safe: 'down' },
+  targetHrMinBpm: { min: TARGET_HR_MIN, max: TARGET_HR_MAX, integer: true, safe: 'down' },
+  targetHrMaxBpm: { min: TARGET_HR_MIN, max: TARGET_HR_MAX, integer: true, safe: 'down' },
+  // The schema asks for a speed above zero: the smallest positive number
+  // stands for that bound, so 0 has no safe repair.
+  targetSpeedKmh: { min: Number.MIN_VALUE, max: MACHINE_SPEED_KMH_MAX, integer: false, safe: 'down' },
+  targetInclinePct: {
+    min: MACHINE_INCLINE_PCT_MIN,
+    max: MACHINE_INCLINE_PCT_MAX,
+    integer: false,
+    safe: 'none',
+  },
+  targetResistanceLevel: {
+    min: MACHINE_RESISTANCE_MIN,
+    max: MACHINE_RESISTANCE_MAX,
+    integer: true,
+    safe: 'down',
+  },
 };
 
-// The repaired value, or null when the value must be left for the strict
-// schema to reject (no safe repair exists).
+// The repaired value, or null when no safe repair exists: a strength value is
+// then left for the strict schema to reject, a cardio value is removed.
 export function repairValue(field: NormalizedExerciseField, value: number): number | null {
   if (!Number.isFinite(value)) return null;
   const rule = RULES[field];
@@ -122,6 +207,20 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+// The placeholders of a cardio row prescribed by time (lib/freestyle,
+// addedExerciseTargets) and the defaults of one continuous effort.
+const CARDIO_PLACEHOLDER_REPS = 1;
+const CARDIO_PLACEHOLDER_RIR = 0;
+const CARDIO_DEFAULT_SETS = 1;
+const CARDIO_DEFAULT_REST_SEC = 60;
+
+// True when the generated exercise will be saved as cardio: the model said
+// so, or picked a cardio machine (createGeneratedWorkout in
+// lib/program-generation.ts applies the same rule to a new exercise).
+export function isGeneratedCardio(exercise: { category?: unknown; equipmentType?: unknown }): boolean {
+  return exercise.category === 'CARDIO' || exercise.equipmentType === 'CARDIO';
+}
+
 export interface NormalizeResult {
   // A copy of the input with the repaired values; same shape otherwise.
   value: unknown;
@@ -143,7 +242,7 @@ export function normalizeGeneratedProgram(raw: unknown): NormalizeResult {
       const out: Record<string, unknown> = { ...exercise };
       // One entry per path: the first value received, the last value used.
       const byField = new Map<NormalizedExerciseField, ProgramAdjustment>();
-      const record = (field: NormalizedExerciseField, received: number, used: number) => {
+      const record = (field: NormalizedExerciseField, received: number, used: number | null) => {
         const seen = byField.get(field);
         if (seen) {
           seen.used = used;
@@ -158,6 +257,16 @@ export function normalizeGeneratedProgram(raw: unknown): NormalizeResult {
           used,
         });
       };
+
+      const cardio = isGeneratedCardio(out);
+      if (!cardio) {
+        // Never saved on a strength row: dropped, nothing to report.
+        for (const field of NORMALIZED_CARDIO_FIELDS) delete out[field];
+      } else {
+        repairCardioFields(out, record);
+        if (typeof out.targetDurationMin === 'number') fillCardioPlaceholders(out);
+      }
+
       for (const field of NORMALIZED_EXERCISE_FIELDS) {
         const received = out[field];
         if (typeof received !== 'number') continue;
@@ -172,9 +281,15 @@ export function normalizeGeneratedProgram(raw: unknown): NormalizeResult {
       // pair of two valid rep counts AS RECEIVED is swapped: a pair that needed
       // a repair (min 60, max 8 would become 8-50 and raise the top from 8 to
       // 50) or holds a 0 is left for the strict schema to reject.
-      const min = exercise.targetRepsMin;
-      const max = exercise.targetRepsMax;
-      if (isValidReps(min) && isValidReps(max) && min > max) {
+      const min = out.targetRepsMin;
+      const max = out.targetRepsMax;
+      if (
+        min === exercise.targetRepsMin &&
+        max === exercise.targetRepsMax &&
+        isValidReps(min) &&
+        isValidReps(max) &&
+        min > max
+      ) {
         out.targetRepsMin = max;
         out.targetRepsMax = min;
         record('targetRepsMin', min, max);
@@ -189,4 +304,66 @@ export function normalizeGeneratedProgram(raw: unknown): NormalizeResult {
   });
 
   return { value: { ...raw, workouts }, adjustments };
+}
+
+type Recorder = (field: NormalizedExerciseField, received: number, used: number | null) => void;
+
+// Repairs the cardio values of one cardio exercise in place (see header).
+// Only numbers are touched: null is "not set" and stays, any other type is
+// left for the strict schema to refuse.
+function repairCardioFields(out: Record<string, unknown>, record: Recorder): void {
+  // What the model wrote, so a value changed twice is reported once.
+  const received = new Map<GeneratedCardioField, number>();
+  const remove = (field: GeneratedCardioField) => {
+    const value = out[field];
+    if (typeof value !== 'number') return;
+    out[field] = null;
+    record(field, received.get(field) ?? value, null);
+  };
+
+  for (const field of NORMALIZED_CARDIO_FIELDS) {
+    const value = out[field];
+    if (typeof value !== 'number') continue;
+    received.set(field, value);
+    const used = repairValue(field, value);
+    if (used === null) remove(field);
+    else if (used !== value) {
+      out[field] = used;
+      record(field, value, used);
+    }
+  }
+
+  // A heart rate target is a range: half of one goes, a backwards one is
+  // swapped (both bounds are numbers the model wrote).
+  const hrMin = out.targetHrMinBpm;
+  const hrMax = out.targetHrMaxBpm;
+  if (typeof hrMin === 'number' && typeof hrMax === 'number') {
+    if (hrMin > hrMax) {
+      out.targetHrMinBpm = hrMax;
+      out.targetHrMaxBpm = hrMin;
+      record('targetHrMinBpm', received.get('targetHrMinBpm') ?? hrMin, hrMax);
+      record('targetHrMaxBpm', received.get('targetHrMaxBpm') ?? hrMax, hrMin);
+    }
+  } else if (hrMin == null || hrMax == null) {
+    remove('targetHrMinBpm');
+    remove('targetHrMaxBpm');
+  }
+
+  // Nothing is planned without a duration to hold it for.
+  if (out.targetDurationMin == null) {
+    for (const field of NORMALIZED_CARDIO_FIELDS) remove(field);
+  }
+}
+
+// The strength fields of a cardio exercise prescribed by time (see header).
+function fillCardioPlaceholders(out: Record<string, unknown>): void {
+  out.targetRepsMin = CARDIO_PLACEHOLDER_REPS;
+  out.targetRepsMax = CARDIO_PLACEHOLDER_REPS;
+  out.targetRIR = CARDIO_PLACEHOLDER_RIR;
+  if (typeof out.targetSets !== 'number' || !(out.targetSets >= 1)) {
+    out.targetSets = CARDIO_DEFAULT_SETS;
+  }
+  if (typeof out.restSec !== 'number' || !Number.isFinite(out.restSec)) {
+    out.restSec = CARDIO_DEFAULT_REST_SEC;
+  }
 }

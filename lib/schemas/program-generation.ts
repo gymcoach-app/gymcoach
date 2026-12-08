@@ -17,6 +17,15 @@ import {
   normalizeGeneratedProgram,
   type ProgramAdjustment,
 } from '@/lib/schemas/program-generation-normalize';
+import {
+  GENERATED_CARDIO_FIELD,
+  PRESCRIPTION_KEY_OF,
+  applyCardioPrescription,
+  generatedCardioShape,
+  hasCardioPrescription,
+  readCardioPrescription,
+  type CardioPrescription,
+} from '@/lib/schemas/cardio-target';
 
 // ============================================================
 // Structured output for AI-generated programs (LOT: program generation)
@@ -46,11 +55,39 @@ export const generatedExerciseSchema = z
     supersetGroup: z.number().int().min(MIN_SUPERSET_GROUP).max(MAX_SUPERSET_GROUP).nullish(),
     tempo: z.string().trim().max(20).nullish(),
     notes: z.string().trim().max(500).nullish(),
+    // Cardio prescription (issue #558, slice 4): a duration in minutes and,
+    // next to it, an optional distance in kilometers, effort (RPE 1 to 10),
+    // heart rate range in bpm and machine settings. Same names as the coach
+    // payload, same bounds and rules as the program editor
+    // (lib/schemas/cardio-target.ts). Saved only on an exercise that is
+    // cardio in the catalog; targetSets, the reps, targetRIR and restSec are
+    // then the placeholders every cardio row carries.
+    ...generatedCardioShape,
   })
   .refine((e) => e.targetRepsMax >= e.targetRepsMin, {
     message: 'targetRepsMax must be >= targetRepsMin',
     path: ['targetRepsMax'],
+  })
+  .superRefine((e, ctx) => {
+    const prescription = generatedCardioPrescription(e);
+    if (!hasCardioPrescription(prescription)) return;
+    const result = applyCardioPrescription(prescription);
+    if (result.ok) return;
+    for (const issue of result.issues) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: issue.message,
+        path: [GENERATED_CARDIO_FIELD[PRESCRIPTION_KEY_OF[issue.key]]],
+      });
+    }
   });
+
+// The cardio prescription of a generated exercise, under neutral names.
+export function generatedCardioPrescription(
+  exercise: Parameters<typeof readCardioPrescription<typeof GENERATED_CARDIO_FIELD>>[0],
+): CardioPrescription {
+  return readCardioPrescription(exercise, GENERATED_CARDIO_FIELD);
+}
 
 export const generatedWorkoutSchema = z.object({
   name: z.string().trim().min(1).max(120),

@@ -19,7 +19,9 @@ import {
 // A SEPARATE contract from the coach <adjustments> block and from whole-program
 // generation: the model returns ONE workout for today. Its exercises reuse the
 // generated-exercise shape and the same bounded repair, so the saved result is
-// an ordinary workout. Pure module (no DB imports). The request bounds live in today-workout-options.ts.
+// an ordinary workout, and a cardio exercise of the session carries its cardio
+// prescription like one of a generated program (issue #558). Pure module (no
+// DB imports). The request bounds live in today-workout-options.ts.
 
 export * from '@/lib/schemas/today-workout-options';
 
@@ -75,7 +77,8 @@ export interface TodayAdjustment {
   exerciseIndex: number;
   field: NormalizedExerciseField;
   received: number;
-  used: number;
+  // Null when a cardio value was removed (program-generation-normalize.ts).
+  used: number | null;
 }
 
 export type TodayWorkoutParseResult =

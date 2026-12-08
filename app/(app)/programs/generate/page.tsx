@@ -2,16 +2,19 @@ import { Wand2 } from 'lucide-react';
 import { getTranslations } from 'next-intl/server';
 import { db } from '@/lib/db';
 import { requireSession } from '@/lib/auth';
+import { cardioDistanceUnit } from '@/lib/cardio';
+import { DistanceUnitProvider } from '@/components/shared/distance-unit-provider';
 import { EffortScaleProvider } from '@/components/shared/effort-scale-provider';
 import { ProgramGenerator } from '@/components/programs/program-generator';
 
 export default async function GenerateProgramPage() {
   const t = await getTranslations('programs');
   const session = await requireSession();
-  // The draft's effort targets follow the user's scale (issue #390).
+  // The draft's effort targets follow the user's scale (issue #390), and the
+  // distance and speed of a cardio exercise their distance unit (issue #558).
   const user = await db.user.findUnique({
     where: { id: session.userId },
-    select: { effortScale: true },
+    select: { effortScale: true, unit: true, distanceUnit: true },
   });
 
   return (
@@ -22,7 +25,9 @@ export default async function GenerateProgramPage() {
           <h1 className="text-2xl font-bold tracking-tight">{t('aiProgram')}</h1>
         </div>
         <EffortScaleProvider scale={user?.effortScale ?? 'RIR'}>
-          <ProgramGenerator />
+          <DistanceUnitProvider unit={cardioDistanceUnit(user)}>
+            <ProgramGenerator />
+          </DistanceUnitProvider>
         </EffortScaleProvider>
       </div>
     </main>
