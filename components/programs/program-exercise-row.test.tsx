@@ -34,6 +34,9 @@ function row(category: 'COMPOUND' | 'CARDIO', extra: Record<string, unknown> = {
     targetRpe: null,
     targetHrMin: null,
     targetHrMax: null,
+    targetSpeedKmh: null,
+    targetInclinePct: null,
+    targetResistanceLevel: null,
     exercise: { id: 'ex1', name: 'Running', muscleGroup: 'OTHER', category },
     ...extra,
   } as unknown as Row;

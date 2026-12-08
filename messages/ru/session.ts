@@ -140,6 +140,11 @@ export const session = {
     duration: 'Длительность (мм:сс)',
     durationExample: 'например: 12:30',
     cardioIntensity: 'Целевая интенсивность: {target}',
+    machineSpeed: 'Скорость ({unit})',
+    machineIncline: 'Уклон (%)',
+    machineResistance: 'Уровень',
+    machineError:
+      'Скорость до {maxSpeed} {unit}, уклон от {minIncline} до {maxIncline} %, целый уровень от {minLevel} до {maxLevel}. Оставьте поле пустым, чтобы пропустить его.',
     durationError: 'Формат: мм:сс, ч:мм:сс или количество минут.',
     distance: 'Дистанция ({unit}, необязательно)',
     distanceExample: 'например: 2.5',

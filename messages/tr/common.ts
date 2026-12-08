@@ -83,6 +83,8 @@ export const common = {
   },
   units: {
     bpm: '{value} bpm',
+    incline: '{value} eğim',
+    level: 'seviye {value}',
   },
   theme: {
     dark: 'Koyu',

@@ -144,6 +144,11 @@ export const session = {
     duration: 'Duur (mm:ss)',
     durationExample: 'bv. 12:30 of 12.30',
     cardioIntensity: 'Doelintensiteit: {target}',
+    machineSpeed: 'Snelheid ({unit})',
+    machineIncline: 'Helling (%)',
+    machineResistance: 'Niveau',
+    machineError:
+      'Snelheid tot {maxSpeed} {unit}, helling van {minIncline} tot {maxIncline} %, heel niveau van {minLevel} tot {maxLevel}. Laat een veld leeg om het over te slaan.',
     durationError:
       'Verwacht formaat: mm:ss (bv. 12:30, of 12.30 op een numeriek toetsenbord), u:mm:ss of gewoon minuten.',
     distance: 'Afstand ({unit}, optioneel)',

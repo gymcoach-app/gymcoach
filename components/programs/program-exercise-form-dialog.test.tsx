@@ -147,6 +147,9 @@ describe('ProgramExerciseFormDialog cardio target', () => {
     targetRpe: null,
     targetHrMin: null,
     targetHrMax: null,
+    targetSpeedKmh: null,
+    targetInclinePct: null,
+    targetResistanceLevel: null,
     exercise: running,
   } as unknown as EditProps['programExercise'];
 

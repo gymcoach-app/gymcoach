@@ -57,6 +57,19 @@ import {
   TARGET_RPE_MAX,
   TARGET_RPE_MIN,
 } from '@/lib/cardio-target';
+import {
+  inclineInputToPct,
+  MACHINE_INCLINE_PCT_MAX,
+  MACHINE_INCLINE_PCT_MIN,
+  MACHINE_RESISTANCE_MAX,
+  MACHINE_RESISTANCE_MIN,
+  machineSettingsToInputs,
+  maxMachineSpeed,
+  resistanceInputToLevel,
+  speedInputToKmh,
+  speedUnitLabel,
+} from '@/lib/cardio-machine';
+import { machineTargetSettings } from '@/lib/cardio-target';
 import { useDistanceUnit } from '@/components/shared/distance-unit-provider';
 
 interface CreateProps {
@@ -161,6 +174,21 @@ export function ProgramExerciseFormDialog(props: Props) {
   const [rpeInput, setRpeInput] = useState(initialRpe);
   const [hrMinInput, setHrMinInput] = useState(initialHrMin);
   const [hrMaxInput, setHrMaxInput] = useState(initialHrMax);
+  // Machine settings of the cardio target (issue #558, slice 3): an optional
+  // speed in the user's unit (km/h, or mph for a miles user), an optional
+  // incline in percent and an optional resistance level, raw strings too.
+  const speedUnitText = speedUnitLabel(distanceUnit, locale);
+  const speedMax = maxMachineSpeed(distanceUnit);
+  const initialMachine = machineSettingsToInputs(
+    props.mode === 'edit' ? machineTargetSettings(props.programExercise) : {},
+    distanceUnit,
+  );
+  const initialSpeed = initialMachine.speedInput;
+  const initialIncline = initialMachine.inclineInput;
+  const initialResistance = initialMachine.resistanceInput;
+  const [speedInput, setSpeedInput] = useState(initialSpeed);
+  const [inclineInput, setInclineInput] = useState(initialIncline);
+  const [resistanceInput, setResistanceInput] = useState(initialResistance);
   const [cardioSubmitted, setCardioSubmitted] = useState(false);
 
   const form = useForm<ProgramExerciseInput>({
@@ -191,6 +219,9 @@ export function ProgramExerciseFormDialog(props: Props) {
       setRpeInput(initialRpe);
       setHrMinInput(initialHrMin);
       setHrMaxInput(initialHrMax);
+      setSpeedInput(initialSpeed);
+      setInclineInput(initialIncline);
+      setResistanceInput(initialResistance);
       setCardioSubmitted(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -226,6 +257,18 @@ export function ProgramExerciseFormDialog(props: Props) {
   const distanceInvalid = cardioSubmitted && distanceM === undefined;
   const rpeInvalid = cardioSubmitted && targetRpe === undefined;
   const hrInvalid = cardioSubmitted && hrRange === undefined;
+  // The machine settings are optional too. A speed left as it was shown keeps
+  // the stored km/h (a 5 km/h target reads "3.11" in mph).
+  const targetSpeedKmh = speedInputToKmh(
+    speedInput,
+    distanceUnit,
+    props.mode === 'edit' ? [props.programExercise.targetSpeedKmh] : [],
+  );
+  const targetInclinePct = inclineInputToPct(inclineInput);
+  const targetResistanceLevel = resistanceInputToLevel(resistanceInput);
+  const speedInvalid = cardioSubmitted && targetSpeedKmh === undefined;
+  const inclineInvalid = cardioSubmitted && targetInclinePct === undefined;
+  const resistanceInvalid = cardioSubmitted && targetResistanceLevel === undefined;
 
   // When an exercise is selected from the catalog, we pre-fill restSec
   // with its defaultRestSec (only in create mode).
@@ -260,7 +303,8 @@ export function ProgramExerciseFormDialog(props: Props) {
   async function onSubmit(values: ProgramExerciseInput) {
     // The cardio target is validated here, not by the form schema: its two
     // fields are typed in minutes and the user's distance unit and only exist for a cardio
-    // exercise. Duration is required, distance, RPE and heart rate optional.
+    // exercise. Duration is required; distance, RPE, heart rate and the
+    // machine settings (speed, incline, resistance level) are optional.
     // One exception: a cardio row saved before targets existed has none, and
     // it can still be edited (its notes, say) with every field left empty; no
     // target is sent and the row keeps reading as cardio without a target.
@@ -270,6 +314,9 @@ export function ProgramExerciseFormDialog(props: Props) {
       targetRpe?: number | null;
       targetHrMin?: number | null;
       targetHrMax?: number | null;
+      targetSpeedKmh?: number | null;
+      targetInclinePct?: number | null;
+      targetResistanceLevel?: number | null;
     } = {};
     const untouchedLegacyCardio =
       props.mode === 'edit' &&
@@ -279,14 +326,20 @@ export function ProgramExerciseFormDialog(props: Props) {
       distanceKm.trim() === '' &&
       rpeInput.trim() === '' &&
       hrMinInput.trim() === '' &&
-      hrMaxInput.trim() === '';
+      hrMaxInput.trim() === '' &&
+      speedInput.trim() === '' &&
+      inclineInput.trim() === '' &&
+      resistanceInput.trim() === '';
     if (isCardio && !untouchedLegacyCardio) {
       setCardioSubmitted(true);
       if (
         durationSec === null ||
         distanceM === undefined ||
         targetRpe === undefined ||
-        hrRange === undefined
+        hrRange === undefined ||
+        targetSpeedKmh === undefined ||
+        targetInclinePct === undefined ||
+        targetResistanceLevel === undefined
       ) {
         return;
       }
@@ -296,6 +349,9 @@ export function ProgramExerciseFormDialog(props: Props) {
         targetRpe,
         targetHrMin: hrRange?.min ?? null,
         targetHrMax: hrRange?.max ?? null,
+        targetSpeedKmh,
+        targetInclinePct,
+        targetResistanceLevel,
       };
     }
     const url =
@@ -468,6 +524,71 @@ export function ProgramExerciseFormDialog(props: Props) {
                 {hrInvalid && (
                   <p id="targetHrError" className="text-sm text-destructive">
                     {t('cardioHrError', { min: TARGET_HR_MIN, max: TARGET_HR_MAX })}
+                  </p>
+                )}
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-2">
+                  <Label htmlFor="targetSpeed">{t('cardioSpeed', { unit: speedUnitText })}</Label>
+                  <Input
+                    id="targetSpeed"
+                    type="number"
+                    inputMode="decimal"
+                    min="0"
+                    max={speedMax}
+                    step="0.1"
+                    value={speedInput}
+                    onChange={(e) => setSpeedInput(e.target.value)}
+                    aria-invalid={speedInvalid ? true : undefined}
+                  />
+                  {speedInvalid && (
+                    <p className="text-sm text-destructive">
+                      {t('cardioSpeedError', { max: String(speedMax), unit: speedUnitText })}
+                    </p>
+                  )}
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="targetIncline">{t('cardioIncline')}</Label>
+                  <Input
+                    id="targetIncline"
+                    type="number"
+                    inputMode="decimal"
+                    min={MACHINE_INCLINE_PCT_MIN}
+                    max={MACHINE_INCLINE_PCT_MAX}
+                    step="0.5"
+                    value={inclineInput}
+                    onChange={(e) => setInclineInput(e.target.value)}
+                    aria-invalid={inclineInvalid ? true : undefined}
+                  />
+                  {inclineInvalid && (
+                    <p className="text-sm text-destructive">
+                      {t('cardioInclineError', {
+                        min: MACHINE_INCLINE_PCT_MIN,
+                        max: MACHINE_INCLINE_PCT_MAX,
+                      })}
+                    </p>
+                  )}
+                </div>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="targetResistance">{t('cardioResistance')}</Label>
+                <Input
+                  id="targetResistance"
+                  type="number"
+                  inputMode="numeric"
+                  min={MACHINE_RESISTANCE_MIN}
+                  max={MACHINE_RESISTANCE_MAX}
+                  step="1"
+                  value={resistanceInput}
+                  onChange={(e) => setResistanceInput(e.target.value)}
+                  aria-invalid={resistanceInvalid ? true : undefined}
+                />
+                {resistanceInvalid && (
+                  <p className="text-sm text-destructive">
+                    {t('cardioResistanceError', {
+                      min: MACHINE_RESISTANCE_MIN,
+                      max: MACHINE_RESISTANCE_MAX,
+                    })}
                   </p>
                 )}
               </div>

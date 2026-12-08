@@ -50,6 +50,9 @@ function makePe(
     targetRpe: null,
     targetHrMin: null,
     targetHrMax: null,
+    targetSpeedKmh: null,
+    targetInclinePct: null,
+    targetResistanceLevel: null,
     ...overrides,
     exercise,
   };

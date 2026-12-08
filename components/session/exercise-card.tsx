@@ -23,6 +23,7 @@ import { useExerciseName } from '@/components/shared/use-exercise-name';
 import type { GymLoadConstraints } from '@/lib/gym-loads';
 import { ExerciseMediaDialog } from '@/components/exercises/exercise-media-dialog';
 import { formatCardioTarget } from '@/lib/cardio-target';
+import { useMachineSettingsFormat } from '@/components/shared/use-machine-settings-format';
 
 // Last-session reference line for a cardio exercise (issue #176): duration and
 // distance via the shared cardio formatter, with average heart rate appended
@@ -92,9 +93,17 @@ export function ExerciseCard({
   // count when the program prescribes a duration (and distance). The RPE and
   // heart rate of the target (slice 2) are left to the set logger rendered
   // under this card, which shows them next to its inputs: one place, not two.
+  // The machine settings (slice 3) stay in the line: they are the plan, and
+  // the logger's fields only start from them.
   const distanceUnit = useDistanceUnit();
+  const machineFormat = useMachineSettingsFormat();
   const cardioTarget = isCardio
-    ? formatCardioTarget(programExercise, { locale, distanceUnit, intensity: false })
+    ? formatCardioTarget(programExercise, {
+        ...machineFormat,
+        locale,
+        distanceUnit,
+        intensity: false,
+      })
     : null;
 
   const repsLabel =

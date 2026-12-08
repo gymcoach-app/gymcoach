@@ -29,6 +29,9 @@ const programExercise: ProgramExercise = {
   targetRpe: null,
   targetHrMin: null,
   targetHrMax: null,
+  targetSpeedKmh: null,
+  targetInclinePct: null,
+  targetResistanceLevel: null,
 };
 
 describe('programExerciseCopyData (issue #394)', () => {
@@ -164,6 +167,9 @@ describe('workoutRowsFromSession (issue #394)', () => {
         targetRpe: null,
         targetHrMin: null,
         targetHrMax: null,
+        targetSpeedKmh: null,
+        targetInclinePct: null,
+        targetResistanceLevel: null,
       },
       {
         exerciseId: 'bench',
@@ -178,6 +184,9 @@ describe('workoutRowsFromSession (issue #394)', () => {
         targetRpe: null,
         targetHrMin: null,
         targetHrMax: null,
+        targetSpeedKmh: null,
+        targetInclinePct: null,
+        targetResistanceLevel: null,
       },
     ]);
     // The first programmed row of the exercise wins.

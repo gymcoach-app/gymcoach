@@ -8,6 +8,8 @@ import { Badge } from '@/components/ui/badge';
 import type { PendingSet } from '@/lib/indexeddb';
 import { detectPRs, type PRType } from '@/lib/records';
 import { formatCardioSet } from '@/lib/cardio';
+import { formatMachineSettings } from '@/lib/cardio-machine';
+import { useMachineSettingsFormat } from '@/components/shared/use-machine-settings-format';
 import { useDistanceUnit } from '@/components/shared/distance-unit-provider';
 import { formatEffort } from '@/lib/effort';
 import { useEffortScale } from '@/components/shared/effort-scale-provider';
@@ -84,6 +86,10 @@ function RowDone({
   const weightLabel = set.weight === 0 ? t('bodyweight') : `${set.weight} kg`;
   // Cardio sets (issue #133) render as duration/distance, never weight x reps.
   const isCardio = set.durationSec != null;
+  // What the machine was set to (issue #558, slice 3), after the duration and
+  // the distance: "20:00 · 5 km/h · 2% incline".
+  const machineFormat = useMachineSettingsFormat();
+  const machine = isCardio ? formatMachineSettings(set, machineFormat) : null;
   return (
     <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2 last:border-b-0">
       <div className="flex min-w-0 items-center gap-2">
@@ -95,7 +101,10 @@ function RowDone({
         </span>
         <span className="truncate text-sm text-muted-foreground">
           {isCardio ? (
-            formatCardioSet(set.durationSec!, set.distanceM, distanceUnit)
+            <>
+              {formatCardioSet(set.durationSec!, set.distanceM, distanceUnit)}
+              {machine != null && ` · ${machine}`}
+            </>
           ) : (
             <>
               {weightLabel} × {set.reps}

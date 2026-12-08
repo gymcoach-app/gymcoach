@@ -83,6 +83,8 @@ export const common = {
   },
   units: {
     bpm: '{value} 次/分',
+    incline: '坡度 {value}',
+    level: '{value} 档',
   },
   theme: {
     dark: '深色',

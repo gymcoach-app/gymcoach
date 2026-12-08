@@ -45,6 +45,12 @@ export interface PendingSet {
   // field existed (which lack the keys entirely) stay valid.
   durationSec?: number | null;
   distanceM?: number | null;
+  // Machine settings of a cardio set (issue #558, slice 3): speed in km/h,
+  // incline in percent, resistance level (lib/cardio-machine). Optional like
+  // the fields above, so rows written before they existed stay valid.
+  speedKmh?: number | null;
+  inclinePct?: number | null;
+  resistanceLevel?: number | null;
   notes: string | null;
   isWarmup: boolean;
   isDropSet: boolean;

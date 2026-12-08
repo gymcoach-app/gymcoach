@@ -55,6 +55,9 @@ export type SourceRowSettings = Pick<
   | 'targetRpe'
   | 'targetHrMin'
   | 'targetHrMax'
+  | 'targetSpeedKmh'
+  | 'targetInclinePct'
+  | 'targetResistanceLevel'
 >;
 
 export interface WorkoutRowFromSession {
@@ -78,6 +81,10 @@ export interface WorkoutRowFromSession {
   targetRpe: number | null;
   targetHrMin: number | null;
   targetHrMax: number | null;
+  // Its machine settings (slice 3): speed, incline, resistance level.
+  targetSpeedKmh: number | null;
+  targetInclinePct: number | null;
+  targetResistanceLevel: number | null;
 }
 
 const DEFAULT_RIR = 2;
@@ -143,6 +150,9 @@ export function workoutRowsFromSession(
       targetRpe: source?.targetRpe ?? null,
       targetHrMin: source?.targetHrMin ?? null,
       targetHrMax: source?.targetHrMax ?? null,
+      targetSpeedKmh: source?.targetSpeedKmh ?? null,
+      targetInclinePct: source?.targetInclinePct ?? null,
+      targetResistanceLevel: source?.targetResistanceLevel ?? null,
     });
   }
   return rows;

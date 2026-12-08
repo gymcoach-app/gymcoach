@@ -18,6 +18,11 @@ import {
   formatSpeed,
   sumCardioWorkingSets,
 } from '@/lib/cardio';
+import {
+  formatMachineSettings,
+  hasMachineSettings,
+  type MachineSettingsFormatOptions,
+} from '@/lib/cardio-machine';
 import { formatWeight } from '@/lib/units';
 import { formatEffortValue } from '@/lib/effort';
 import { formatWorkoutText } from '@/lib/workout-text';
@@ -59,6 +64,7 @@ function buildBackHref(params: { month?: string; day?: string; programId?: strin
 export default async function HistorySessionPage(props: Params) {
   const t = await getTranslations('history');
   const detail = await getTranslations('history.detail');
+  const common = await getTranslations('common');
   const watchT = await getTranslations('history.watchFile');
   const copyT = await getTranslations('history.copy');
   const shareT = await getTranslations('history.shareImage');
@@ -105,6 +111,14 @@ export default async function HistorySessionPage(props: Params) {
   const unit = user?.unit ?? 'KG';
   // Cardio distance, pace and speed read in the user's distance unit (#582).
   const distanceUnit = cardioDistanceUnit(user);
+  // How the machine settings of a cardio set are written (issue #558, slice
+  // 3): the speed in the user's distance unit, the rest from the catalog.
+  const machineFormat: MachineSettingsFormatOptions = {
+    locale,
+    distanceUnit,
+    incline: (value) => common('units.incline', { value }),
+    level: (value) => common('units.level', { value }),
+  };
   // Effort is stored as RIR; the column follows the user's scale (issue #390).
   const effortScale = user?.effortScale ?? 'RIR';
 
@@ -433,6 +447,9 @@ export default async function HistorySessionPage(props: Params) {
               // (issue #183), matching the working-set convention used elsewhere.
               const { durationSec: cardioDurationTotal, distanceM: cardioDistanceTotal } =
                 sumCardioWorkingSets(entry.sets);
+              // Machine settings (issue #558, slice 3): the column only exists
+              // when a set of the exercise was logged with one.
+              const showMachine = isCardio && entry.sets.some((s) => hasMachineSettings(s));
               // Heart rate per set from the attached watch file (issue #576):
               // the column only exists when a set of this exercise has it, so
               // a session without a watch file renders exactly as before.
@@ -501,6 +518,9 @@ export default async function HistorySessionPage(props: Params) {
                               <th className="py-1.5 font-medium">{detail('pace')}</th>
                               <th className="py-1.5 font-medium">{detail('avgHr')}</th>
                               <th className="py-1.5 font-medium">{detail('maxHr')}</th>
+                              {showMachine && (
+                                <th className="py-1.5 font-medium">{detail('machine')}</th>
+                              )}
                             </tr>
                           </thead>
                           <tbody>
@@ -533,6 +553,11 @@ export default async function HistorySessionPage(props: Params) {
                                       ? `${s.maxHr ?? s.watchMaxHr} bpm`
                                       : '-'}
                                   </td>
+                                  {showMachine && (
+                                    <td className="py-1.5" data-testid="set-machine-settings">
+                                      {formatMachineSettings(s, machineFormat) ?? '-'}
+                                    </td>
+                                  )}
                                 </tr>
                               );
                             })}

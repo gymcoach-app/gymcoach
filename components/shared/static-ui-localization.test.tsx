@@ -237,6 +237,9 @@ describe.each(['en', 'zh-CN'] as const)('static application UI in %s', (locale) 
       targetRpe: null,
       targetHrMin: null,
       targetHrMax: null,
+      targetSpeedKmh: null,
+      targetInclinePct: null,
+      targetResistanceLevel: null,
       exercise,
     };
     const onSubmit = vi.fn();

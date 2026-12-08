@@ -141,6 +141,11 @@ export const session = {
     duration: 'Süre (dd:ss)',
     durationExample: 'örn. 12:30 ya da 12.30',
     cardioIntensity: 'Hedef yoğunluk: {target}',
+    machineSpeed: 'Hız ({unit})',
+    machineIncline: 'Eğim (%)',
+    machineResistance: 'Seviye',
+    machineError:
+      'Hız en fazla {maxSpeed} {unit}, eğim {minIncline} ile {maxIncline} % arasında, seviye {minLevel} ile {maxLevel} arasında tam sayı. Atlamak için alanı boş bırakın.',
     durationError:
       'Beklenen biçim: dd:ss (örn. 12:30 ya da sayısal klavyede 12.30), s:dd:ss ya da yalnızca dakika.',
     distance: 'Mesafe ({unit}, isteğe bağlı)',

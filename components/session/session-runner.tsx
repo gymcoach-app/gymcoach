@@ -672,6 +672,11 @@ export function SessionRunner({
     rir: number | null;
     durationSec: number | null;
     distanceM: number | null;
+    // Machine settings of a cardio set (issue #558, slice 3); the strength
+    // table sends none.
+    speedKmh?: number | null;
+    inclinePct?: number | null;
+    resistanceLevel?: number | null;
     isWarmup: boolean;
     isDropSet: boolean;
     notes: string | null;
@@ -695,6 +700,9 @@ export function SessionRunner({
       rir: values.rir,
       durationSec: values.durationSec,
       distanceM: values.distanceM,
+      speedKmh: values.speedKmh ?? null,
+      inclinePct: values.inclinePct ?? null,
+      resistanceLevel: values.resistanceLevel ?? null,
       notes: values.notes,
       isWarmup: values.isWarmup,
       isDropSet: values.isDropSet,

@@ -82,6 +82,8 @@ export const common = {
   },
   units: {
     bpm: '{value} bpm',
+    incline: 'pente {value}',
+    level: 'niveau {value}',
   },
   theme: {
     dark: 'Sombre',

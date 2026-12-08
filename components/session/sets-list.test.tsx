@@ -41,6 +41,9 @@ const pe: ProgramExercise & { exercise: Exercise } = {
   targetRpe: null,
   targetHrMin: null,
   targetHrMax: null,
+  targetSpeedKmh: null,
+  targetInclinePct: null,
+  targetResistanceLevel: null,
   exercise: exo,
 };
 
