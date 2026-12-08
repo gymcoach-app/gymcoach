@@ -10,6 +10,7 @@ import { cardioDistanceUnit } from '@/lib/cardio';
 import { GymProfilesSection } from '@/components/settings/gym-profiles-section';
 import { McpSection } from '@/components/settings/mcp-section';
 import { parseStoredMcpScopes } from '@/lib/mcp/scopes';
+import { GYMCOACH_MCP_GRANTABLE_SCOPES } from '@/lib/mcp/server';
 
 export default async function SettingsPage() {
   const t = await getTranslations('settings');
@@ -97,6 +98,7 @@ export default async function SettingsPage() {
         <ImportSection distanceUnit={cardioDistanceUnit(user)} />
 
         <McpSection
+          grantableScopes={GYMCOACH_MCP_GRANTABLE_SCOPES}
           initialTokens={mcpTokens.map((token) => ({
             ...token,
             scopes: parseStoredMcpScopes(token.scopes),

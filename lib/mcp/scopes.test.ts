@@ -45,6 +45,10 @@ describe('MCP token scopes', () => {
 
   it('reads stored scopes fail-closed: unknown values grant nothing', () => {
     expect(parseStoredMcpScopes([])).toEqual([]);
+    // A missing value is no scope, not an exception.
+    expect(parseStoredMcpScopes(null)).toEqual([]);
+    expect(parseStoredMcpScopes(undefined)).toEqual([]);
+    expect(parseStoredMcpScopes('programs:write' as unknown as string[])).toEqual([]);
     expect(parseStoredMcpScopes(['equipment:write', 'programs:write'])).toEqual([
       'programs:write',
       'equipment:write',
@@ -86,5 +90,7 @@ describe('MCP token scopes', () => {
     expect(backfilled).toEqual([...MCP_LEGACY_WRITE_SCOPES]);
     expect(sql).not.toContain('sessions:write');
     expect(sql.match(/UPDATE /g)).toHaveLength(1);
+    // No row can hold NULL, old or written by the previous version.
+    expect(sql).toMatch(/ADD COLUMN\s+"scopes" TEXT\[\] NOT NULL DEFAULT ARRAY\[\]::TEXT\[\];/);
   });
 });

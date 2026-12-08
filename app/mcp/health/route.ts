@@ -1,4 +1,5 @@
 import { authenticateMcpRequest } from '@/lib/mcp/auth';
+import { hasMcpWriteAccess } from '@/lib/mcp/server';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -9,8 +10,8 @@ export async function GET(req: Request) {
   return Response.json({
     status: 'ok',
     service: 'gymcoach-mcp',
-    // Kept for existing monitors: true when the token holds any write scope.
-    canWrite: principal.scopes.length > 0,
+    // Kept for existing monitors: true when the token can call a write tool.
+    canWrite: hasMcpWriteAccess(principal.scopes),
     scopes: principal.scopes,
   });
 }

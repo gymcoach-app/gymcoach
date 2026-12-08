@@ -276,11 +276,6 @@ export const settings = {
         description:
           'Güncel vücut ağırlığın gibi profil özelliklerini güncelleme.',
       },
-      sessionsWrite: {
-        name: 'Seanslar',
-        description:
-          'Seans ve set kaydı için ayrılmıştır. Henüz hiçbir araç bunu kullanmıyor; kullanan bir araç geldiğinde yalnızca bu izne sahip bağlantılar onu kullanabilir.',
-      },
     },
     readyTitle: "ChatGPT bağlayıcı URL'si hazır",
     readyDescription:

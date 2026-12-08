@@ -2,7 +2,11 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { McpScope } from '@/lib/mcp/scopes';
 import { McpSection, type McpTokenSummary } from './mcp-section';
+
+// What the settings page passes today: every scope that enables a tool.
+const GRANTABLE: McpScope[] = ['programs:write', 'equipment:write', 'profile:write'];
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -31,6 +35,7 @@ describe('McpSection', () => {
 
     render(
       <McpSection
+        grantableScopes={GRANTABLE}
         initialTokens={[
           token({
             scopes: ['programs:write', 'equipment:write', 'profile:write'],
@@ -47,9 +52,13 @@ describe('McpSection', () => {
   it('lists the scopes of each connection, or read only when it has none', () => {
     render(
       <McpSection
+        grantableScopes={GRANTABLE}
         initialTokens={[
           token({ id: 'a', name: 'Planner', scopes: ['programs:write', 'equipment:write'] }),
           token({ id: 'b', name: 'Analyst', scopes: [] }),
+          // Only a row edited by hand can hold the reserved scope: it enables
+          // nothing, so the connection is shown as what it is.
+          token({ id: 'c', name: 'Hand-made', scopes: ['sessions:write'] }),
         ]}
       />,
     );
@@ -58,9 +67,11 @@ describe('McpSection', () => {
     expect(within(planner).getByText('Can change: Programs, Gym equipment')).toBeInTheDocument();
     const analyst = screen.getByText('Analyst').parentElement!;
     expect(within(analyst).getByText('Read only')).toBeInTheDocument();
+    const handMade = screen.getByText('Hand-made').parentElement!;
+    expect(within(handMade).getByText('Read only')).toBeInTheDocument();
   });
 
-  it('offers one switch per scope, all off, and sends only the chosen scopes', async () => {
+  it('offers one switch per grantable scope, all off, and sends only the chosen scopes', async () => {
     const fetchMock = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) =>
       Response.json(
         {
@@ -72,18 +83,18 @@ describe('McpSection', () => {
     );
     vi.stubGlobal('fetch', fetchMock);
     const user = userEvent.setup();
-    render(<McpSection initialTokens={[]} />);
+    render(<McpSection grantableScopes={GRANTABLE} initialTokens={[]} />);
 
     const switches = screen.getAllByRole('switch');
     expect(switches.map((item) => item.getAttribute('aria-label'))).toEqual([
       'Programs',
       'Gym equipment',
       'Profile',
-      'Sessions',
     ]);
+    // The reserved sessions scope is not offered.
+    expect(screen.queryByRole('switch', { name: /session/i })).not.toBeInTheDocument();
     // Least privilege: nothing is granted until the user turns it on.
     for (const item of switches) expect(item).not.toBeChecked();
-    expect(screen.getByText(/No tool uses it yet/)).toBeInTheDocument();
 
     // Turn two on, then one back off: only what is still on is sent.
     await user.click(screen.getByRole('switch', { name: 'Gym equipment' }));

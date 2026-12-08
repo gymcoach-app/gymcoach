@@ -280,11 +280,6 @@ export const settings = {
         description:
           'Profileigenschaften wie dein aktuelles Körpergewicht aktualisieren.',
       },
-      sessionsWrite: {
-        name: 'Einheiten',
-        description:
-          'Reserviert für das Protokollieren von Einheiten und Sätzen. Noch nutzt kein Tool diese Berechtigung; sobald es eines gibt, können nur Verbindungen mit dieser Berechtigung es verwenden.',
-      },
     },
     readyTitle: 'ChatGPT-Connector-URL ist fertig',
     readyDescription:

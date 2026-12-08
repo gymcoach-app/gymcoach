@@ -3,6 +3,15 @@ import { db } from '@/lib/db';
 import { ApiError, handleApiError, parseJsonBody, requireApiUserId } from '@/lib/api';
 import { generateMcpToken, hashMcpToken, visibleMcpTokenPrefix } from '@/lib/mcp/auth';
 import { legacyCanWriteFor, mcpScopeSetSchema, parseStoredMcpScopes } from '@/lib/mcp/scopes';
+import { GYMCOACH_MCP_GRANTABLE_SCOPES } from '@/lib/mcp/server';
+
+// A scope that enables no tool yet (sessions:write) is refused, not stored:
+// otherwise a token created today would gain the tools of that scope the day
+// they ship, without anyone having seen what they are.
+const grantableScopeSetSchema = mcpScopeSetSchema.refine(
+  (scopes) => scopes.every((scope) => GYMCOACH_MCP_GRANTABLE_SCOPES.includes(scope)),
+  { message: 'This scope cannot be granted yet.' },
+);
 
 // strict: an unknown key is refused instead of dropped, so a client still
 // sending the retired `canWrite` flag gets a 400 rather than a token that is
@@ -11,7 +20,7 @@ const createTokenSchema = z
   .object({
     name: z.string().trim().min(1).max(80),
     // Least privilege: no scope unless the caller asks for it.
-    scopes: mcpScopeSetSchema.default([]),
+    scopes: grantableScopeSetSchema.default([]),
   })
   .strict();
 

@@ -54,7 +54,7 @@ Reading never needs a scope. Writing is granted per domain:
 | `programs:write` | Programs | `create_program`, `update_program_metadata`, `add_workout`, `add_program_exercise`, `update_program_exercise`, `remove_program_exercise`, `reorder_workout_exercises`, `activate_program` |
 | `equipment:write` | Gym equipment | `update_gym_free_weights`, `upsert_gym_equipment`, `set_gym_equipment_image`, `apply_historical_equipment_backfill`, `undo_historical_equipment_backfill` |
 | `profile:write` | Profile | `update_user_properties` |
-| `sessions:write` | Sessions | none yet: reserved for logging sessions and sets |
+| `sessions:write` | not offered | none yet: reserved for logging sessions and sets, and not grantable |
 
 - A write tool called without its scope returns a tool error that names the
   missing scope, and changes nothing. `get_mcp_capability_index` reports the
@@ -66,10 +66,11 @@ Reading never needs a scope. Writing is granted per domain:
   An unknown scope, a duplicate or any other key is refused with `400`; without
   `scopes` the token is read-only. The former `canWrite` flag is no longer
   accepted or returned.
-- `sessions:write` exists so that session and set writes, when they ship, need
-  a permission nobody was given implicitly. Turning it on today grants nothing
-  yet; it will let that connection log sessions and sets once those tools
-  exist.
+- `sessions:write` is reserved so that session and set writes, when they
+  ship, need a permission nobody holds already. Until a tool uses it, it
+  cannot be granted: Settings does not offer it and `POST /api/mcp-tokens`
+  refuses it with `400`, like any scope that enables no tool. No token can
+  therefore gain session writes without being created for them.
 
 ### Tokens created before scopes
 
@@ -81,8 +82,9 @@ call. It never grants `sessions:write`, and a read-only token stays read-only.
 The old `canWrite` column is kept but no longer read. GymCoach still writes it
 (true only for a token holding all three scopes above), so going back to the
 previous version cannot widen any token: a token with fewer scopes is read-only
-there. A token created by the previous version after the migration ran has the
-flag but no scope and is read-only once you upgrade again; recreate it.
+there. A token the previous version creates during such a rollback has the
+flag but no scope: once you upgrade again it is read-only, and stays so until
+you recreate it.
 
 ## MCP capabilities
 
@@ -142,4 +144,5 @@ Write tools (each needs the scope shown in [Token scopes](#token-scopes)):
 ## Health check
 
 `GET /mcp/health` returns `401` without a token and `200` for an active token,
-with the token's `scopes` (and `canWrite`, true when it holds any write scope).
+with the token's `scopes` (and `canWrite`, true when it can call at least one
+write tool).

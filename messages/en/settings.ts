@@ -268,11 +268,6 @@ export const settings = {
         description:
           'Update profile properties such as your current bodyweight.',
       },
-      sessionsWrite: {
-        name: 'Sessions',
-        description:
-          'Reserved for logging sessions and sets. No tool uses it yet; once one does, only connections with this permission can use it.',
-      },
     },
     readyTitle: 'ChatGPT connector URL is ready',
     readyDescription:

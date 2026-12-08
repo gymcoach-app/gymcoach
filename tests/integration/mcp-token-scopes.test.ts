@@ -2,13 +2,20 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { afterEach, describe, expect, it } from 'vitest';
 import { db } from '@/lib/db';
-import { createGymCoachMcpServer, GYMCOACH_MCP_SCOPE_TOOLS } from '@/lib/mcp/server';
+import {
+  createGymCoachMcpServer,
+  GYMCOACH_MCP_GRANTABLE_SCOPES,
+  GYMCOACH_MCP_SCOPE_TOOLS,
+} from '@/lib/mcp/server';
 import { MCP_SCOPES, type McpScope } from '@/lib/mcp/scopes';
 import { buildProgramFromGenerated } from '@/lib/program-generation';
 
 // Issue #331, token scopes: each write tool needs the scope of its own domain,
-// so a token issued for one domain cannot write another, and a token that only
-// holds the reserved sessions:write scope cannot call any tool that exists.
+// so a token issued for one domain can call every tool of that domain and no
+// tool of another, and a row that only holds the reserved sessions:write scope
+// (the API never writes one) cannot call any tool that exists.
+
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 const openServers: Array<ReturnType<typeof createGymCoachMcpServer>> = [];
 const openClients: Client[] = [];
@@ -51,8 +58,27 @@ async function seed(email: string) {
     data: { userId: user.id, name: 'Scope gym', dumbbellWeights: [10, 20] },
   });
   await db.user.update({ where: { id: user.id }, data: { activeGymId: gym.id } });
+  // A cable exercise linked to one equipment item, with finished-session sets
+  // that have no equipment yet: what a historical backfill needs to succeed.
+  const cableRow = await db.exercise.create({
+    data: {
+      userId: user.id,
+      name: 'Scope cable row',
+      muscleGroup: 'BACK_THICKNESS',
+      category: 'COMPOUND',
+      equipmentType: 'CABLE',
+    },
+  });
   const equipment = await db.gymEquipment.create({
-    data: { gymId: gym.id, name: 'Scope rack', equipmentType: 'MACHINE' },
+    data: {
+      gymId: gym.id,
+      name: 'Scope cable stack',
+      equipmentType: 'CABLE',
+      weightOptions: [10, 20, 30],
+      imageData: new Uint8Array(PNG),
+      imageMimeType: 'image/png',
+      exerciseLinks: { create: { exerciseId: cableRow.id } },
+    },
   });
   const programId = await buildProgramFromGenerated(user.id, {
     name: 'Scope program',
@@ -64,15 +90,11 @@ async function seed(email: string) {
     include: { exercises: true },
   });
   const programExercise = workout.exercises[0]!;
-  const session = await db.session.create({ data: { userId: user.id } });
+  const session = await db.session.create({
+    data: { userId: user.id, gymId: gym.id, finishedAt: new Date() },
+  });
   const set = await db.set.create({
-    data: {
-      sessionId: session.id,
-      exerciseId: programExercise.exerciseId,
-      setNumber: 1,
-      weight: 100,
-      reps: 5,
-    },
+    data: { sessionId: session.id, exerciseId: cableRow.id, setNumber: 1, weight: 20, reps: 10 },
   });
 
   // One valid call per write tool. Zod runs before the handler, so the
@@ -84,10 +106,12 @@ async function seed(email: string) {
     set_gym_equipment_image: { equipmentId: equipment.id, clear: true },
     apply_historical_equipment_backfill: {
       gymId: gym.id,
-      exerciseId: programExercise.exerciseId,
+      exerciseId: cableRow.id,
       equipmentId: equipment.id,
       setIds: [set.id],
     },
+    // A well-formed id for the refusals; the granted run below replaces it
+    // with the audit id of the backfill it applied.
     undo_historical_equipment_backfill: { auditId: set.id },
     create_program: {
       program: {
@@ -189,7 +213,7 @@ describe('MCP token scopes', () => {
     expect(await snapshot()).toEqual(before);
   });
 
-  it('refuses every write tool on a token that only holds the reserved sessions:write scope', async () => {
+  it('refuses every write tool on a row that only holds the reserved sessions:write scope', async () => {
     const { user, calls, snapshot } = await seed('mcp-scopes-sessions-only@test.dev');
     const before = await snapshot();
     const client = await connect(user.id, ['sessions:write']);
@@ -197,7 +221,9 @@ describe('MCP token scopes', () => {
     for (const { scope, tool } of scopedTools) {
       const denied = await call(client, calls, tool);
       expect(denied.isError, tool).toBe(true);
-      expect(textOf(denied), tool).toContain(`lacks the ${scope} scope`);
+      // A scope that enables nothing is no write access: the token is told it
+      // is read-only, and which scope the tool needs.
+      expect(textOf(denied), tool).toContain(`read-only: ${tool} requires the ${scope} scope`);
     }
 
     expect(await snapshot()).toEqual(before);
@@ -251,6 +277,69 @@ describe('MCP token scopes', () => {
         granted === 'equipment:write' ? [99] : [10, 20],
       );
       expect(saved.bodyweight).toBe(granted === 'profile:write' ? 81 : 75);
+    }
+  });
+
+  // The order each scope's tools are called in, so that every call has what
+  // it needs: the reorder runs while the workout still has its one exercise,
+  // the undo after the apply, the removal last.
+  const GRANTED_ORDER: Record<McpScope, string[]> = {
+    'programs:write': [
+      'create_program',
+      'update_program_metadata',
+      'add_workout',
+      'reorder_workout_exercises',
+      'update_program_exercise',
+      'add_program_exercise',
+      'activate_program',
+      'remove_program_exercise',
+    ],
+    'equipment:write': [
+      'update_gym_free_weights',
+      'upsert_gym_equipment',
+      'set_gym_equipment_image',
+      'apply_historical_equipment_backfill',
+      'undo_historical_equipment_backfill',
+    ],
+    'profile:write': ['update_user_properties'],
+    'sessions:write': [],
+  };
+
+  it('lets a token holding one scope call every tool of that scope, and no other write tool', async () => {
+    // Every grantable scope is exercised, and every tool of it is in the order.
+    expect(GYMCOACH_MCP_GRANTABLE_SCOPES).toEqual(
+      MCP_SCOPES.filter((scope) => GRANTED_ORDER[scope].length > 0),
+    );
+    for (const scope of MCP_SCOPES) {
+      expect([...GRANTED_ORDER[scope]].sort(), scope).toEqual(
+        [...GYMCOACH_MCP_SCOPE_TOOLS[scope]].sort(),
+      );
+    }
+
+    for (const granted of GYMCOACH_MCP_GRANTABLE_SCOPES) {
+      const { user, calls } = await seed(`mcp-scopes-all-${granted.replace(':', '-')}@test.dev`);
+      const client = await connect(user.id, [granted]);
+
+      for (const tool of GRANTED_ORDER[granted]) {
+        if (tool === 'undo_historical_equipment_backfill') {
+          const listed = await client.callTool({
+            name: 'list_historical_equipment_backfills',
+            arguments: {},
+          });
+          const audits = (listed.structuredContent as { backfills: Array<{ auditId: string }> })
+            .backfills;
+          expect(audits).toHaveLength(1);
+          calls[tool] = { auditId: audits[0]!.auditId };
+        }
+        const response = await call(client, calls, tool);
+        expect(response.isError, `${granted} -> ${tool}: ${textOf(response)}`).toBeFalsy();
+      }
+
+      for (const { scope, tool } of scopedTools.filter((entry) => entry.scope !== granted)) {
+        const denied = await call(client, calls, tool);
+        expect(denied.isError, `${granted} -> ${tool}`).toBe(true);
+        expect(textOf(denied), tool).toContain(`lacks the ${scope} scope, which ${tool} requires`);
+      }
     }
   });
 

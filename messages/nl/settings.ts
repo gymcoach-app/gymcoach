@@ -279,11 +279,6 @@ export const settings = {
         description:
           'Profielgegevens bijwerken, zoals je huidige lichaamsgewicht.',
       },
-      sessionsWrite: {
-        name: 'Sessies',
-        description:
-          'Gereserveerd voor het loggen van sessies en sets. Nog geen enkele tool gebruikt dit recht; zodra dat wel zo is, kunnen alleen koppelingen met dit recht die gebruiken.',
-      },
     },
     readyTitle: 'De connector-URL voor ChatGPT is klaar',
     readyDescription:

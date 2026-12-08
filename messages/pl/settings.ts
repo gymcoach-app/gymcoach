@@ -278,11 +278,6 @@ export const settings = {
         description:
           'Aktualizacja właściwości profilu, np. aktualnej masy ciała.',
       },
-      sessionsWrite: {
-        name: 'Sesje',
-        description:
-          'Zarezerwowane dla zapisywania sesji i serii. Żadne narzędzie jeszcze z tego nie korzysta; gdy się pojawi, użyją go tylko połączenia z tym uprawnieniem.',
-      },
     },
     readyTitle: 'Adres URL konektora ChatGPT jest gotowy',
     readyDescription:

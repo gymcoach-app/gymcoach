@@ -8,7 +8,9 @@ import { z } from 'zod';
 // - programs:write   program authoring tools
 // - equipment:write  gym inventory tools and the historical equipment backfill
 // - profile:write    update_user_properties (bodyweight)
-// - sessions:write   reserved for session and set writes; no tool uses it yet
+// - sessions:write   reserved for session and set writes; no tool uses it yet,
+//                    so it cannot be granted (see GYMCOACH_MCP_GRANTABLE_SCOPES
+//                    in lib/mcp/server.ts)
 //
 // Adding a scope here never widens an existing token: a token only holds what
 // was granted when it was created, or what the 20261208120000 migration
@@ -37,8 +39,9 @@ function sortMcpScopes(scopes: readonly string[]): McpScope[] {
   return MCP_SCOPES.filter((scope) => scopes.includes(scope));
 }
 
-// Scope set accepted by the token API: known scopes only (an unknown string is
-// a validation error, never ignored), no duplicates, canonical order.
+// A well-formed scope set: known scopes only (an unknown string is a
+// validation error, never ignored), no duplicates, canonical order. The token
+// API narrows it further to the scopes that can be granted today.
 export const mcpScopeSetSchema = z
   .array(mcpScopeSchema)
   .max(MCP_SCOPES.length)
@@ -49,9 +52,10 @@ export const mcpScopeSetSchema = z
 
 // Scopes as stored (a Postgres text[]) to scopes as enforced. Fails closed: a
 // value this version does not know (written by a newer version before a
-// rollback, or by hand) grants nothing instead of being trusted.
-export function parseStoredMcpScopes(stored: readonly string[]): McpScope[] {
-  return sortMcpScopes(stored);
+// rollback, or by hand) grants nothing instead of being trusted, and so does
+// a missing value (the column is NOT NULL, but a null must not become a 500).
+export function parseStoredMcpScopes(stored: readonly string[] | null | undefined): McpScope[] {
+  return Array.isArray(stored) ? sortMcpScopes(stored) : [];
 }
 
 // Value written to the deprecated McpAccessToken.canWrite column. Nothing

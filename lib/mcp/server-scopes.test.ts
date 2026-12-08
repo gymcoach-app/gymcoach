@@ -1,7 +1,12 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { afterEach, describe, expect, it } from 'vitest';
-import { createGymCoachMcpServer, GYMCOACH_MCP_SCOPE_TOOLS } from './server';
+import {
+  createGymCoachMcpServer,
+  GYMCOACH_MCP_GRANTABLE_SCOPES,
+  GYMCOACH_MCP_SCOPE_TOOLS,
+  hasMcpWriteAccess,
+} from './server';
 import { MCP_LEGACY_WRITE_SCOPES, MCP_SCOPES, type McpScope } from './scopes';
 
 // Issue #331, token scopes: which tools each scope enables, and what the
@@ -69,6 +74,26 @@ describe('GymCoach MCP scope map', () => {
     });
   });
 
+  it('makes only the scopes that enable a tool grantable', () => {
+    expect(GYMCOACH_MCP_GRANTABLE_SCOPES).toEqual([
+      'programs:write',
+      'equipment:write',
+      'profile:write',
+    ]);
+    // Derived, not listed: a scope becomes grantable with its first tool.
+    expect(GYMCOACH_MCP_GRANTABLE_SCOPES).toEqual(
+      MCP_SCOPES.filter((scope) => GYMCOACH_MCP_SCOPE_TOOLS[scope].length > 0),
+    );
+    expect(GYMCOACH_MCP_GRANTABLE_SCOPES).not.toContain('sessions:write');
+  });
+
+  it('counts write access only for a scope that enables a tool', () => {
+    expect(hasMcpWriteAccess([])).toBe(false);
+    expect(hasMcpWriteAccess(['sessions:write'])).toBe(false);
+    expect(hasMcpWriteAccess(['profile:write'])).toBe(true);
+    expect(hasMcpWriteAccess(['sessions:write', 'equipment:write'])).toBe(true);
+  });
+
   it('gives every write tool of the capability index exactly one scope', async () => {
     const index = await capabilityIndex([]);
     const writeTools = Object.values(index.capabilities).flatMap((group) => group.write ?? []);
@@ -116,11 +141,18 @@ describe('get_mcp_capability_index scopes', () => {
     expect(index.writeAccessNote).toMatch(/can call the tools listed under "write"/);
   });
 
-  it('does not count the reserved scope alone as usable write access to any tool', async () => {
+  it('reports a token holding only the reserved scope (a row edited by hand) as read-only', async () => {
     const index = await capabilityIndex(['sessions:write']);
+    // What is stored is reported as it is, but it is not write access.
     expect(index.scopes.granted).toEqual(['sessions:write']);
-    expect(index.writeAccessNote).toMatch(
-      /programs:write, equipment:write, profile:write are refused/,
-    );
+    expect(index.writeAccess).toBe(false);
+    expect(index.writeAccessNote).toMatch(/read-only/);
+  });
+
+  it('leaves a reserved scope out of the note of a token that also holds a real one', async () => {
+    const index = await capabilityIndex(['profile:write', 'sessions:write']);
+    expect(index.writeAccess).toBe(true);
+    expect(index.writeAccessNote).toContain('granted scopes (profile:write)');
+    expect(index.writeAccessNote).toMatch(/programs:write, equipment:write are refused/);
   });
 });

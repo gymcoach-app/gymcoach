@@ -278,11 +278,6 @@ export const settings = {
         description:
           'Actualizar propiedades del perfil, como tu peso corporal actual.',
       },
-      sessionsWrite: {
-        name: 'Sesiones',
-        description:
-          'Reservado para registrar sesiones y series. Ninguna herramienta lo usa todavía; cuando exista, solo las conexiones con este permiso podrán usarla.',
-      },
     },
     readyTitle: 'La URL del conector de ChatGPT está lista',
     readyDescription:

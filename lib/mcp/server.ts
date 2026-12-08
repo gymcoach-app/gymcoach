@@ -173,6 +173,25 @@ export const GYMCOACH_MCP_SCOPE_TOOLS = Object.fromEntries(
   ]),
 ) as Record<McpScope, McpWriteToolName[]>;
 
+// Scopes a token can be given today: the ones that enable at least one tool.
+// A reserved scope (sessions:write until session writes ship) is refused by
+// the token API and not offered in Settings; it opens by listing its first
+// tool in a capability group above, with nothing to change here.
+export const GYMCOACH_MCP_GRANTABLE_SCOPES: McpScope[] = MCP_SCOPES.filter(
+  (scope) => GYMCOACH_MCP_SCOPE_TOOLS[scope].length > 0,
+);
+
+// The scopes of a token that let it call something. A row can only hold a
+// reserved scope if it was written by hand; it then counts for nothing.
+function usableScopes(scopes: readonly McpScope[]): McpScope[] {
+  return GYMCOACH_MCP_GRANTABLE_SCOPES.filter((scope) => scopes.includes(scope));
+}
+
+// True when the token can call at least one write tool.
+export function hasMcpWriteAccess(scopes: readonly McpScope[]): boolean {
+  return usableScopes(scopes).length > 0;
+}
+
 function scopeForWriteTool(tool: McpWriteToolName): McpScope {
   const scope = MCP_SCOPES.find((candidate) => GYMCOACH_MCP_SCOPE_TOOLS[candidate].includes(tool));
   // Unreachable: every write tool belongs to a group and every group has a scope.
@@ -186,7 +205,7 @@ function requireWrite(principal: McpPrincipal, tool: McpWriteToolName) {
   const scope = scopeForWriteTool(tool);
   if (!principal.scopes.includes(scope)) {
     throw new Error(
-      principal.scopes.length === 0
+      !hasMcpWriteAccess(principal.scopes)
         ? `This GymCoach MCP token is read-only: ${tool} requires the ${scope} scope. Create a connection with that permission in Settings.`
         : `This GymCoach MCP token lacks the ${scope} scope, which ${tool} requires. Create a connection with that permission in Settings.`,
     );
@@ -197,17 +216,16 @@ function requireWrite(principal: McpPrincipal, tool: McpWriteToolName) {
 }
 
 function writeAccessNote(scopes: readonly McpScope[]): string {
-  if (scopes.length === 0) {
+  const usable = usableScopes(scopes);
+  if (usable.length === 0) {
     return 'This connection is read-only: every tool listed under "write" is refused. Do not plan around them; tell the trainee a connection with the needed permission from Settings is required for changes.';
   }
-  const missing = MCP_SCOPES.filter(
-    (scope) => !scopes.includes(scope) && GYMCOACH_MCP_SCOPE_TOOLS[scope].length > 0,
-  );
+  const missing = GYMCOACH_MCP_GRANTABLE_SCOPES.filter((scope) => !usable.includes(scope));
   const confirmation =
     'Each write tool still requires confirmed: true after the trainee agreed to the change.';
   return missing.length === 0
     ? `This connection can call the tools listed under "write". ${confirmation}`
-    : `This connection can call only the write tools of its granted scopes (${scopes.join(', ')}); see "scopes". Tools of ${missing.join(', ')} are refused: do not plan around them. ${confirmation}`;
+    : `This connection can call only the write tools of its granted scopes (${usable.join(', ')}); see "scopes". Tools of ${missing.join(', ')} are refused: do not plan around them. ${confirmation}`;
 }
 
 export function createGymCoachMcpServer({ principal, baseUrl }: ServerOptions): McpServer {
@@ -273,7 +291,7 @@ export function createGymCoachMcpServer({ principal, baseUrl }: ServerOptions): 
           'Prefer one complete tools/list. If unavailable, call get_mcp_capability_index once, then use exact names. Stop repeated synonym probing.',
         // Same scopes requireWrite checks: the index is served to every
         // connection, and none must plan around tools it cannot call.
-        writeAccess: principal.scopes.length > 0,
+        writeAccess: hasMcpWriteAccess(principal.scopes),
         writeAccessNote: writeAccessNote(principal.scopes),
         scopes: {
           granted: [...principal.scopes],

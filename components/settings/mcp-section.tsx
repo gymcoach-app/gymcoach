@@ -20,18 +20,28 @@ export interface McpTokenSummary {
 }
 
 // Message keys of each scope under settings.mcp.scopes (a key cannot hold ':').
+// A reserved scope has no entry until it can be granted; it is then neither
+// offered nor listed.
 const SCOPE_MESSAGE_KEYS = {
   'programs:write': 'programsWrite',
   'equipment:write': 'equipmentWrite',
   'profile:write': 'profileWrite',
-  'sessions:write': 'sessionsWrite',
-} as const satisfies Record<McpScope, string>;
+} as const satisfies Partial<Record<McpScope, string>>;
+
+type LabelledScope = keyof typeof SCOPE_MESSAGE_KEYS;
+
+function isLabelled(scope: McpScope): scope is LabelledScope {
+  return scope in SCOPE_MESSAGE_KEYS;
+}
 
 interface Props {
+  // Scopes the token API accepts today (GYMCOACH_MCP_GRANTABLE_SCOPES), passed
+  // in by the server page: only these get a switch.
+  grantableScopes: readonly McpScope[];
   initialTokens: McpTokenSummary[];
 }
 
-export function McpSection({ initialTokens }: Props) {
+export function McpSection({ grantableScopes, initialTokens }: Props) {
   const t = useTranslations('settings.mcp');
   const format = useFormatter();
   const [tokens, setTokens] = useState(initialTokens);
@@ -42,6 +52,12 @@ export function McpSection({ initialTokens }: Props) {
   const [creating, setCreating] = useState(false);
   const [revokingId, setRevokingId] = useState<string | null>(null);
   const [connectorUrl, setConnectorUrl] = useState<string | null>(null);
+
+  function scopeNames(tokenScopes: readonly McpScope[]): string[] {
+    return tokenScopes
+      .filter(isLabelled)
+      .map((scope) => t(`scopes.${SCOPE_MESSAGE_KEYS[scope]}.name`));
+  }
 
   function toggleScope(scope: McpScope, enabled: boolean) {
     setScopes((current) =>
@@ -125,7 +141,7 @@ export function McpSection({ initialTokens }: Props) {
         <fieldset className="grid gap-2 rounded-md border p-3">
           <legend className="px-1 text-sm font-medium">{t('permissions')}</legend>
           <p className="text-xs text-muted-foreground">{t('permissionsDescription')}</p>
-          {MCP_SCOPES.map((scope) => {
+          {grantableScopes.filter(isLabelled).map((scope) => {
             const key = SCOPE_MESSAGE_KEYS[scope];
             return (
               <label key={scope} className="flex items-center justify-between gap-3">
@@ -176,14 +192,12 @@ export function McpSection({ initialTokens }: Props) {
                   <p className="truncate text-sm font-medium">{token.name}</p>
                   <p className="font-mono text-xs text-muted-foreground">{token.tokenPrefix}</p>
                   <p className="text-xs text-muted-foreground">
-                    {token.scopes.length > 0
+                    {scopeNames(token.scopes).length > 0
                       ? t('grants', {
-                          scopes: format.list(
-                            token.scopes.map((scope) =>
-                              t(`scopes.${SCOPE_MESSAGE_KEYS[scope]}.name`),
-                            ),
-                            { type: 'conjunction', style: 'narrow' },
-                          ),
+                          scopes: format.list(scopeNames(token.scopes), {
+                            type: 'conjunction',
+                            style: 'narrow',
+                          }),
                         })
                       : t('readOnly')}
                     {token.lastUsedAt

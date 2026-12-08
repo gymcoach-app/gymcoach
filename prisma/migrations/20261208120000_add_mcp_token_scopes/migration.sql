@@ -1,7 +1,8 @@
 -- Per-domain write scopes for MCP access tokens (issue #331): additive only.
 -- "scopes" replaces the single "canWrite" boolean as the authority for MCP
--- write tools. The column has a constant default, so adding it is a
--- metadata-only change and every existing row starts with no scope.
+-- write tools. The column is NOT NULL with a constant empty default, so adding
+-- it is a metadata-only change, every existing row starts with no scope, and
+-- an insert that does not name the column (the previous version) gets none.
 --
 -- Backfill: a token with canWrite = true gets exactly the three scopes that
 -- cover the write tools the boolean allowed (program authoring, gym inventory
@@ -14,11 +15,13 @@
 -- "canWrite" is not dropped. The application no longer reads it but keeps
 -- writing it (true only when the token holds all three scopes above), so the
 -- previous version can be redeployed against this schema without any token
--- gaining access.
+-- gaining access. A token the previous version creates during such a rollback
+-- has the flag but no scope: once this version runs again it is read-only,
+-- and stays so until it is recreated.
 -- Rollback: ALTER TABLE "McpAccessToken" DROP COLUMN "scopes";
 
 -- AlterTable
-ALTER TABLE "McpAccessToken" ADD COLUMN     "scopes" TEXT[] DEFAULT ARRAY[]::TEXT[];
+ALTER TABLE "McpAccessToken" ADD COLUMN     "scopes" TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[];
 
 -- Backfill
 UPDATE "McpAccessToken"
