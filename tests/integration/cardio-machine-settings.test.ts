@@ -777,6 +777,7 @@ describe('backup - machine settings (issue #558)', () => {
   };
   type DumpSet = {
     exerciseName: string | null;
+    completedAt: string;
     durationSec?: number | null;
     speedKmh?: number | null;
     inclinePct?: number | null;
@@ -877,8 +878,9 @@ describe('backup - machine settings (issue #558)', () => {
     return dump.programs[0]!.workouts[0]!.exercises;
   }
 
+  // In the order they were logged: the export does not promise one.
   function setsOf(dump: Dump): DumpSet[] {
-    return dump.sessions[0]!.sets;
+    return [...dump.sessions[0]!.sets].sort((a, b) => a.completedAt.localeCompare(b.completedAt));
   }
 
   async function restoredRows(userId: string) {

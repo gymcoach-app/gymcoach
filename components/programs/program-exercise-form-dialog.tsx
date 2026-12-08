@@ -51,6 +51,7 @@ import {
   distanceInputToM,
   heartRateInputsToRange,
   minutesInputToDurationSec,
+  machineTargetSettings,
   optionalIntInput,
   TARGET_HR_MAX,
   TARGET_HR_MIN,
@@ -69,7 +70,6 @@ import {
   speedInputToKmh,
   speedUnitLabel,
 } from '@/lib/cardio-machine';
-import { machineTargetSettings } from '@/lib/cardio-target';
 import { useDistanceUnit } from '@/components/shared/distance-unit-provider';
 
 interface CreateProps {
