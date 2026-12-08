@@ -120,12 +120,20 @@ describe('repeatedReferenceCost', () => {
     expect(cost.units).toBeGreaterThan(0);
   });
 
+  // The work is 60 and 180 passes, about 20 and 60 ms. It was 300 and 900:
+  // a measurement runs the work four times and as much reference work again,
+  // so the two measurements cost this test 3.3 s of CPU time on a calm
+  // machine and 4.7 s with 16 busy loops, against the 5 s a test may take
+  // (issue #593: it timed out at load 30). At 60 passes they cost 0.9 s, and
+  // the ratio spreads no wider, 15 pairs each: 2.4 to 3.9 calm and 2.5 to 4.2
+  // with 16 busy loops, where 300 passes gave 2.0 to 3.5 and 2.8 to 3.8. Not
+  // lower: at 30 passes the ratio reached 5.0.
   it('gives about three times the units for three times the work', () => {
     const once = repeatedReferenceCost(() => {
-      sumPasses(values, 300);
+      sumPasses(values, 60);
     });
     const threeTimes = repeatedReferenceCost(() => {
-      sumPasses(values, 900);
+      sumPasses(values, 180);
     });
     const ratio = threeTimes.units / once.units;
     expect(ratio).toBeGreaterThan(1.7);
