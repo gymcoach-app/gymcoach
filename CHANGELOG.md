@@ -9,6 +9,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A cardio exercise can carry the settings of its machine: a speed (km/h, or mph
+  when your distance unit is miles), an incline in percent (negative for a
+  decline) and a resistance level, all optional. In a program they are part of
+  the plan, so the workout card and the print sheet read
+  "20 min · 5 km/h · 2% incline · RPE 5" or "15 min · level 6". In a session the
+  logger offers the three fields, starting from the plan, and the history shows
+  what was logged and lets you correct it. The coach reads the planned settings,
+  and backups carry both the planned and the logged ones (format version 16;
+  older backups still import). Third slice of the cardio prescription asked for
+  by mattordev (#612, part of #558).
+- **Plan today for me.** The session start page can now build one session for
+  today: give the time you have and, if you like, a focus (full body, upper,
+  lower, push, pull), and the coach picks exercises from the muscles that are
+  recovered and from what the selected gym can offer, then starts it like any
+  workout. Recovery is a score from 0 to 100 per muscle group, computed from the
+  working sets of the last 72 hours. The session is saved in a "Generated
+  sessions" program. With a gym selected, an answer that names an exercise the
+  gym cannot offer is refused and nothing is saved. A value slightly out of
+  range is moved to the nearest accepted one, never toward more sets, more reps
+  or fewer reps in reserve. Limited to 10 generations a minute and 20 a day per
+  user. Works with `LLM_PROVIDER=demo` (#610, closes #539).
 - MCP clients can reorder the exercises of a workout with the new
   `reorder_workout_exercises` tool: it takes the workout's complete list of
   program exercise IDs in the new order, saves it through the same checks as the
@@ -354,6 +375,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Offline sync: a set whose send was cut short (the tab was closed or the
+  browser killed mid-request) no longer stays "syncing" for ever; it is sent
+  again by the next sync once its claim is 15 minutes old. A set queued by an
+  older version that the server keeps refusing with 404 for the signed-in
+  account (its workout was deleted, or it belongs to another account of the
+  device) is no longer retried on every sync: after three refusals that account
+  stops sending it and a warning in the header offers to keep or discard it.
+  Nothing is deleted without that confirmation, and another account of the
+  device still sends the set when it signs in (#609, part of #496).
 - Loop tooling: the subagent limit hook no longer lifts itself silently when
   its state lock is busy or its state cannot be read (it counts without the
   lock, and a skipped check is printed and logged), and the git guard reads
@@ -590,6 +620,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The sets table of a live or edited session renders once when it opens
+  instead of twice, and a table render no longer renders every effort select
+  again (9 to 14% less time in its test file) (#613, part 4 of #593).
 - Installing the app no longer downloads every exercise image: the service
   worker precached all 164 technique frames (about 10.9 MB, taking the precache
   from about 13.6 MB to 2.6 MB once removed) at install, even for exercises a
