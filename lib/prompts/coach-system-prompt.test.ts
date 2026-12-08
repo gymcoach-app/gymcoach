@@ -1,6 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import { COACH_SYSTEM_PROMPT } from './coach-system-prompt';
-import { PROGRAM_GEN_SYSTEM_PROMPT } from './program-system-prompt';
+import { PROGRAM_GEN_SYSTEM_PROMPT, TODAY_WORKOUT_SYSTEM_PROMPT } from './program-system-prompt';
+import { z } from 'zod';
+import { adjustmentSchema } from '@/lib/coach-adjustments';
+import { generatedCardioShape, suggestedCardioShape } from '@/lib/schemas/cardio-target';
+import { parseGeneratedProgram } from '@/lib/schemas/program-generation';
+import { parseTodayWorkout } from '@/lib/schemas/today-workout';
 
 // Issue #40: the coach must advise WITHIN the user's program and explain why,
 // never silently restructure it. These tests pin the positioning into the
@@ -76,8 +81,9 @@ describe('coach system prompt positioning', () => {
     );
   });
 
-  // Issue #145: conditioning is an INPUT-side signal; the output contract
-  // (the <adjustments> block) stays about the lifting program.
+  // Issue #145: conditioning is an INPUT-side signal. The weekly guideline is
+  // never a reason for an adjustment (issue #558 lets an adjustment retune a
+  // cardio exercise, for a training reason from the payload).
   it('tells the coach to factor conditioning into recovery, without medical advice', () => {
     expect(COACH_SYSTEM_PROMPT).toMatch(/conditioning\.weekCurrent/);
     expect(COACH_SYSTEM_PROMPT).toMatch(/conditioning\.weeklyTargetMin/);
@@ -150,6 +156,131 @@ describe('coach system prompt positioning', () => {
     const at = COACH_SYSTEM_PROMPT.indexOf('may carry avgHr and maxHr');
     expect(at).toBeGreaterThan(COACH_SYSTEM_PROMPT.indexOf('conditioning.days'));
     expect(at).toBeLessThan(COACH_SYSTEM_PROMPT.indexOf('Be concise (max 600 words)'));
+  });
+});
+
+// Issue #558, slice 4: the coach retunes a cardio exercise in cardio terms,
+// inside the same contract and the same heart rate rules.
+describe('coach system prompt: cardio adjustments', () => {
+  const SUGGESTED = [
+    'suggestedDurationMin',
+    'suggestedDistanceKm',
+    'suggestedSpeedKmh',
+    'suggestedInclinePct',
+    'suggestedResistanceLevel',
+    'suggestedRpe',
+    'suggestedHrMinBpm',
+    'suggestedHrMaxBpm',
+  ];
+
+  it('names every cardio field of an adjustment, as the schema reads them', () => {
+    for (const field of SUGGESTED) {
+      expect(COACH_SYSTEM_PROMPT).toContain(`"${field}"`);
+    }
+    expect(Object.keys(suggestedCardioShape).sort()).toEqual([...SUGGESTED].sort());
+  });
+
+  it('gives an example block the schema accepts', () => {
+    const open = COACH_SYSTEM_PROMPT.indexOf('<adjustments>\n[');
+    const block = COACH_SYSTEM_PROMPT.slice(
+      open + '<adjustments>'.length,
+      COACH_SYSTEM_PROMPT.indexOf('</adjustments>', open),
+    );
+    // The example carries // comments, which JSON does not.
+    const json = block.replace(/\s+\/\/.*$/gm, '');
+    const parsed = z.array(adjustmentSchema).safeParse(JSON.parse(json));
+    expect(parsed.success).toBe(true);
+    if (!parsed.success) return;
+    expect(parsed.data).toHaveLength(2);
+    expect(parsed.data[1]).toMatchObject({ suggestedDurationMin: 25, suggestedHrMaxBpm: 150 });
+  });
+
+  it('keeps cardio adjustments inside the program and in cardio terms', () => {
+    expect(COACH_SYSTEM_PROMPT).toMatch(/cardio exercise that is ALREADY in the active\s+program/);
+    expect(COACH_SYSTEM_PROMPT).toMatch(/Never describe or adjust cardio as sets, reps\s+or RIR/);
+    expect(COACH_SYSTEM_PROMPT).toMatch(/write ONLY the cardio fields\s+you change/);
+    expect(COACH_SYSTEM_PROMPT).toMatch(/leave the five strength fields/);
+    expect(COACH_SYSTEM_PROMPT).toMatch(/Never write a cardio field on a strength\s+exercise/);
+    // The contract of a strength adjustment is unchanged.
+    expect(COACH_SYSTEM_PROMPT).toMatch(/ALWAYS fill in the 5 structured fields/);
+  });
+
+  it('asks for small, justified steps and recovery first', () => {
+    expect(COACH_SYSTEM_PROMPT).toMatch(/about 10% more\s+duration or distance at a time/);
+    expect(COACH_SYSTEM_PROMPT).toMatch(/hold\s+or shorten cardio rather than extend it/);
+    expect(COACH_SYSTEM_PROMPT).toMatch(
+      /the weekly guideline alone is never a\s+reason for an adjustment/,
+    );
+  });
+
+  it('never lets a heart rate range come from a formula', () => {
+    expect(COACH_SYSTEM_PROMPT).toMatch(
+      /never build a range from an age\s+formula or a percentage of a maximum/,
+    );
+    expect(COACH_SYSTEM_PROMPT).toMatch(/quote the numbers you rely on/);
+  });
+
+  it('describes the machine settings of a cardio row in the payload', () => {
+    for (const field of ['targetSpeedKmh', 'targetInclinePct', 'targetResistanceLevel']) {
+      expect(COACH_SYSTEM_PROMPT).toContain(field);
+    }
+  });
+
+  it('holds no em dash or en dash', () => {
+    const dashes = new RegExp(`[${String.fromCharCode(0x2013, 0x2014)}]`);
+    expect(COACH_SYSTEM_PROMPT).not.toMatch(dashes);
+  });
+});
+
+describe('generation prompts: cardio prescriptions', () => {
+  const FIELDS = Object.keys(generatedCardioShape);
+
+  it.each([
+    ['program', PROGRAM_GEN_SYSTEM_PROMPT],
+    ['today', TODAY_WORKOUT_SYSTEM_PROMPT],
+  ])('the %s prompt names every cardio field of the schema', (_name, prompt) => {
+    expect(FIELDS).toHaveLength(8);
+    for (const field of FIELDS) expect(prompt).toContain(`"${field}"`);
+    expect(prompt).toMatch(/never\s+as sets and reps/);
+    expect(prompt).toMatch(/never write 0 to mean "none"/);
+    expect(prompt).toMatch(/one continuous effort is ONE set/i);
+    expect(prompt).toMatch(
+      /never derive (one|a heart rate) from an\s+age formula or a percentage of a maximum/,
+    );
+    expect(prompt).toMatch(/[Nn]ever (write )?a cardio field on a COMPOUND or ISOLATION exercise/);
+    const dashes = new RegExp(`[${String.fromCharCode(0x2013, 0x2014)}]`);
+    expect(prompt).not.toMatch(dashes);
+  });
+
+  it.each([
+    ['program', PROGRAM_GEN_SYSTEM_PROMPT],
+    ['today', TODAY_WORKOUT_SYSTEM_PROMPT],
+  ])('the %s prompt shows a shape the parser accepts as written', (name, prompt) => {
+    const start = prompt.indexOf('\n{\n');
+    const end = prompt.indexOf('\n}\n', start);
+    // The shape carries // comments, which JSON does not.
+    const shape = prompt.slice(start, end + 2).replace(/\s+\/\/.*$/gm, '');
+    const exercises =
+      name === 'program'
+        ? (() => {
+            const parsed = parseGeneratedProgram(shape);
+            if (!parsed.ok) throw new Error(parsed.error);
+            expect(parsed.adjustments).toEqual([]);
+            return parsed.program.workouts[0]!.exercises;
+          })()
+        : (() => {
+            const parsed = parseTodayWorkout(shape);
+            if (!parsed.ok) throw new Error(parsed.error);
+            expect(parsed.adjustments).toEqual([]);
+            return parsed.workout.exercises;
+          })();
+    const cardio = exercises.find((e) => e.category === 'CARDIO');
+    expect(cardio?.targetDurationMin).toBeGreaterThan(0);
+    expect(cardio).toMatchObject({ targetRepsMin: 1, targetRepsMax: 1, targetRIR: 0 });
+  });
+
+  it('lets the program generator file conditioning under OTHER', () => {
+    expect(PROGRAM_GEN_SYSTEM_PROMPT).toMatch(/LOWER_BACK, OTHER \(conditioning work only\)/);
   });
 });
 

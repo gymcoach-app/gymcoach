@@ -4,16 +4,22 @@ import { detailOfIssue } from '@/lib/llm/output-detail';
 import { PROGRAM_GEN_SYSTEM_PROMPT } from '@/lib/prompts/program-system-prompt';
 import {
   extractJsonObject,
+  generatedCardioPrescription,
   generatedProgramSchema,
   parseGeneratedProgram,
   type GeneratedProgram,
   type GeneratedWorkout,
 } from '@/lib/schemas/program-generation';
 import {
+  catalogByName,
   normalizeGeneratedProgram,
+  type NormalizeOptions,
   type ProgramAdjustment,
 } from '@/lib/schemas/program-generation-normalize';
 import { defaultIntraSetConfig } from '@/lib/intra-set-autoregulation';
+import { isCardioExercise } from '@/lib/cardio-target';
+import { applyCardioPrescription, hasCardioPrescription } from '@/lib/schemas/cardio-target';
+import { ApiError } from '@/lib/api';
 import type { Prisma } from '@/lib/prisma-client';
 
 export interface GeneratedProgramDraft {
@@ -72,13 +78,15 @@ export async function generateProgramDraft(
     maxTokens: 8000,
   });
 
-  const parsed = parseGeneratedProgram(text);
+  // The catalog decides what is cardio, here as in the save (issue #558).
+  const options: NormalizeOptions = { catalog: catalogByName(exercises) };
+  const parsed = parseGeneratedProgram(text, options);
   if (!parsed.ok) {
     throw new LlmError(
       502,
       `The generated program could not be parsed: ${parsed.error}`,
       'invalid_output',
-      generatedProgramFailureDetail(text),
+      generatedProgramFailureDetail(text, options),
     );
   }
   return { program: parsed.program, adjustments: parsed.adjustments };
@@ -90,7 +98,10 @@ export async function generateProgramDraft(
 // "min:15"). Only reached after parseGeneratedProgram refused the text. The
 // schema runs on the repaired values, as in parseGeneratedProgram, so the
 // field named is one the bounded repair could not fix (issue #601 slice 2).
-export function generatedProgramFailureDetail(text: string): LlmErrorDetail {
+export function generatedProgramFailureDetail(
+  text: string,
+  options: NormalizeOptions = {},
+): LlmErrorDetail {
   const json = extractJsonObject(text);
   if (!json) return { rule: 'no_json' };
   let raw: unknown;
@@ -99,7 +110,7 @@ export function generatedProgramFailureDetail(text: string): LlmErrorDetail {
   } catch {
     return { rule: 'invalid_json' };
   }
-  const result = generatedProgramSchema.safeParse(normalizeGeneratedProgram(raw).value);
+  const result = generatedProgramSchema.safeParse(normalizeGeneratedProgram(raw, options).value);
   return result.success ? { rule: 'invalid' } : detailOfIssue(result.error.issues[0]);
 }
 
@@ -241,9 +252,36 @@ async function createGeneratedWorkout(
       },
     });
 
+    // Cardio prescription (issue #558, slice 4). The catalog is the single
+    // source of truth on what is cardio: a catalog exercise reused by name
+    // keeps its own category, whatever the caller said. A prescription is
+    // written only on a cardio exercise, the rule of the program editor, and
+    // one sent for an exercise the catalog files as strength is REFUSED, not
+    // dropped: a row written as cardio carries placeholder sets and reps
+    // (1 rep at RIR 0), which must never be saved as the strength plan of a
+    // Deadlift. The generation paths never get here with one (their repair
+    // step reads the same catalog and removes it, see
+    // program-generation-normalize.ts); this guards every other caller. The
+    // transaction is rolled back, so nothing of the program is written.
+    const prescription = generatedCardioPrescription(ex);
+    if (!isCardioExercise(exercise) && hasCardioPrescription(prescription)) {
+      throw new ApiError(
+        400,
+        `"${exercise.name}" is not a cardio exercise in your catalog: it cannot take a duration or another cardio target.`,
+      );
+    }
+    // The schema already checked the prescription as a whole; it is checked
+    // again here because this function also takes callers that did not go
+    // through that schema's refinements.
+    const cardioTarget = isCardioExercise(exercise) ? applyCardioPrescription(prescription) : null;
+    if (cardioTarget && !cardioTarget.ok) {
+      throw new ApiError(400, `Invalid cardio target for "${exercise.name}".`);
+    }
+
     const autoregDefaults = defaultIntraSetConfig(exercise);
     await tx.programExercise.create({
       data: {
+        ...(cardioTarget?.ok ? cardioTarget.target : {}),
         workoutId: workout.id,
         exerciseId: exercise.id,
         order: exerciseOrder++,

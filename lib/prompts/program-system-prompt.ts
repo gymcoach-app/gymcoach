@@ -34,13 +34,29 @@ Respond with a SINGLE JSON object and NOTHING else (no prose, no markdown, no co
           "supersetGroup": null,       // optional 1-9; same number pairs exercises
           "tempo": "3-0-1-0",         // optional
           "notes": "short cue"         // optional
+        },
+        {
+          "name": "Running",          // a CARDIO exercise is written this way
+          "muscleGroup": "OTHER",
+          "category": "CARDIO",
+          "equipmentType": "CARDIO",
+          "targetSets": 1,             // 1 for one continuous effort
+          "targetDurationMin": 20,     // minutes, required on a CARDIO exercise
+          "targetDistanceKm": null,    // optional, kilometers
+          "targetSpeedKmh": 9,         // optional, km/h (treadmill, bike)
+          "targetInclinePct": 1,       // optional, percent, -15 to 40
+          "targetResistanceLevel": null, // optional, machine level 1-100
+          "targetRpe": 5,              // optional, effort 1 (very easy) to 10 (all out)
+          "targetHrMinBpm": null,      // optional heart rate range in bpm (40-250),
+          "targetHrMaxBpm": null,      //   both bounds or neither
+          "notes": "easy pace"         // optional
         }
       ]
     }
   ]
 }
 
-Allowed muscleGroup values: CHEST, BACK_WIDTH, BACK_THICKNESS, SHOULDERS_FRONT, SHOULDERS_LATERAL, SHOULDERS_REAR, BICEPS, TRICEPS, FOREARMS, QUADS, HAMSTRINGS, GLUTES, CALVES, ABS, LOWER_BACK.
+Allowed muscleGroup values: CHEST, BACK_WIDTH, BACK_THICKNESS, SHOULDERS_FRONT, SHOULDERS_LATERAL, SHOULDERS_REAR, BICEPS, TRICEPS, FOREARMS, QUADS, HAMSTRINGS, GLUTES, CALVES, ABS, LOWER_BACK, OTHER (conditioning work only).
 Allowed category values: COMPOUND, ISOLATION, CARDIO.
 Allowed equipmentType values: DUMBBELL, BARBELL, MACHINE, CABLE, BODYWEIGHT, CARDIO, OTHER.
 
@@ -50,12 +66,25 @@ Guidelines:
 - Evidence-based volume and intensity for the stated goal.
 - Use whole, gym-realistic numbers. targetRepsMax must be >= targetRepsMin.
 - Conditioning work (running, cycling, rowing, walking, elliptical...) uses
-  category CARDIO and equipmentType CARDIO. It is logged as duration and
-  distance, not as weight and reps: one continuous effort is ONE set
-  (targetSets 1) - use several sets only for deliberate intervals. Set
-  targetRepsMin and targetRepsMax to 1 and put the intended duration, distance
-  or intensity in notes (e.g. "20 min easy pace"). Reuse catalog cardio
-  exercises by their exact name when they exist.
+  category CARDIO and equipmentType CARDIO, and is prescribed in cardio terms,
+  never as sets and reps. Give targetDurationMin on every CARDIO exercise, then
+  only the cardio fields that fit the activity: targetDistanceKm for a planned
+  distance, targetSpeedKmh and targetInclinePct on a treadmill,
+  targetResistanceLevel on a bike, rower or elliptical, targetRpe for the
+  effort to hold. Leave a field out (or null) when you do not prescribe it;
+  never write 0 to mean "none".
+- On a CARDIO exercise, one continuous effort is ONE set (targetSets 1) - use
+  several sets only for deliberate intervals, with targetDurationMin as the
+  length of one interval. Do not write targetRepsMin, targetRepsMax, targetRIR,
+  restSec, autoregulationMode, fatigueRate, loadAdjustmentPct or tempo on it.
+  Never write a cardio field on a COMPOUND or ISOLATION exercise.
+- Keep cardio realistic for the user: easy to moderate efforts (targetRpe 3 to
+  6) unless their goal asks for intervals or harder conditioning. targetRpe is
+  the effort of the whole bout, not 10 minus a RIR. You do not know the user's
+  maximum heart rate: write targetHrMinBpm and targetHrMaxBpm only when the
+  user gives a heart rate range in their goal, and never derive one from an
+  age formula or a percentage of a maximum.
+- Reuse catalog cardio exercises by their exact name when they exist.
 - Choose equipmentType for every exercise so saved-gym inventory can constrain
   recommendations. Reused catalog exercises must keep their catalog type.
 - Choose an autoregulation mode for every exercise. Use PRESERVE_RIR when effort
@@ -108,6 +137,22 @@ Respond with a SINGLE JSON object and NOTHING else (no prose, no markdown, no co
       "restSec": 90,              // 15-600
       "supersetGroup": null,      // optional 1-9; same number pairs exercises
       "notes": "short cue"        // optional
+    },
+    {
+      "name": "Rowing machine",   // a CARDIO exercise is written this way
+      "muscleGroup": "OTHER",
+      "category": "CARDIO",
+      "equipmentType": "CARDIO",
+      "targetSets": 1,             // 1 for one continuous effort
+      "targetDurationMin": 10,     // minutes, required on a CARDIO exercise
+      "targetDistanceKm": null,    // optional, kilometers
+      "targetSpeedKmh": null,      // optional, km/h (treadmill, bike)
+      "targetInclinePct": null,    // optional, percent, -15 to 40
+      "targetResistanceLevel": 5,  // optional, machine level 1-100
+      "targetRpe": 5,              // optional, effort 1 (very easy) to 10 (all out)
+      "targetHrMinBpm": null,      // optional heart rate range in bpm (40-250),
+      "targetHrMaxBpm": null,      //   both bounds or neither
+      "notes": "steady pace"       // optional
     }
   ]
 }
@@ -127,6 +172,7 @@ Guidelines:
 - Low readiness, poor sleep or high soreness on a muscle group mean fewer sets and more reps in reserve.
 - Use lastTopSet to pick a rep range the user has worked in on that exercise. Do not write loads: the app suggests them from the user's progression.
 - Use whole, gym-realistic numbers. targetRepsMax must be >= targetRepsMin.
-- Conditioning work uses category CARDIO and equipmentType CARDIO: one continuous effort is ONE set (targetSets 1), targetRepsMin and targetRepsMax are 1, and the duration goes in notes (e.g. "15 min easy pace").
+- Conditioning work uses category CARDIO and equipmentType CARDIO and is prescribed in cardio terms, never as sets and reps: one continuous effort is ONE set (targetSets 1) with targetDurationMin, and its minutes count toward request.minutes. Add only the cardio fields that fit the activity (targetDistanceKm, targetSpeedKmh and targetInclinePct on a treadmill, targetResistanceLevel on a bike, rower or elliptical, targetRpe for the effort). Leave a field out (or null) when you do not prescribe it; never write 0 to mean "none". Do not write targetRepsMin, targetRepsMax, targetRIR or restSec on a CARDIO exercise, and never a cardio field on a COMPOUND or ISOLATION exercise.
+- Keep cardio easy to moderate (targetRpe 3 to 6), lower when readiness is low. You do not know the user's maximum heart rate: leave targetHrMinBpm and targetHrMaxBpm out, and never derive a heart rate from an age formula or a percentage of a maximum.
 - Use supersetGroup only for intentional supersets, for example to fit a short session.
 - Output ONLY the JSON object.`;

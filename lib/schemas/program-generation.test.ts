@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { parseGeneratedProgram, extractJsonObject } from './program-generation';
+import {
+  parseGeneratedProgram,
+  extractJsonObject,
+  generatedCardioPrescription,
+  generatedExerciseSchema,
+} from './program-generation';
 
 const validProgram = {
   name: 'Upper / Lower',
@@ -128,6 +133,143 @@ describe('parseGeneratedProgram', () => {
     expect(r.issues[0]!.path).toBe('workouts.0.exercises.0.muscleGroup');
     expect(r.issues[0]!.message).toMatch(/Invalid enum value/);
     expect(r.error).toMatch(/^workouts\.0\.exercises\.0\.muscleGroup: Invalid enum value/);
+  });
+});
+
+// Issue #558, slice 4: a generated cardio exercise carries a duration and
+// what goes with it, under the names the coach payload uses.
+describe('cardio prescription of a generated exercise', () => {
+  const cardio = {
+    name: 'Running',
+    muscleGroup: 'OTHER',
+    category: 'CARDIO',
+    equipmentType: 'CARDIO',
+    targetSets: 1,
+    targetRepsMin: 1,
+    targetRepsMax: 1,
+    targetRIR: 0,
+    restSec: 60,
+    targetDurationMin: 20,
+  };
+
+  function check(patch: Record<string, unknown>) {
+    return generatedExerciseSchema.safeParse({ ...cardio, ...patch });
+  }
+
+  it('accepts a duration alone and a full prescription', () => {
+    expect(check({}).success).toBe(true);
+    const full = check({
+      targetDistanceKm: 3.2,
+      targetRpe: 5,
+      targetHrMinBpm: 130,
+      targetHrMaxBpm: 150,
+      targetSpeedKmh: 9.5,
+      targetInclinePct: 1.25,
+      targetResistanceLevel: 6,
+    });
+    expect(full.success).toBe(true);
+    if (!full.success) return;
+    // The incline is stored to one decimal, like the editor's.
+    expect(full.data.targetInclinePct).toBe(1.3);
+    expect(generatedCardioPrescription(full.data)).toEqual({
+      durationMin: 20,
+      distanceKm: 3.2,
+      rpe: 5,
+      hrMinBpm: 130,
+      hrMaxBpm: 150,
+      speedKmh: 9.5,
+      inclinePct: 1.3,
+      resistanceLevel: 6,
+    });
+  });
+
+  it('reads null as "not set"', () => {
+    const r = check({ targetDistanceKm: null, targetHrMinBpm: null, targetHrMaxBpm: null });
+    expect(r.success).toBe(true);
+    if (r.success) expect(generatedCardioPrescription(r.data)).toEqual({ durationMin: 20 });
+  });
+
+  it.each([
+    ['targetDurationMin', 0],
+    ['targetDurationMin', 1441],
+    ['targetDistanceKm', 0],
+    ['targetDistanceKm', 1001],
+    ['targetRpe', 0],
+    ['targetRpe', 11],
+    ['targetRpe', 5.5],
+    ['targetSpeedKmh', 0],
+    ['targetSpeedKmh', 101],
+    ['targetInclinePct', -16],
+    ['targetInclinePct', 41],
+    ['targetResistanceLevel', 0],
+    ['targetResistanceLevel', 101],
+    ['targetResistanceLevel', 2.5],
+    ['targetDurationMin', '20'],
+  ])('refuses %s %s with its path', (field, value) => {
+    const r = check({ [field]: value });
+    expect(r.success).toBe(false);
+    if (r.success) return;
+    expect(r.error.issues.map((i) => i.path.join('.'))).toContain(field);
+  });
+
+  it('refuses a heart rate bound out of the window, half a range and a backwards one', () => {
+    expect(check({ targetHrMinBpm: 39, targetHrMaxBpm: 150 }).success).toBe(false);
+    expect(check({ targetHrMinBpm: 130, targetHrMaxBpm: 251 }).success).toBe(false);
+    const half = check({ targetHrMinBpm: 130 });
+    expect(half.success).toBe(false);
+    if (!half.success) {
+      expect(half.error.issues.map((i) => [i.path.join('.'), i.message])).toEqual([
+        ['targetHrMaxBpm', 'A heart rate target needs both bounds'],
+      ]);
+    }
+    const backwards = check({ targetHrMinBpm: 150, targetHrMaxBpm: 130 });
+    expect(backwards.success).toBe(false);
+    if (!backwards.success) {
+      expect(backwards.error.issues.map((i) => i.path.join('.'))).toEqual(['targetHrMaxBpm']);
+    }
+  });
+
+  it('refuses any other cardio value without a duration, under the name it was sent with', () => {
+    const r = check({ targetDurationMin: null, targetSpeedKmh: 9, targetRpe: 5 });
+    expect(r.success).toBe(false);
+    if (r.success) return;
+    expect(r.error.issues.map((i) => [i.path.join('.'), i.message])).toEqual([
+      ['targetRpe', 'A cardio target needs a duration'],
+      ['targetSpeedKmh', 'A cardio target needs a duration'],
+    ]);
+  });
+
+  it('still requires the strength columns: only the repair step fills them', () => {
+    const { targetRepsMin: _omitted, ...withoutReps } = cardio;
+    expect(generatedExerciseSchema.safeParse(withoutReps).success).toBe(false);
+  });
+
+  it('parses a whole program whose cardio exercise is written in cardio terms only', () => {
+    const program = structuredClone(validProgram) as { workouts: { exercises: unknown[] }[] };
+    program.workouts[0]!.exercises.push({
+      name: 'Cycling',
+      muscleGroup: 'OTHER',
+      category: 'CARDIO',
+      equipmentType: 'CARDIO',
+      targetSets: 1,
+      targetDurationMin: 15,
+      targetResistanceLevel: 6,
+      targetDistanceKm: null,
+    });
+    const r = parseGeneratedProgram(JSON.stringify(program));
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.adjustments).toEqual([]);
+    expect(r.program.workouts[0]!.exercises[1]).toMatchObject({
+      name: 'Cycling',
+      targetSets: 1,
+      targetRepsMin: 1,
+      targetRepsMax: 1,
+      targetRIR: 0,
+      restSec: 60,
+      targetDurationMin: 15,
+      targetResistanceLevel: 6,
+    });
   });
 });
 

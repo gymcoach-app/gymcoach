@@ -1,5 +1,14 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { getLlmProvider, resolveProviderId } from './index';
+import { EXERCISE_CATALOG } from '@/lib/exercise-catalog';
+import { CHAT_SYSTEM_PROMPT } from '@/lib/prompts/chat-system-prompt';
+import { PROGRAM_GEN_SYSTEM_PROMPT } from '@/lib/prompts/program-system-prompt';
+import {
+  generatedCardioPrescription,
+  generatedProgramSchema,
+  parseGeneratedProgram,
+} from '@/lib/schemas/program-generation';
+import { applyCardioPrescription } from '@/lib/schemas/cardio-target';
 
 const saved = process.env.LLM_PROVIDER;
 afterEach(() => {
@@ -167,5 +176,72 @@ describe('demo provider', () => {
       ],
     });
     expect(out.text).toContain('unparseable');
+  });
+});
+
+// Issue #558, slice 4: the no-key flow shows a cardio exercise prescribed in
+// cardio terms, and its answer passes the same checks as a model's.
+describe('demo provider: cardio prescription in the generated program', () => {
+  async function demoProgram() {
+    process.env.LLM_PROVIDER = 'demo';
+    const { text } = await getLlmProvider().complete({
+      system: PROGRAM_GEN_SYSTEM_PROMPT,
+      messages: [{ role: 'user', content: 'x' }],
+    });
+    return text;
+  }
+
+  it('holds cardio exercises with a duration and machine or effort targets', async () => {
+    const parsed = parseGeneratedProgram(await demoProgram());
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    // Nothing had to be repaired: the demo writes values the schema accepts.
+    expect(parsed.adjustments).toEqual([]);
+    const cardio = parsed.program.workouts
+      .flatMap((w) => w.exercises)
+      .filter((e) => e.category === 'CARDIO');
+    expect(cardio.length).toBeGreaterThanOrEqual(1);
+    for (const exercise of cardio) {
+      expect(exercise.equipmentType).toBe('CARDIO');
+      const prescription = generatedCardioPrescription(exercise);
+      expect(prescription.durationMin).toBeGreaterThan(0);
+      // More than a duration: a machine setting or an effort to hold.
+      expect(Object.keys(prescription).length).toBeGreaterThan(1);
+      expect(applyCardioPrescription(prescription).ok).toBe(true);
+      // The placeholders every cardio row carries, never a strength plan.
+      expect(exercise).toMatchObject({ targetSets: 1, targetRepsMin: 1, targetRepsMax: 1 });
+      // A starter-catalog cardio exercise, so the save reuses it as cardio.
+      const inCatalog = EXERCISE_CATALOG.find((e) => e.name === exercise.name);
+      expect(inCatalog?.category).toBe('CARDIO');
+    }
+    const settings = cardio.map((e) => generatedCardioPrescription(e));
+    expect(settings.some((p) => p.speedKmh != null && p.inclinePct != null)).toBe(true);
+    expect(settings.some((p) => p.resistanceLevel != null)).toBe(true);
+    expect(settings.every((p) => p.rpe != null)).toBe(true);
+  });
+
+  it('is valid as written, without the repair step', async () => {
+    const raw: unknown = JSON.parse(await demoProgram());
+    expect(generatedProgramSchema.safeParse(raw).success).toBe(true);
+  });
+
+  it('keeps no cardio value on a strength exercise', async () => {
+    const parsed = parseGeneratedProgram(await demoProgram());
+    if (!parsed.ok) throw new Error(parsed.error);
+    for (const exercise of parsed.program.workouts.flatMap((w) => w.exercises)) {
+      if (exercise.category === 'CARDIO') continue;
+      expect(generatedCardioPrescription(exercise)).toEqual({});
+    }
+  });
+
+  it('still routes the real chat prompt to the chat answer', async () => {
+    process.env.LLM_PROVIDER = 'demo';
+    const { text } = await getLlmProvider().complete({
+      system: CHAT_SYSTEM_PROMPT,
+      messages: [{ role: 'user', content: 'x' }],
+    });
+    expect(text).not.toContain('"workouts"');
+    expect(text).not.toContain('<adjustments>');
+    expect(text.toLowerCase()).toContain('volume');
   });
 });

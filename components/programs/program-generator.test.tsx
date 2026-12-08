@@ -3,6 +3,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { ProgramGenerator } from './program-generator';
 import { EffortScaleProvider } from '@/components/shared/effort-scale-provider';
+import { DistanceUnitProvider } from '@/components/shared/distance-unit-provider';
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }),
@@ -263,5 +264,158 @@ describe('ProgramGenerator generation recovery', () => {
   it('caps the goal field at 5000 characters', () => {
     generateWith({ program, adjustments: [] });
     expect(screen.getByRole('textbox').getAttribute('maxLength')).toBe('5000');
+  });
+});
+
+// Issue #558, slice 4: a cardio exercise of the draft is shown, edited and
+// saved in cardio terms, never as sets, reps and RIR.
+describe('ProgramGenerator cardio prescription', () => {
+  const cardioProgram = {
+    ...program,
+    workouts: [
+      {
+        name: 'Upper A',
+        exercises: [
+          ...program.workouts[0]!.exercises,
+          {
+            name: 'Treadmill',
+            muscleGroup: 'OTHER',
+            category: 'CARDIO',
+            equipmentType: 'CARDIO',
+            targetSets: 1,
+            targetRepsMin: 1,
+            targetRepsMax: 1,
+            targetRIR: 0,
+            restSec: 60,
+            targetDurationMin: 20,
+            targetDistanceKm: 5,
+            targetSpeedKmh: 9.66,
+            targetInclinePct: 1,
+            targetRpe: null,
+          },
+          // A cardio exercise written the old way keeps the fields it has.
+          {
+            name: 'Jump rope',
+            muscleGroup: 'OTHER',
+            category: 'CARDIO',
+            equipmentType: 'CARDIO',
+            targetSets: 1,
+            targetRepsMin: 1,
+            targetRepsMax: 1,
+            targetRIR: 0,
+            restSec: 60,
+          },
+        ],
+      },
+    ],
+  };
+
+  async function renderCardioDraft(unit: 'km' | 'mi' = 'km', adjustments: unknown[] = []) {
+    const fetchMock = vi.fn(async (url: string) =>
+      url === '/api/programs/generate'
+        ? Response.json({ program: cardioProgram, adjustments })
+        : Response.json({ id: 'p1' }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    render(
+      <EffortScaleProvider scale="RIR">
+        <DistanceUnitProvider unit={unit}>
+          <ProgramGenerator />
+        </DistanceUnitProvider>
+      </EffortScaleProvider>,
+    );
+    fireEvent.change(screen.getByRole('textbox'), {
+      target: { value: 'Hypertrophy with a treadmill finisher' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Generate' }));
+    await screen.findByText('Review and edit');
+    return fetchMock;
+  }
+
+  async function savedTreadmill(fetchMock: ReturnType<typeof vi.fn>) {
+    fireEvent.click(screen.getByRole('button', { name: 'Create program' }));
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.some((c) => c[0] === '/api/programs/build')).toBe(true),
+    );
+    const call = fetchMock.mock.calls.find((c) => c[0] === '/api/programs/build')!;
+    const body = JSON.parse(String((call[1] as RequestInit).body)) as typeof cardioProgram;
+    return body.workouts[0]!.exercises[1] as Record<string, unknown>;
+  }
+
+  const input = (label: RegExp) => screen.getByLabelText(label) as HTMLInputElement;
+
+  it('shows the cardio fields in place of sets, reps and RIR', async () => {
+    await renderCardioDraft();
+    expect(input(/^Duration \(min\)/).value).toBe('20');
+    expect(input(/^Distance \(km/).value).toBe('5');
+    expect(input(/^Speed \(km\/h/).value).toBe('9.66');
+    expect(input(/^Incline/).value).toBe('1');
+    expect(input(/^Target RPE/).value).toBe('');
+    // Sets, reps and RIR: the bench press and the old-style cardio row only.
+    expect(screen.getAllByText('Sets')).toHaveLength(2);
+    expect(screen.getAllByLabelText('RIR')).toHaveLength(2);
+  });
+
+  it('saves the values typed and keeps the placeholders of the row', async () => {
+    const fetchMock = await renderCardioDraft();
+    fireEvent.change(input(/^Duration \(min\)/), { target: { value: '25' } });
+    fireEvent.change(input(/^Target RPE/), { target: { value: '5' } });
+    fireEvent.change(input(/^Incline/), { target: { value: '' } });
+    expect(await savedTreadmill(fetchMock)).toMatchObject({
+      name: 'Treadmill',
+      targetSets: 1,
+      targetRepsMin: 1,
+      targetRepsMax: 1,
+      targetRIR: 0,
+      targetDurationMin: 25,
+      targetDistanceKm: 5,
+      targetSpeedKmh: 9.66,
+      targetInclinePct: null,
+      targetRpe: 5,
+    });
+  });
+
+  it('keeps the cardio fields while the duration is being retyped', async () => {
+    await renderCardioDraft();
+    fireEvent.change(input(/^Duration \(min\)/), { target: { value: '' } });
+    expect(input(/^Duration \(min\)/).value).toBe('');
+    expect(screen.getAllByText('Sets')).toHaveLength(2);
+  });
+
+  it('shows and takes the distance and the speed in miles for a miles user', async () => {
+    const fetchMock = await renderCardioDraft('mi');
+    expect(input(/^Distance \(mi/).value).toBe('3.11');
+    expect(input(/^Speed \(mph/).value).toBe('6');
+    fireEvent.change(input(/^Distance \(mi/), { target: { value: '2' } });
+    expect(await savedTreadmill(fetchMock)).toMatchObject({
+      targetDistanceKm: 3.219,
+      targetSpeedKmh: 9.66,
+    });
+  });
+
+  it('lists a repaired cardio value and a removed one', async () => {
+    await renderCardioDraft('km', [
+      {
+        path: 'workouts.0.exercises.1.targetRpe',
+        workoutIndex: 0,
+        exerciseIndex: 1,
+        field: 'targetRpe',
+        received: 12,
+        used: 10,
+      },
+      {
+        path: 'workouts.0.exercises.1.targetResistanceLevel',
+        workoutIndex: 0,
+        exerciseIndex: 1,
+        field: 'targetResistanceLevel',
+        received: 0,
+        used: null,
+      },
+    ]);
+    const notice = screen.getByRole('status');
+    expect(notice.textContent).toContain('Upper A / Treadmill - Target RPE (1-10, optional): 12 → 10');
+    expect(notice.textContent).toContain(
+      'Upper A / Treadmill - Resistance level (optional): 0 → -',
+    );
   });
 });

@@ -10,7 +10,9 @@ import { TODAY_WORKOUT_SYSTEM_PROMPT } from '@/lib/prompts/program-system-prompt
 import {
   parseTodayWorkout,
   restrictToAllowedExercises,
+  todayCatalog,
   withCatalogSpelling,
+  type TodayCatalog,
   type TodayAdjustment,
   type TodayWorkout,
   type TodayWorkoutRequest,
@@ -45,6 +47,10 @@ export interface TodayWorkoutPlan {
   context: TodayContext;
   // True when a gym was chosen: the answer may then only name listed exercises.
   gymConstrained: boolean;
+  // The user's whole catalog by name (the context lists only a part of it):
+  // it decides what is cardio when the answer is repaired, as it does when
+  // the workout is saved (issue #558).
+  catalog: TodayCatalog;
 }
 
 // Loads what the model needs and shapes it (issue #539). Throws ApiError 404
@@ -178,7 +184,7 @@ export async function buildTodayWorkoutPlan(
     lastTopSets: lastTopSets(loadSets, now),
   });
 
-  return { context, gymConstrained: inventory !== null };
+  return { context, gymConstrained: inventory !== null, catalog: todayCatalog(catalog) };
 }
 
 // soreness is stored as JSON: keep only a plain { group: number } map.
@@ -197,7 +203,7 @@ export function validateTodayWorkout(
   text: string,
   plan: TodayWorkoutPlan,
 ): { workout: TodayWorkout; adjustments: TodayAdjustment[] } {
-  const parsed = parseTodayWorkout(text);
+  const parsed = parseTodayWorkout(text, plan.catalog);
   if (!parsed.ok) {
     throw new LlmError(
       502,

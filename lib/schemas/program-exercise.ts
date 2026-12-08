@@ -7,14 +7,15 @@ import {
   MIN_LOAD_ADJUSTMENT_PCT,
 } from '@/lib/intra-set-autoregulation';
 import { MAX_SUPERSET_GROUP, MIN_SUPERSET_GROUP } from '@/lib/supersets';
-import { MAX_DISTANCE_M, MAX_DURATION_SEC } from '@/lib/cardio';
-import { TARGET_HR_MAX, TARGET_HR_MIN, TARGET_RPE_MAX, TARGET_RPE_MIN } from '@/lib/cardio-target';
 import {
-  MACHINE_RESISTANCE_MAX,
-  MACHINE_RESISTANCE_MIN,
-  MACHINE_SPEED_KMH_MAX,
-} from '@/lib/cardio-machine';
-import { machineInclinePctSchema } from '@/lib/schemas/cardio-machine';
+  targetDistanceMSchema,
+  targetDurationSecSchema,
+  targetHrBpmSchema,
+  targetInclinePctSchema,
+  targetResistanceLevelSchema,
+  targetRpeSchema,
+  targetSpeedKmhSchema,
+} from '@/lib/schemas/cardio-target';
 
 export const programExerciseInputSchema = z
   .object({
@@ -52,29 +53,25 @@ export const programExerciseInputSchema = z
     // since the category is not known here. null clears the value; ABSENT
     // leaves it unchanged on update (so a caller that only knows the strength
     // fields, like the superset pairing, never wipes a target).
-    targetDurationSec: z.number().int().min(1).max(MAX_DURATION_SEC).nullable().optional(),
-    targetDistanceM: z.number().positive().max(MAX_DISTANCE_M).nullable().optional(),
+    targetDurationSec: targetDurationSecSchema.nullable().optional(),
+    targetDistanceM: targetDistanceMSchema.nullable().optional(),
     // Cardio intensity (issue #558, slice 2): a target effort on the 1 to 10
     // RPE scale and a target heart rate range in bpm. Same rules as above:
     // cardio only (checked by the routes), null clears, ABSENT leaves the
     // stored value unchanged. The two heart rate bounds travel together.
-    targetRpe: z.number().int().min(TARGET_RPE_MIN).max(TARGET_RPE_MAX).nullable().optional(),
-    targetHrMin: z.number().int().min(TARGET_HR_MIN).max(TARGET_HR_MAX).nullable().optional(),
-    targetHrMax: z.number().int().min(TARGET_HR_MIN).max(TARGET_HR_MAX).nullable().optional(),
+    targetRpe: targetRpeSchema.nullable().optional(),
+    targetHrMin: targetHrBpmSchema.nullable().optional(),
+    targetHrMax: targetHrBpmSchema.nullable().optional(),
     // Machine settings (issue #558, slice 3): the speed to set in km/h, the
     // incline in percent (negative for a decline) and the resistance level.
     // Same rules again: cardio only (checked by the routes), null clears,
     // ABSENT leaves the stored value unchanged. Each one stands alone. The
-    // incline is stored to one decimal (machineInclinePctSchema).
-    targetSpeedKmh: z.number().positive().max(MACHINE_SPEED_KMH_MAX).nullable().optional(),
-    targetInclinePct: machineInclinePctSchema.nullable().optional(),
-    targetResistanceLevel: z
-      .number()
-      .int()
-      .min(MACHINE_RESISTANCE_MIN)
-      .max(MACHINE_RESISTANCE_MAX)
-      .nullable()
-      .optional(),
+    // incline is stored to one decimal (machineInclinePctSchema). The bounds of
+    // every cardio value are in lib/schemas/cardio-target.ts, shared with what
+    // the AI writes.
+    targetSpeedKmh: targetSpeedKmhSchema.nullable().optional(),
+    targetInclinePct: targetInclinePctSchema.nullable().optional(),
+    targetResistanceLevel: targetResistanceLevelSchema.nullable().optional(),
   })
   .refine((v) => v.targetRepsMax >= v.targetRepsMin, {
     message: 'Reps max must be >= reps min',

@@ -40,6 +40,33 @@ describe('chat system prompt', () => {
     expect(CHAT_SYSTEM_PROMPT).toMatch(/lasting change to their saved program/i);
   });
 
+  // Issue #558, slice 4: the chat reads and words cardio in cardio terms.
+  it('tells the coach to read and prescribe cardio as a duration and its targets', () => {
+    for (const field of [
+      'targetDurationMin',
+      'targetDistanceKm',
+      'targetSpeedKmh',
+      'targetInclinePct',
+      'targetResistanceLevel',
+      'targetRpe',
+      'targetHrMinBpm',
+      'targetHrMaxBpm',
+    ]) {
+      expect(CHAT_SYSTEM_PROMPT).toContain(field);
+    }
+    expect(CHAT_SYSTEM_PROMPT).toMatch(/never as sets and reps/i);
+    expect(CHAT_SYSTEM_PROMPT).toMatch(/it is not 10 minus a RIR/i);
+    expect(CHAT_SYSTEM_PROMPT).toMatch(/never from an age formula or a percentage of a maximum/i);
+    expect(CHAT_SYSTEM_PROMPT).toMatch(/never comment on whether a heart rate is normal or safe/i);
+    // Still advisory: knowing the fields gives the chat no write path.
+    expect(CHAT_SYSTEM_PROMPT).toMatch(/You have no tools/);
+  });
+
+  it('holds no em dash or en dash', () => {
+    const dashes = new RegExp(`[${String.fromCharCode(0x2013, 0x2014)}]`);
+    expect(CHAT_SYSTEM_PROMPT).not.toMatch(dashes);
+  });
+
   it('defines no structured output contract (free-form text only)', () => {
     expect(CHAT_SYSTEM_PROMPT).not.toContain('<adjustments>');
     expect(CHAT_SYSTEM_PROMPT).not.toMatch(/JSON object/i);

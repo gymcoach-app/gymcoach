@@ -4,6 +4,7 @@ import type { MuscleGroup } from '@/lib/prisma-client';
 import { extractJsonObject, generatedWorkoutSchema } from '@/lib/schemas/program-generation';
 import {
   normalizeGeneratedProgram,
+  type CatalogExerciseKind,
   type NormalizedExerciseField,
 } from '@/lib/schemas/program-generation-normalize';
 import {
@@ -19,7 +20,9 @@ import {
 // A SEPARATE contract from the coach <adjustments> block and from whole-program
 // generation: the model returns ONE workout for today. Its exercises reuse the
 // generated-exercise shape and the same bounded repair, so the saved result is
-// an ordinary workout. Pure module (no DB imports). The request bounds live in today-workout-options.ts.
+// an ordinary workout, and a cardio exercise of the session carries its cardio
+// prescription like one of a generated program (issue #558). Pure module (no
+// DB imports). The request bounds live in today-workout-options.ts.
 
 export * from '@/lib/schemas/today-workout-options';
 
@@ -75,7 +78,8 @@ export interface TodayAdjustment {
   exerciseIndex: number;
   field: NormalizedExerciseField;
   received: number;
-  used: number;
+  // Null when a cardio value was removed (program-generation-normalize.ts).
+  used: number | null;
 }
 
 export type TodayWorkoutParseResult =
@@ -87,8 +91,20 @@ export type TodayWorkoutParseResult =
 // prescription values are moved to the nearest value the schema accepts, and
 // never in a direction that adds volume or intensity. Everything else is
 // returned untouched for the strict schema to refuse.
-function repairTodayWorkout(raw: unknown): { value: unknown; adjustments: TodayAdjustment[] } {
-  const { value, adjustments } = normalizeGeneratedProgram({ workouts: [raw] });
+//
+// Two things are specific to this path, which saves without a review: the
+// catalog decides what is cardio (a strength exercise the model labelled
+// CARDIO keeps no cardio value and gets no cardio placeholder), and no heart
+// rate target is kept, since the prompt never asks for one: the model does
+// not know the user's maximum heart rate (issue #558).
+function repairTodayWorkout(
+  raw: unknown,
+  catalog?: TodayCatalog,
+): { value: unknown; adjustments: TodayAdjustment[] } {
+  const { value, adjustments } = normalizeGeneratedProgram(
+    { workouts: [raw] },
+    { catalog, heartRate: false },
+  );
   const workouts = (value as { workouts: unknown[] }).workouts;
   return {
     value: workouts[0],
@@ -105,7 +121,7 @@ function repairTodayWorkout(raw: unknown): { value: unknown; adjustments: TodayA
 // repair step can fix safely are fixed and listed in `adjustments`; the strict
 // schema then runs on the repaired data, so anything else outside it is
 // refused and the caller writes nothing.
-export function parseTodayWorkout(text: string): TodayWorkoutParseResult {
+export function parseTodayWorkout(text: string, catalog?: TodayCatalog): TodayWorkoutParseResult {
   const json = extractJsonObject(text);
   if (!json) {
     return { ok: false, error: 'No JSON object found in the model response.', rule: 'no_json' };
@@ -120,7 +136,7 @@ export function parseTodayWorkout(text: string): TodayWorkoutParseResult {
       rule: 'invalid_json',
     };
   }
-  const repaired = repairTodayWorkout(raw);
+  const repaired = repairTodayWorkout(raw, catalog);
   const result = todayWorkoutSchema.safeParse(repaired.value);
   if (!result.success) {
     return {
@@ -131,6 +147,23 @@ export function parseTodayWorkout(text: string): TodayWorkoutParseResult {
     };
   }
   return { ok: true, workout: result.data, adjustments: repaired.adjustments };
+}
+
+// The user's catalog by exercise name, for the repair step.
+export type TodayCatalog = (name: string) => CatalogExerciseKind | undefined;
+
+// A catalog lookup that matches a name the way the save will: the exact name,
+// otherwise the first catalog name equal without case or outer spaces
+// (withCatalogSpelling and restrictToAllowedExercises below).
+export function todayCatalog(
+  exercises: readonly ({ name: string } & CatalogExerciseKind)[],
+): TodayCatalog {
+  const spelling = catalogNameLookup(exercises);
+  const byName = new Map(exercises.map((exercise) => [exercise.name, exercise]));
+  return (name) => {
+    const catalogName = spelling(name);
+    return catalogName === null ? undefined : byName.get(catalogName);
+  };
 }
 
 // One exercise the lifter can do today, as the route knows it.
