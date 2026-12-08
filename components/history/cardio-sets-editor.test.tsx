@@ -166,6 +166,36 @@ describe('CardioSetsEditor (issue #389)', () => {
       );
     });
 
+    // Review of #612: a row stored with more decimals than the field shows
+    // (written before every input rounded to one decimal) reads "2.3". Saving
+    // it for another reason must not rewrite the incline.
+    it('does not rewrite an incline stored with more decimals than it shows', async () => {
+      const legacy = { ...treadmill, inclinePct: 2.25 };
+      const { onSave } = renderEditor([legacy]);
+      expect(screen.getByLabelText('Set 1 incline (%)')).toHaveValue('2.3');
+      fireEvent.change(screen.getByLabelText('Set 1 duration (mm:ss)'), {
+        target: { value: '21:00' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Save set 1' }));
+      await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+      expect(onSave.mock.calls[0]![1]).toEqual({
+        durationSec: 1260,
+        distanceM: null,
+        avgHr: null,
+        maxHr: null,
+      });
+
+      // A real change of the incline is still sent.
+      fireEvent.change(screen.getByLabelText('Set 1 incline (%)'), { target: { value: '2.5' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save set 1' }));
+      await waitFor(() =>
+        expect(onSave).toHaveBeenLastCalledWith(
+          legacy,
+          expect.objectContaining({ inclinePct: 2.5 }),
+        ),
+      );
+    });
+
     it('adds a set with the settings typed in its row', async () => {
       const { onAdd } = renderEditor([treadmill]);
       fireEvent.change(screen.getByLabelText('Set 2 duration (mm:ss)'), { target: { value: '15' } });

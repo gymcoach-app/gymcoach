@@ -23,6 +23,7 @@ import {
   machineInputsToSettings,
   machineSettingsToInputs,
   maxMachineSpeed,
+  roundInclinePct,
   speedUnitLabel,
 } from '@/lib/cardio-machine';
 import { useDistanceUnit } from '@/components/shared/distance-unit-provider';
@@ -138,7 +139,12 @@ export function CardioSetsEditor({ sets, disabled = false, onAdd, onSave, onDele
     if (machine === undefined) return 'machine';
     const values: CardioSetValues = { durationSec, distanceM, avgHr, maxHr };
     if (machine.speedKmh !== (shown?.speedKmh ?? null)) values.speedKmh = machine.speedKmh;
-    if (machine.inclinePct !== (shown?.inclinePct ?? null)) values.inclinePct = machine.inclinePct;
+    // Like with like: the field shows the stored incline to one decimal, so
+    // the typed value is compared with the stored one at that precision. A
+    // row stored with more decimals is not rewritten by a save that did not
+    // touch its incline.
+    const shownIncline = shown?.inclinePct == null ? null : roundInclinePct(shown.inclinePct);
+    if (machine.inclinePct !== shownIncline) values.inclinePct = machine.inclinePct;
     if (machine.resistanceLevel !== (shown?.resistanceLevel ?? null)) {
       values.resistanceLevel = machine.resistanceLevel;
     }

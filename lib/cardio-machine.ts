@@ -46,6 +46,15 @@ export interface MachineSettings {
   resistanceLevel?: number | null;
 }
 
+// The precision an incline is stored and shown with: one decimal, the step of
+// a treadmill console. Every writer rounds through this (the Zod schema in
+// lib/schemas/cardio-machine), so a stored incline always reads back as the
+// text its field shows. + 0 turns a negative zero into zero, so a flat belt
+// never reads "-0".
+export function roundInclinePct(inclinePct: number): number {
+  return +inclinePct.toFixed(1) + 0;
+}
+
 // --- Bounds ------------------------------------------------------------------
 
 export function isMachineSpeedKmh(value: number | null | undefined): value is number {
@@ -183,8 +192,7 @@ export function formatMachineIncline(
   options: MachineSettingsFormatOptions = {},
 ): string {
   const { locale = 'en', incline = (value: string) => `${value} incline` } = options;
-  // + 0 turns a negative zero into zero, so a flat belt never reads "-0%".
-  return incline(unitFormat(locale, 'percent', 1).format(+inclinePct.toFixed(1) + 0));
+  return incline(unitFormat(locale, 'percent', 1).format(roundInclinePct(inclinePct)));
 }
 
 // "level 6".
@@ -231,7 +239,7 @@ export function formatMachineSettings(
 // A speed typed in an optional field, in the user's unit, to stored km/h.
 // Null means the field was left empty, which is allowed; `undefined` means
 // the text is not a number above 0 with up to 2 decimals, or is over the
-// bound. `shownKmh`: see speedToKmh.
+// bound. "5." and ".5" read as 5 and 0.5. `shownKmh`: see speedToKmh.
 export function speedInputToKmh(
   input: string,
   unit: DistanceUnit = 'km',
@@ -239,7 +247,7 @@ export function speedInputToKmh(
 ): number | null | undefined {
   const trimmed = input.trim().replace(',', '.');
   if (trimmed === '') return null;
-  if (!/^\d{1,3}(\.\d{1,2})?$/.test(trimmed)) return undefined;
+  if (!/^(\d{1,3}(\.\d{0,2})?|\.\d{1,2})$/.test(trimmed)) return undefined;
   const kmh = speedToKmh(parseFloat(trimmed), unit, shownKmh);
   return isMachineSpeedKmh(kmh) ? kmh : undefined;
 }
@@ -251,7 +259,7 @@ export function inclineInputToPct(input: string): number | null | undefined {
   const trimmed = input.trim().replace(',', '.');
   if (trimmed === '') return null;
   if (!/^-?\d{1,2}(\.\d)?$/.test(trimmed)) return undefined;
-  const pct = parseFloat(trimmed) + 0;
+  const pct = roundInclinePct(parseFloat(trimmed));
   return isMachineInclinePct(pct) ? pct : undefined;
 }
 
@@ -306,7 +314,7 @@ export function machineSettingsToInputs(
       ? String(speedInUnit(settings.speedKmh, unit))
       : '',
     inclineInput: isMachineInclinePct(settings.inclinePct)
-      ? String(+settings.inclinePct.toFixed(1) + 0)
+      ? String(roundInclinePct(settings.inclinePct))
       : '',
     resistanceInput: isMachineResistanceLevel(settings.resistanceLevel)
       ? String(settings.resistanceLevel)

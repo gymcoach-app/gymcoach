@@ -32,12 +32,11 @@ import {
   targetHeartRateRange,
 } from '@/lib/cardio-target';
 import {
-  MACHINE_INCLINE_PCT_MAX,
-  MACHINE_INCLINE_PCT_MIN,
   MACHINE_RESISTANCE_MAX,
   MACHINE_RESISTANCE_MIN,
   MACHINE_SPEED_KMH_MAX,
 } from '@/lib/cardio-machine';
+import { machineInclinePctSchema } from '@/lib/schemas/cardio-machine';
 import { MAX_SUPERSET_GROUP, MIN_SUPERSET_GROUP } from '@/lib/supersets';
 import { sorenessSchema } from '@/lib/schemas/readiness';
 import {
@@ -560,12 +559,7 @@ const importSchema = z.object({
                       .max(MACHINE_SPEED_KMH_MAX)
                       .nullable()
                       .optional(),
-                    targetInclinePct: z
-                      .number()
-                      .min(MACHINE_INCLINE_PCT_MIN)
-                      .max(MACHINE_INCLINE_PCT_MAX)
-                      .nullable()
-                      .optional(),
+                    targetInclinePct: machineInclinePctSchema.nullable().optional(),
                     targetResistanceLevel: z
                       .number()
                       .int()
@@ -633,12 +627,7 @@ const importSchema = z.object({
               // v16 (issue #558, slice 3): machine settings of a cardio set,
               // under the bounds of the live route; absent in older backups.
               speedKmh: z.number().positive().max(MACHINE_SPEED_KMH_MAX).nullable().optional(),
-              inclinePct: z
-                .number()
-                .min(MACHINE_INCLINE_PCT_MIN)
-                .max(MACHINE_INCLINE_PCT_MAX)
-                .nullable()
-                .optional(),
+              inclinePct: machineInclinePctSchema.nullable().optional(),
               resistanceLevel: z
                 .number()
                 .int()

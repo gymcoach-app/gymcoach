@@ -1174,3 +1174,119 @@ describe('copying a workout - machine settings (issue #558)', () => {
     ]);
   });
 });
+
+// Review of #612: the incline is stored to one decimal by every writer, the
+// precision its fields show, so a stored value always reads back unchanged.
+describe('incline precision - one decimal at every input (issue #558)', () => {
+  it('rounds the incline of a programmed exercise on create and on update', async () => {
+    const { user, running, workout } = await seed('machine-precision-program@test.dev');
+    actAs(user.id);
+
+    const created = await post(workout.id, {
+      exerciseId: running.id,
+      ...placeholders,
+      targetDurationSec: 1200,
+      targetInclinePct: 2.25,
+    });
+    expect(created.status).toBe(201);
+    const body = await created.json();
+    expect(body.targetInclinePct).toBe(2.3);
+    expect((await stored(body.id)).targetInclinePct).toBe(2.3);
+
+    const updated = await put(body.id, {
+      exerciseId: running.id,
+      ...placeholders,
+      targetInclinePct: -1.44,
+    });
+    expect(updated.status).toBe(200);
+    expect((await stored(body.id)).targetInclinePct).toBe(-1.4);
+  });
+
+  it('rounds the incline of a logged set on create and on amend', async () => {
+    const { user, running } = await seed('machine-precision-set@test.dev');
+    const startedAt = new Date(Date.now() - 2 * 24 * 60 * MINUTE);
+    const session = await db.session.create({ data: { userId: user.id, startedAt } });
+    actAs(user.id);
+
+    const logged = await postSet(
+      jsonReq('POST', {
+        exerciseId: running.id,
+        setNumber: 1,
+        weight: 0,
+        reps: 1,
+        durationSec: 600,
+        inclinePct: 2.25,
+      }),
+      idParams(session.id),
+    );
+    expect(logged.status).toBe(201);
+    const set = await logged.json();
+    expect(set.inclinePct).toBe(2.3);
+    expect((await storedSet(set.id)).inclinePct).toBe(2.3);
+
+    await db.session.update({
+      where: { id: session.id },
+      data: { finishedAt: new Date(startedAt.getTime() + 60 * MINUTE) },
+    });
+    const amended = await patchSet(
+      jsonReq('PATCH', { amend: true, durationSec: 600, inclinePct: 7.77 }),
+      idParams(set.id),
+    );
+    expect(amended.status).toBe(200);
+    expect((await storedSet(set.id)).inclinePct).toBe(7.8);
+  });
+
+  it('rounds the inclines of an imported backup the same way', async () => {
+    const { user, running, workout } = await seed('machine-precision-backup@test.dev');
+    await db.programExercise.create({
+      data: {
+        workoutId: workout.id,
+        exerciseId: running.id,
+        order: 1,
+        ...placeholders,
+        targetDurationSec: 1200,
+        targetInclinePct: 2,
+      },
+    });
+    const startedAt = new Date('2026-12-01T08:00:00.000Z');
+    const session = await db.session.create({
+      data: {
+        userId: user.id,
+        workoutId: workout.id,
+        startedAt,
+        finishedAt: new Date(startedAt.getTime() + 60 * MINUTE),
+      },
+    });
+    await db.set.create({
+      data: {
+        sessionId: session.id,
+        exerciseId: running.id,
+        setNumber: 1,
+        weight: 0,
+        reps: 1,
+        durationSec: 1200,
+        inclinePct: 2,
+        completedAt: new Date(startedAt.getTime() + 20 * MINUTE),
+      },
+    });
+
+    actAs(user.id);
+    const dump = await (await getBackup()).json();
+    // A hand-edited file, or one written by another tool.
+    dump.programs[0].workouts[0].exercises[0].targetInclinePct = 2.25;
+    dump.sessions[0].sets[0].inclinePct = 3.14159;
+    const res = await postBackup(jsonReq('POST', { payload: dump, confirmReplace: true }));
+    expect(res.status).toBe(200);
+
+    const row = await db.programExercise.findFirstOrThrow({
+      where: { workout: { program: { userId: user.id } } },
+      select: { targetInclinePct: true },
+    });
+    expect(row.targetInclinePct).toBe(2.3);
+    const set = await db.set.findFirstOrThrow({
+      where: { session: { userId: user.id } },
+      select: { inclinePct: true },
+    });
+    expect(set.inclinePct).toBe(3.1);
+  });
+});

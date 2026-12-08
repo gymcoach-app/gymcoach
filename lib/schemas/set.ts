@@ -10,12 +10,11 @@ import {
 } from '@/lib/cardio';
 import { MAX_EXERCISE_BLOCK } from '@/lib/exercise-blocks';
 import {
-  MACHINE_INCLINE_PCT_MAX,
-  MACHINE_INCLINE_PCT_MIN,
   MACHINE_RESISTANCE_MAX,
   MACHINE_RESISTANCE_MIN,
   MACHINE_SPEED_KMH_MAX,
 } from '@/lib/cardio-machine';
+import { machineInclinePctSchema } from '@/lib/schemas/cardio-machine';
 
 export const setInputSchema = z.object({
   exerciseId: z.string().min(1),
@@ -52,13 +51,9 @@ export const setInputSchema = z.object({
   // machine was set to. Speed in km/h, incline in percent (negative for a
   // decline), resistance level. Cardio-only like the fields above. Not
   // coerced, so a JSON null stays null and never reads as an incline of 0.
+  // The incline is stored to one decimal (machineInclinePctSchema).
   speedKmh: z.number().positive().max(MACHINE_SPEED_KMH_MAX).nullable().optional(),
-  inclinePct: z
-    .number()
-    .min(MACHINE_INCLINE_PCT_MIN)
-    .max(MACHINE_INCLINE_PCT_MAX)
-    .nullable()
-    .optional(),
+  inclinePct: machineInclinePctSchema.nullable().optional(),
   resistanceLevel: z
     .number()
     .int()

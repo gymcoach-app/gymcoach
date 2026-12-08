@@ -20,6 +20,7 @@ import {
   machineSettingsToInputs,
   maxMachineSpeed,
   resistanceInputToLevel,
+  roundInclinePct,
   speedInUnit,
   speedInputToKmh,
   speedToKmh,
@@ -41,6 +42,7 @@ import {
   validateSetForCategory,
 } from '@/lib/schemas/set';
 import { buildPrintSheet } from '@/lib/print-sheet';
+import { machineInclinePctSchema } from '@/lib/schemas/cardio-machine';
 
 // Machine settings of a cardio exercise (issue #558, slice 3): speed, incline
 // and resistance level, as a target of a programmed exercise and as fields of
@@ -203,6 +205,15 @@ describe('typed fields', () => {
     expect(speedInputToKmh('9.75')).toBe(9.75);
     expect(speedInputToKmh('6', 'mi')).toBe(9.66);
     expect(speedInputToKmh('3.11', 'mi', [5])).toBe(5);
+  });
+
+  it('reads a speed with a leading or a trailing decimal point', () => {
+    expect(speedInputToKmh('5.')).toBe(5);
+    expect(speedInputToKmh('.5')).toBe(0.5);
+    expect(speedInputToKmh('0,5')).toBe(0.5);
+    expect(speedInputToKmh('.')).toBeUndefined();
+    expect(speedInputToKmh('.555')).toBeUndefined();
+    expect(speedInputToKmh('5..')).toBeUndefined();
   });
 
   it('reads an empty speed as no speed and anything else as invalid', () => {
@@ -636,5 +647,66 @@ describe('set schemas: machine settings', () => {
       false,
     );
     expect(setPatchSchema.safeParse({ durationSec: 1200, speedKmh: 250 }).success).toBe(false);
+  });
+});
+
+// Review of #612: the fields show an incline to one decimal, so it is stored
+// to one decimal by every writer. A stored value then always reads back as
+// the text of its field, and saving a row again never changes it.
+describe('incline precision: one decimal, at every input', () => {
+  it('rounds to one decimal and never returns a negative zero', () => {
+    expect(roundInclinePct(2.25)).toBe(2.3);
+    expect(roundInclinePct(2.24)).toBe(2.2);
+    expect(roundInclinePct(-1.55)).toBe(-1.6);
+    expect(roundInclinePct(2)).toBe(2);
+    expect(Object.is(roundInclinePct(-0.04), 0)).toBe(true);
+    expect(Object.is(roundInclinePct(-0), 0)).toBe(true);
+  });
+
+  it('is the rule of the shared schema, bounds checked on the value sent', () => {
+    expect(machineInclinePctSchema.parse(2.25)).toBe(2.3);
+    expect(machineInclinePctSchema.parse(1.5)).toBe(1.5);
+    expect(machineInclinePctSchema.parse(-15)).toBe(-15);
+    expect(machineInclinePctSchema.safeParse(40.04).success).toBe(false);
+    expect(machineInclinePctSchema.safeParse(-15.04).success).toBe(false);
+    expect(machineInclinePctSchema.safeParse(null).success).toBe(false);
+    expect(machineInclinePctSchema.safeParse('2').success).toBe(false);
+  });
+
+  const row = {
+    exerciseId: 'ex1',
+    targetSets: 1,
+    targetRepsMin: 1,
+    targetRepsMax: 1,
+    targetRIR: 0,
+    restSec: 60,
+    targetDurationSec: 1200,
+  };
+  const set = { exerciseId: 'ex1', setNumber: 1, weight: 0, reps: 1, durationSec: 1200 };
+
+  it('stores the target of a programmed exercise to one decimal', () => {
+    expect(
+      programExerciseInputSchema.parse({ ...row, targetInclinePct: 2.25 }).targetInclinePct,
+    ).toBe(2.3);
+    expect(
+      programExerciseInputSchema.parse({ ...row, targetInclinePct: null }).targetInclinePct,
+    ).toBeNull();
+    expect('targetInclinePct' in programExerciseInputSchema.parse(row)).toBe(false);
+  });
+
+  it('stores a logged set and its edit to one decimal', () => {
+    expect(setInputSchema.parse({ ...set, inclinePct: 2.25 }).inclinePct).toBe(2.3);
+    expect(setInputSchema.parse({ ...set, inclinePct: -0.04 }).inclinePct).toBe(0);
+    expect(cardioSetPatchSchema.parse({ durationSec: 600, inclinePct: 7.77 }).inclinePct).toBe(7.8);
+    expect(cardioSetPatchSchema.parse({ durationSec: 600, inclinePct: null }).inclinePct).toBeNull();
+    expect('inclinePct' in cardioSetPatchSchema.parse({ durationSec: 600 })).toBe(false);
+  });
+
+  it('reads a stored value back as the text it was typed with', () => {
+    for (let tenths = -150; tenths <= 400; tenths += 1) {
+      const typed = String(tenths / 10);
+      const stored = machineInclinePctSchema.parse(inclineInputToPct(typed));
+      expect(machineSettingsToInputs({ inclinePct: stored }).inclineInput).toBe(typed);
+    }
   });
 });
