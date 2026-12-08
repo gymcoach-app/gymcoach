@@ -1249,3 +1249,34 @@ Merged: **#594**, **#595**, **#597**, **#598**, **#599**, **#603**, **#604**, **
 **Trust the gate (lower risk):** #599 (test bounds only; the CI figures are on #593), #606
 (precache list and a runtime cache rule; check `next.config.js` only if you touch the PWA),
 the message catalogs (not checked by native speakers), the docs here.
+
+## 2026-12-08 - #609 to #613: Plan today, cardio machine settings, offline residuals
+
+Merged: **#609**, **#610**, **#612**, **#613**. In this PR: changelog fold, README, lessons
+L69 and L70, the `prRefs` correction in the previous autonomy-log entry.
+
+**Read first:**
+
+1. **#612 - schema, backup and an external request.** `gh pr diff 612`: the migration (six
+   nullable columns), `lib/cardio-machine.ts` (bounds and the km/h - mph round trip),
+   `PATCH /api/sets/[id]` (a setting the body does not name is left as it is, `null`
+   clears it), and the backup import in `app/api/backup/route.ts` (format 16; set settings
+   are kept when `durationSec` is present, not by exercise category, a nit two reviewers
+   raised). Your two authorizations are on the PR; check that "O aussi pour 612" is the
+   backup route you meant to clear.
+2. **#610 - a new AI route that writes rows.** `gh pr diff 610`: `app/api/coach/today/route.ts`
+   (10 a minute and 20 a day per user, gym ownership before the provider call),
+   `lib/today-workout.ts` (the gym rule enforced after validation; without a gym, names the
+   model invents are upserted into your catalog with no preview), the new
+   `TODAY_WORKOUT_SYSTEM_PROMPT` in `lib/prompts/program-system-prompt.ts`, and
+   `lib/program-generation.ts` (the "Generated sessions" program found by its English name,
+   an advisory lock keyed by `hashtext`). Follow-ups are in #611.
+3. **#609 - what the offline queue may send and delete.** `gh pr diff 609`: the claim
+   take-over in `lib/sync.ts` (15 minutes; a taken-over send has no idempotency key, so a
+   set can be recorded twice) and the Discard path of
+   `components/shared/unsent-sets-notice.tsx` (on a shared device one account can discard
+   another's legacy set after three refusals; the dialog says so). Follow-ups are on #496.
+
+**Trust the gate (lower risk):** #613 (one component's render path and one test's work
+size; its conclusions on `canary-live` are a decision for you, in its body), the message
+catalogs (not checked by native speakers), the docs and skill sentences here.
