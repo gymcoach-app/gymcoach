@@ -9,6 +9,12 @@ import {
 import { MAX_SUPERSET_GROUP, MIN_SUPERSET_GROUP } from '@/lib/supersets';
 import { MAX_DISTANCE_M, MAX_DURATION_SEC } from '@/lib/cardio';
 import { TARGET_HR_MAX, TARGET_HR_MIN, TARGET_RPE_MAX, TARGET_RPE_MIN } from '@/lib/cardio-target';
+import {
+  MACHINE_RESISTANCE_MAX,
+  MACHINE_RESISTANCE_MIN,
+  MACHINE_SPEED_KMH_MAX,
+} from '@/lib/cardio-machine';
+import { machineInclinePctSchema } from '@/lib/schemas/cardio-machine';
 
 export const programExerciseInputSchema = z
   .object({
@@ -55,6 +61,20 @@ export const programExerciseInputSchema = z
     targetRpe: z.number().int().min(TARGET_RPE_MIN).max(TARGET_RPE_MAX).nullable().optional(),
     targetHrMin: z.number().int().min(TARGET_HR_MIN).max(TARGET_HR_MAX).nullable().optional(),
     targetHrMax: z.number().int().min(TARGET_HR_MIN).max(TARGET_HR_MAX).nullable().optional(),
+    // Machine settings (issue #558, slice 3): the speed to set in km/h, the
+    // incline in percent (negative for a decline) and the resistance level.
+    // Same rules again: cardio only (checked by the routes), null clears,
+    // ABSENT leaves the stored value unchanged. Each one stands alone. The
+    // incline is stored to one decimal (machineInclinePctSchema).
+    targetSpeedKmh: z.number().positive().max(MACHINE_SPEED_KMH_MAX).nullable().optional(),
+    targetInclinePct: machineInclinePctSchema.nullable().optional(),
+    targetResistanceLevel: z
+      .number()
+      .int()
+      .min(MACHINE_RESISTANCE_MIN)
+      .max(MACHINE_RESISTANCE_MAX)
+      .nullable()
+      .optional(),
   })
   .refine((v) => v.targetRepsMax >= v.targetRepsMin, {
     message: 'Reps max must be >= reps min',
@@ -74,6 +94,18 @@ export const programExerciseInputSchema = z
         v.targetDurationSec === null
       ),
     { message: 'An intensity target needs a duration target', path: ['targetDurationSec'] },
+  )
+  // And for the machine settings: a speed, an incline or a resistance is set
+  // for the time the effort lasts.
+  .refine(
+    (v) =>
+      !(
+        (v.targetSpeedKmh != null ||
+          v.targetInclinePct != null ||
+          v.targetResistanceLevel != null) &&
+        v.targetDurationSec === null
+      ),
+    { message: 'A machine setting needs a duration target', path: ['targetDurationSec'] },
   )
   // A heart rate target is a range: both bounds sent or both absent, both
   // null or both numbers, the lower one first. So a stored row never holds

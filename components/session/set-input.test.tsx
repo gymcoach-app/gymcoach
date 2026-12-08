@@ -43,6 +43,9 @@ const pe: ProgramExercise & { exercise: Exercise } = {
   targetRpe: null,
   targetHrMin: null,
   targetHrMax: null,
+  targetSpeedKmh: null,
+  targetInclinePct: null,
+  targetResistanceLevel: null,
   exercise: exo,
 };
 
@@ -943,5 +946,185 @@ describe('SetInput distance unit (issue #582)', () => {
     await user.type(screen.getByLabelText(/distance/i), '622');
     expect(screen.getByText('Enter a distance between 0 and 621 mi.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /log the set/i })).toBeDisabled();
+  });
+});
+
+// Issue #558 (slice 3): the logger offers the machine settings of a cardio
+// exercise (speed, incline, resistance level), prefilled from the target.
+describe('SetInput machine settings (issue #558, slice 3)', () => {
+  type Existing = Parameters<typeof SetInput>[0]['existingSets'];
+  const SPEED = 'Speed (km/h)';
+  const INCLINE = 'Incline (%)';
+  const LEVEL = 'Level';
+
+  function renderMachine(
+    target: Partial<ProgramExercise> = {},
+    existingSets: Existing = [],
+    distanceUnit: 'km' | 'mi' = 'km',
+  ) {
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    render(
+      <DistanceUnitProvider unit={distanceUnit}>
+        <SetInput
+          programExercise={{ ...cardioPE, ...target }}
+          existingSets={existingSets}
+          lastPerformance={undefined}
+          readiness={null}
+          deloadActive={false}
+          unit="KG"
+          onSubmit={onSubmit}
+        />
+      </DistanceUnitProvider>,
+    );
+    return { onSubmit };
+  }
+
+  const log = () => screen.getByRole('button', { name: /log the set/i });
+
+  it('offers the three fields on a cardio exercise, empty without a target', async () => {
+    const user = userEvent.setup();
+    const { onSubmit } = renderMachine();
+    expect(screen.getByLabelText(SPEED)).toHaveValue('');
+    expect(screen.getByLabelText(INCLINE)).toHaveValue('');
+    expect(screen.getByLabelText(LEVEL)).toHaveValue('');
+
+    await user.type(screen.getByLabelText(/duration/i), '15');
+    await user.click(log());
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        durationSec: 900,
+        speedKmh: null,
+        inclinePct: null,
+        resistanceLevel: null,
+      }),
+    );
+  });
+
+  it('shows no machine field on a strength exercise', () => {
+    renderSetInput();
+    expect(screen.queryByLabelText(SPEED)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(INCLINE)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(LEVEL)).not.toBeInTheDocument();
+  });
+
+  it('starts from the target of the row and logs the settings with the set', async () => {
+    const user = userEvent.setup();
+    const { onSubmit } = renderMachine({
+      targetDurationSec: 1200,
+      targetSpeedKmh: 5,
+      targetInclinePct: 2,
+    });
+    expect(screen.getByLabelText(SPEED)).toHaveValue('5');
+    expect(screen.getByLabelText(INCLINE)).toHaveValue('2');
+    expect(screen.getByLabelText(LEVEL)).toHaveValue('');
+
+    await user.click(log());
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        weight: 0,
+        reps: 1,
+        durationSec: 1200,
+        speedKmh: 5,
+        inclinePct: 2,
+        resistanceLevel: null,
+      }),
+    );
+  });
+
+  it('logs what was typed over the target, a decline and a level included', async () => {
+    const user = userEvent.setup();
+    const { onSubmit } = renderMachine({
+      targetDurationSec: 900,
+      targetSpeedKmh: 5,
+      targetInclinePct: 2,
+    });
+    await user.clear(screen.getByLabelText(SPEED));
+    await user.type(screen.getByLabelText(SPEED), '6,5');
+    await user.clear(screen.getByLabelText(INCLINE));
+    await user.type(screen.getByLabelText(INCLINE), '-1.5');
+    await user.type(screen.getByLabelText(LEVEL), '8');
+    await user.click(log());
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({ speedKmh: 6.5, inclinePct: -1.5, resistanceLevel: 8 }),
+    );
+  });
+
+  it('logs no setting for a field emptied by the user', async () => {
+    const user = userEvent.setup();
+    const { onSubmit } = renderMachine({
+      targetDurationSec: 900,
+      targetResistanceLevel: 6,
+    });
+    expect(screen.getByLabelText(LEVEL)).toHaveValue('6');
+    await user.clear(screen.getByLabelText(LEVEL));
+    await user.click(log());
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ resistanceLevel: null }));
+  });
+
+  it('repeats the settings of the previous cardio set of the session', async () => {
+    const user = userEvent.setup();
+    const logged = [
+      {
+        setNumber: 1,
+        weight: 0,
+        reps: 1,
+        rir: null,
+        durationSec: 600,
+        distanceM: null,
+        speedKmh: 8,
+        inclinePct: 1,
+        resistanceLevel: null,
+        isWarmup: false,
+        isDropSet: false,
+      },
+    ] as unknown as Existing;
+    const { onSubmit } = renderMachine(
+      { targetDurationSec: 1200, targetSpeedKmh: 5, targetInclinePct: 2 },
+      logged,
+    );
+    expect(screen.getByLabelText(SPEED)).toHaveValue('8');
+    expect(screen.getByLabelText(INCLINE)).toHaveValue('1');
+    await user.click(log());
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({ durationSec: 600, speedKmh: 8, inclinePct: 1 }),
+    );
+  });
+
+  it('types the speed in mph for a miles user and stores km/h without drift', async () => {
+    const user = userEvent.setup();
+    const { onSubmit } = renderMachine({ targetDurationSec: 1200, targetSpeedKmh: 5 }, [], 'mi');
+    // 5 km/h reads 3.11 mph; logging it untouched stores 5, not 5.01.
+    const speed = screen.getByLabelText('Speed (mph)');
+    expect(speed).toHaveValue('3.11');
+    await user.click(log());
+    expect(onSubmit).toHaveBeenLastCalledWith(expect.objectContaining({ speedKmh: 5 }));
+
+    await user.clear(speed);
+    await user.type(speed, '6');
+    await user.click(log());
+    expect(onSubmit).toHaveBeenLastCalledWith(expect.objectContaining({ speedKmh: 9.66 }));
+  });
+
+  it.each([
+    ['a speed over the bound', SPEED, '101'],
+    ['a speed of zero', SPEED, '0'],
+    ['an incline over the bound', INCLINE, '41'],
+    ['a decline under the bound', INCLINE, '-16'],
+    ['a level of zero', LEVEL, '0'],
+    ['a level that is not whole', LEVEL, '6.5'],
+    ['text in a field', SPEED, 'fast'],
+  ])('refuses %s and does not log', async (_name, label, value) => {
+    const user = userEvent.setup();
+    const { onSubmit } = renderMachine({ targetDurationSec: 1200 });
+    await user.type(screen.getByLabelText(label), value);
+    expect(
+      screen.getByText(
+        'Speed up to 100 km/h, incline from -15 to 40 %, whole level from 1 to 100. Leave a field empty to skip it.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText(label)).toHaveAttribute('aria-invalid', 'true');
+    expect(log()).toBeDisabled();
+    await user.click(log());
+    expect(onSubmit).not.toHaveBeenCalled();
   });
 });

@@ -31,6 +31,12 @@ import {
   TARGET_RPE_MIN,
   targetHeartRateRange,
 } from '@/lib/cardio-target';
+import {
+  MACHINE_RESISTANCE_MAX,
+  MACHINE_RESISTANCE_MIN,
+  MACHINE_SPEED_KMH_MAX,
+} from '@/lib/cardio-machine';
+import { machineInclinePctSchema } from '@/lib/schemas/cardio-machine';
 import { MAX_SUPERSET_GROUP, MIN_SUPERSET_GROUP } from '@/lib/supersets';
 import { sorenessSchema } from '@/lib/schemas/readiness';
 import {
@@ -66,8 +72,11 @@ import {
 //   usesBodyweight, equipmentType, isFavorite.
 // - Program / Workout / ProgramExercise: all user content incl supersetGroup
 //   and the cardio target (v12, issue #558: targetDurationSec, targetDistanceM;
-//   v15, slice 2: targetRpe, targetHrMin, targetHrMax).
-// - Session / Set: all user content incl durationSec, distanceM, avgHr, block.
+//   v15, slice 2: targetRpe, targetHrMin, targetHrMax; v16, slice 3:
+//   targetSpeedKmh, targetInclinePct, targetResistanceLevel).
+// - Session / Set: all user content incl durationSec, distanceM, avgHr, block
+//   and the machine settings of a cardio set (v16, issue #558 slice 3:
+//   speedKmh, inclinePct, resistanceLevel).
 // - Session.freestyle and SessionExercise (v10, issue #388): the marker and
 //   the exercise list of a freestyle session, re-linked to the exercise by name.
 // - Session.avgHr / maxHr / hrTrack (v11, issue #562): the heart rate of an
@@ -86,7 +95,7 @@ import {
 // - Program.createdAt / Program.updatedAt and Exercise.createdAt (server-side
 //   bookkeeping with no user-facing meaning; reset to the import time).
 
-const VERSION = 15;
+const VERSION = 16;
 
 // Hard cap on the import body size, enforced while reading the stream (the
 // Content-Length header is attacker-controlled). Generous: a decade of daily
@@ -292,6 +301,10 @@ export async function GET() {
             targetRpe: pe.targetRpe,
             targetHrMin: pe.targetHrMin,
             targetHrMax: pe.targetHrMax,
+            // New in v16 (issue #558, slice 3): the machine settings of it.
+            targetSpeedKmh: pe.targetSpeedKmh,
+            targetInclinePct: pe.targetInclinePct,
+            targetResistanceLevel: pe.targetResistanceLevel,
           })),
         })),
       })),
@@ -341,6 +354,11 @@ export async function GET() {
           distanceM: set.distanceM,
           avgHr: set.avgHr,
           maxHr: set.maxHr,
+          // New in v16 (issue #558, slice 3): the machine settings a cardio
+          // set was logged with; absent from older backups.
+          speedKmh: set.speedKmh,
+          inclinePct: set.inclinePct,
+          resistanceLevel: set.resistanceLevel,
           // New in v13 (issue #576); absent from older backups.
           watchAvgHr: set.watchAvgHr,
           watchMaxHr: set.watchMaxHr,
@@ -533,6 +551,22 @@ const importSchema = z.object({
                       .max(TARGET_HR_MAX)
                       .nullable()
                       .optional(),
+                    // v16 (issue #558, slice 3); absent in older backups.
+                    // Same bounds as the live route's schema.
+                    targetSpeedKmh: z
+                      .number()
+                      .positive()
+                      .max(MACHINE_SPEED_KMH_MAX)
+                      .nullable()
+                      .optional(),
+                    targetInclinePct: machineInclinePctSchema.nullable().optional(),
+                    targetResistanceLevel: z
+                      .number()
+                      .int()
+                      .min(MACHINE_RESISTANCE_MIN)
+                      .max(MACHINE_RESISTANCE_MAX)
+                      .nullable()
+                      .optional(),
                   }),
                 )
                 .max(200),
@@ -590,6 +624,17 @@ const importSchema = z.object({
               distanceM: z.number().min(0).max(MAX_DISTANCE_M).nullable().optional(),
               avgHr: z.number().int().min(AVG_HR_MIN).max(AVG_HR_MAX).nullable().optional(),
               maxHr: z.number().int().min(MAX_HR_MIN).max(MAX_HR_MAX).nullable().optional(),
+              // v16 (issue #558, slice 3): machine settings of a cardio set,
+              // under the bounds of the live route; absent in older backups.
+              speedKmh: z.number().positive().max(MACHINE_SPEED_KMH_MAX).nullable().optional(),
+              inclinePct: machineInclinePctSchema.nullable().optional(),
+              resistanceLevel: z
+                .number()
+                .int()
+                .min(MACHINE_RESISTANCE_MIN)
+                .max(MACHINE_RESISTANCE_MAX)
+                .nullable()
+                .optional(),
               // v13 (issue #576): heart rate of the set read from the attached
               // watch recording; absent in older backups, read as NULL.
               watchAvgHr: z.number().int().min(AVG_HR_MIN).max(AVG_HR_MAX).nullable().optional(),
@@ -991,6 +1036,9 @@ export async function POST(req: Request) {
                   targetRpe: cardioTarget ? (pe.targetRpe ?? null) : null,
                   targetHrMin: hrRange?.min ?? null,
                   targetHrMax: hrRange?.max ?? null,
+                  targetSpeedKmh: cardioTarget ? (pe.targetSpeedKmh ?? null) : null,
+                  targetInclinePct: cardioTarget ? (pe.targetInclinePct ?? null) : null,
+                  targetResistanceLevel: cardioTarget ? (pe.targetResistanceLevel ?? null) : null,
                 },
               });
             }
@@ -1052,6 +1100,11 @@ export async function POST(req: Request) {
                 distanceM: set.distanceM ?? null,
                 avgHr: set.avgHr ?? null,
                 maxHr: set.maxHr ?? null,
+                // Machine settings (v16): only a cardio set (one with a
+                // duration) keeps them, the rule of the live route.
+                speedKmh: set.durationSec != null ? (set.speedKmh ?? null) : null,
+                inclinePct: set.durationSec != null ? (set.inclinePct ?? null) : null,
+                resistanceLevel: set.durationSec != null ? (set.resistanceLevel ?? null) : null,
                 watchAvgHr: set.watchAvgHr ?? null,
                 watchMaxHr: set.watchMaxHr ?? null,
                 notes: set.notes ?? null,

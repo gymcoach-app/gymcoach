@@ -55,6 +55,9 @@ export function toRunnerExercises(rows: FreestyleRow[]): RunnerExercise[] {
         targetRpe: null,
         targetHrMin: null,
         targetHrMax: null,
+        targetSpeedKmh: null,
+        targetInclinePct: null,
+        targetResistanceLevel: null,
       };
     });
 }

@@ -146,6 +146,11 @@ export const session = {
     duration: 'Durée (mm:ss)',
     durationExample: 'ex. 12:30 ou 12.30',
     cardioIntensity: 'Intensité cible : {target}',
+    machineSpeed: 'Vitesse ({unit})',
+    machineIncline: 'Pente (%)',
+    machineResistance: 'Niveau',
+    machineError:
+      'Vitesse de {maxSpeed} {unit} au maximum, pente de {minIncline} à {maxIncline} %, niveau entier de {minLevel} à {maxLevel}. Laissez un champ vide pour ne pas le renseigner.',
     durationError:
       'Format attendu : mm:ss (ex. 12:30 ou 12.30 au clavier numérique), h:mm:ss, ou minutes seules.',
     distance: 'Distance ({unit}, facultatif)',

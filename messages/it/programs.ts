@@ -128,6 +128,13 @@ export const programs = {
     cardioDurationError: 'Inserisci una durata in minuti, al massimo 1440.',
     cardioDistanceError: 'Inserisci una distanza fino a {max} {unit} oppure lascia il campo vuoto.',
     cardioNoTarget: 'Cardio - nessun obiettivo impostato',
+    cardioSpeed: 'Velocità ({unit}, facoltativa)',
+    cardioIncline: 'Pendenza (%, facoltativa)',
+    cardioResistance: 'Livello di resistenza (facoltativo)',
+    cardioSpeedError: 'Inserisci una velocità fino a {max} {unit}, oppure lascia il campo vuoto.',
+    cardioInclineError: 'Inserisci una pendenza da {min} a {max} %, oppure lascia il campo vuoto.',
+    cardioResistanceError:
+      'Inserisci un livello intero da {min} a {max}, oppure lascia il campo vuoto.',
     cardioRpe: 'RPE obiettivo (1-10, facoltativo)',
     cardioRpeHint: '1 è molto facile, 10 è lo sforzo massimo.',
     cardioHrMin: 'Frequenza cardiaca da (bpm, facoltativa)',

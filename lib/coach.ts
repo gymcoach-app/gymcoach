@@ -296,6 +296,12 @@ interface ProgramSummary {
       targetRpe?: number;
       targetHrMinBpm?: number;
       targetHrMaxBpm?: number;
+      // Machine settings of that target (slice 3): the speed to set in km/h,
+      // the incline in percent (negative for a decline) and the resistance
+      // level of the console, each present only when planned.
+      targetSpeedKmh?: number;
+      targetInclinePct?: number;
+      targetResistanceLevel?: number;
     }>;
   }>;
 }

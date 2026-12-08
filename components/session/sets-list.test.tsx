@@ -5,6 +5,7 @@ import type { Exercise, ProgramExercise } from '@/lib/prisma-client';
 import type { PendingSet } from '@/lib/indexeddb';
 import { SetsList } from './sets-list';
 import { EffortScaleProvider } from '@/components/shared/effort-scale-provider';
+import { DistanceUnitProvider } from '@/components/shared/distance-unit-provider';
 
 const exo: Exercise = {
   id: 'e1',
@@ -41,6 +42,9 @@ const pe: ProgramExercise & { exercise: Exercise } = {
   targetRpe: null,
   targetHrMin: null,
   targetHrMax: null,
+  targetSpeedKmh: null,
+  targetInclinePct: null,
+  targetResistanceLevel: null,
   exercise: exo,
 };
 
@@ -113,5 +117,58 @@ describe('SetsList effort scale (issue #390)', () => {
     );
     expect(screen.getByText(/× 5 · RPE 8/)).toBeInTheDocument();
     expect(screen.queryByText(/RIR/)).not.toBeInTheDocument();
+  });
+});
+
+// Issue #558 (slice 3): a logged cardio set reads with what the machine was
+// set to, after its duration and distance.
+describe('SetsList machine settings (issue #558, slice 3)', () => {
+  const treadmill = pendingSet({
+    localId: 'c1',
+    weight: 0,
+    reps: 1,
+    durationSec: 1200,
+    distanceM: null,
+    speedKmh: 5,
+    inclinePct: 2,
+    resistanceLevel: null,
+  });
+
+  it('shows the speed and the incline of a cardio set', () => {
+    render(
+      <SetsList
+        programExercise={pe}
+        sets={[treadmill]}
+        isInputActive={false}
+        onDeleteSet={() => {}}
+      />,
+    );
+    expect(screen.getByText('20:00 · 5 km/h · 2% incline')).toBeInTheDocument();
+  });
+
+  it('shows the resistance level, and the speed in mph for a miles user', () => {
+    render(
+      <DistanceUnitProvider unit="mi">
+        <SetsList
+          programExercise={pe}
+          sets={[{ ...treadmill, distanceM: 1609.34, inclinePct: null, resistanceLevel: 6 }]}
+          isInputActive={false}
+          onDeleteSet={() => {}}
+        />
+      </DistanceUnitProvider>,
+    );
+    expect(screen.getByText('20:00 · 1 mi · 3.11 mph · level 6')).toBeInTheDocument();
+  });
+
+  it('leaves a cardio set without settings as it read before', () => {
+    render(
+      <SetsList
+        programExercise={pe}
+        sets={[{ ...treadmill, distanceM: 2500, speedKmh: null, inclinePct: null }]}
+        isInputActive={false}
+        onDeleteSet={() => {}}
+      />,
+    );
+    expect(screen.getByText('20:00 · 2.5 km')).toBeInTheDocument();
   });
 });

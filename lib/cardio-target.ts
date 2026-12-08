@@ -10,6 +10,16 @@ import {
   metersPerDistanceUnit,
   type DistanceUnit,
 } from '@/lib/cardio';
+import {
+  isMachineInclinePct,
+  isMachineResistanceLevel,
+  isMachineSpeedKmh,
+  machineSettingsParts,
+  machineSettingsToInputs,
+  type MachineSettings,
+  type MachineSettingsFormatOptions,
+  type MachineSettingsInputs,
+} from '@/lib/cardio-machine';
 
 // ============================================================
 // Cardio target of a programmed exercise (issue #558, slice 1)
@@ -36,6 +46,12 @@ import {
 // which has no meaning for a continuous effort, so it reads "RPE 6" whatever
 // the user's effort scale. The app has no heart rate zones and no maximum
 // heart rate on the profile, so the heart rate target is a plain range.
+//
+// Machine settings (issue #558, slice 3): a cardio row may also carry what to
+// set the machine to, a speed (targetSpeedKmh), an incline in percent
+// (targetInclinePct) and a resistance level (targetResistanceLevel), each
+// optional and only next to a duration. Bounds, units and text live in
+// lib/cardio-machine, shared with the same settings of a logged set.
 
 // Bounds of the intensity targets, shared by the Zod schemas, the backup
 // import and the editor. The heart rate window is the one of a logged
@@ -51,6 +67,19 @@ export interface CardioTargetFields {
   targetRpe?: number | null;
   targetHrMin?: number | null;
   targetHrMax?: number | null;
+  targetSpeedKmh?: number | null;
+  targetInclinePct?: number | null;
+  targetResistanceLevel?: number | null;
+}
+
+// The machine settings of a row under the neutral names lib/cardio-machine
+// works with.
+export function machineTargetSettings(target: CardioTargetFields): MachineSettings {
+  return {
+    speedKmh: target.targetSpeedKmh,
+    inclinePct: target.targetInclinePct,
+    resistanceLevel: target.targetResistanceLevel,
+  };
 }
 
 // True when the exercise is prescribed and logged as cardio: the same test
@@ -64,10 +93,10 @@ export function hasCardioTarget(target: CardioTargetFields): boolean {
   return target.targetDurationSec != null && target.targetDurationSec > 0;
 }
 
-export interface CardioTargetFormatOptions {
+export interface CardioTargetFormatOptions extends MachineSettingsFormatOptions {
   /** BCP 47 locale of the reader. Default "en". */
   locale?: string;
-  /** Unit the distance is shown in. Default: kilometers. */
+  /** Unit the distance (and the machine speed) is shown in. Default: kilometers. */
   distanceUnit?: DistanceUnit;
   /**
    * Writes a heart rate value or range with its unit in the reader's language
@@ -203,9 +232,21 @@ export function formatCardioIntensity(
   return parts.length > 0 ? parts.join(' · ') : null;
 }
 
+// The machine settings of a cardio target on one line: "5 km/h · 2% incline"
+// or "level 6". Null when the row has no duration target or no setting.
+export function formatCardioMachineTarget(
+  target: CardioTargetFields,
+  options: CardioTargetFormatOptions = {},
+): string | null {
+  if (!hasCardioTarget(target)) return null;
+  const parts = machineSettingsParts(machineTargetSettings(target), options);
+  return parts.length > 0 ? parts.join(' · ') : null;
+}
+
 // One-line prescription of a cardio row: "20 min", "20 min · 5 km" when a
-// distance is set, then the intensity when one is set ("20 min · RPE 6 ·
-// 140-150 bpm"). Null when the row has no target (rows created before the
+// distance is set, then the machine settings and the intensity when set
+// ("20 min · 5 km/h · 2% incline · RPE 5", "15 min · level 6",
+// "20 min · RPE 6 · 140-150 bpm"). Null when the row has no target (rows created before the
 // columns existed, or by a writer that does not set them): the caller then
 // shows a neutral cardio label, never the strength line.
 export function formatCardioTarget(
@@ -216,6 +257,8 @@ export function formatCardioTarget(
   if (duration == null) return null;
   const parts = [duration];
   if (distance != null) parts.push(distance);
+  const machine = formatCardioMachineTarget(target, options);
+  if (machine != null) parts.push(machine);
   const intensity = options.intensity === false ? null : formatCardioIntensity(target, options);
   if (intensity != null) parts.push(intensity);
   return parts.join(' · ');
@@ -332,6 +375,19 @@ export function cardioTargetLoggerInputs(
   };
 }
 
+// The same for the machine settings of the target (slice 3): the text the
+// logger's speed, incline and resistance fields start from, the speed in the
+// user's unit. Empty strings without a target or for a setting not planned.
+export function cardioTargetMachineInputs(
+  target: CardioTargetFields,
+  distanceUnit: DistanceUnit = 'km',
+): MachineSettingsInputs {
+  return machineSettingsToInputs(
+    hasCardioTarget(target) ? machineTargetSettings(target) : {},
+    distanceUnit,
+  );
+}
+
 // --- Coach payload -----------------------------------------------------------
 
 // The cardio target as the coach reads it: minutes and kilometers as plain
@@ -341,6 +397,9 @@ export function cardioTargetLoggerInputs(
 //
 // Intensity (slice 2): targetRpe (1 to 10) and the heart rate range as
 // targetHrMinBpm / targetHrMaxBpm, both or neither.
+//
+// Machine settings (slice 3): targetSpeedKmh, targetInclinePct and
+// targetResistanceLevel, the unit or the nature of each in its key.
 export function coachCardioTarget(
   exercise: { category: ExerciseCategory },
   target: CardioTargetFields,
@@ -350,6 +409,9 @@ export function coachCardioTarget(
   targetRpe?: number;
   targetHrMinBpm?: number;
   targetHrMaxBpm?: number;
+  targetSpeedKmh?: number;
+  targetInclinePct?: number;
+  targetResistanceLevel?: number;
 } {
   if (!isCardioExercise(exercise) || !hasCardioTarget(target)) return {};
   const range = targetHeartRateRange(target);
@@ -360,5 +422,14 @@ export function coachCardioTarget(
       : {}),
     ...(isTargetRpe(target.targetRpe) ? { targetRpe: target.targetRpe } : {}),
     ...(range ? { targetHrMinBpm: range.min, targetHrMaxBpm: range.max } : {}),
+    ...(isMachineSpeedKmh(target.targetSpeedKmh)
+      ? { targetSpeedKmh: +target.targetSpeedKmh.toFixed(2) }
+      : {}),
+    ...(isMachineInclinePct(target.targetInclinePct)
+      ? { targetInclinePct: +target.targetInclinePct.toFixed(1) }
+      : {}),
+    ...(isMachineResistanceLevel(target.targetResistanceLevel)
+      ? { targetResistanceLevel: target.targetResistanceLevel }
+      : {}),
   };
 }

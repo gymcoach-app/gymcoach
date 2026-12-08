@@ -9,6 +9,12 @@ import {
   MAX_HR_MIN,
 } from '@/lib/cardio';
 import { MAX_EXERCISE_BLOCK } from '@/lib/exercise-blocks';
+import {
+  MACHINE_RESISTANCE_MAX,
+  MACHINE_RESISTANCE_MIN,
+  MACHINE_SPEED_KMH_MAX,
+} from '@/lib/cardio-machine';
+import { machineInclinePctSchema } from '@/lib/schemas/cardio-machine';
 
 export const setInputSchema = z.object({
   exerciseId: z.string().min(1),
@@ -41,6 +47,20 @@ export const setInputSchema = z.object({
     .union([z.coerce.number().int().min(MAX_HR_MIN).max(MAX_HR_MAX), z.null()])
     .optional()
     .nullable(),
+  // Machine settings (issue #558, slice 3): what the console of the cardio
+  // machine was set to. Speed in km/h, incline in percent (negative for a
+  // decline), resistance level. Cardio-only like the fields above. Not
+  // coerced, so a JSON null stays null and never reads as an incline of 0.
+  // The incline is stored to one decimal (machineInclinePctSchema).
+  speedKmh: z.number().positive().max(MACHINE_SPEED_KMH_MAX).nullable().optional(),
+  inclinePct: machineInclinePctSchema.nullable().optional(),
+  resistanceLevel: z
+    .number()
+    .int()
+    .min(MACHINE_RESISTANCE_MIN)
+    .max(MACHINE_RESISTANCE_MAX)
+    .nullable()
+    .optional(),
   notes: z.string().trim().max(500).optional().nullable(),
   isWarmup: z.boolean().optional().default(false),
   isDropSet: z.boolean().optional().default(false),
@@ -80,9 +100,19 @@ export const strengthSetPatchSchema = setUpdateSchema.extend({
 });
 
 // PATCH /api/sets/[id] on a cardio set of a finished session: the fields a
-// cardio set is logged with, under the bounds of setInputSchema.
+// cardio set is logged with, under the bounds of setInputSchema. The machine
+// settings (slice 3) are the exception to "absent clears": absent leaves the
+// stored value as it is and null clears it, so a client that does not know
+// them never wipes them.
 export const cardioSetPatchSchema = setInputSchema
-  .pick({ distanceM: true, avgHr: true, maxHr: true })
+  .pick({
+    distanceM: true,
+    avgHr: true,
+    maxHr: true,
+    speedKmh: true,
+    inclinePct: true,
+    resistanceLevel: true,
+  })
   .extend({
     durationSec: z.coerce.number().int().min(1).max(MAX_DURATION_SEC),
     isWarmup: z.boolean().optional(),
@@ -100,7 +130,8 @@ export type SetPatchInput = z.infer<typeof setPatchSchema>;
 // cardio set requires a duration. Returns an error message or null when valid.
 export function validateSetForCategory(
   category: ExerciseCategory,
-  data: Pick<SetInput, 'durationSec' | 'distanceM' | 'avgHr' | 'maxHr'>,
+  data: Pick<SetInput, 'durationSec' | 'distanceM' | 'avgHr' | 'maxHr'> &
+    Partial<Pick<SetInput, 'speedKmh' | 'inclinePct' | 'resistanceLevel'>>,
 ): string | null {
   if (category === 'CARDIO') {
     if (data.durationSec == null) {
@@ -115,6 +146,9 @@ export function validateSetForCategory(
     data.maxHr != null
   ) {
     return 'Duration, distance and heart rate are only valid on cardio exercises.';
+  }
+  if (data.speedKmh != null || data.inclinePct != null || data.resistanceLevel != null) {
+    return 'Speed, incline and resistance level are only valid on cardio exercises.';
   }
   return null;
 }

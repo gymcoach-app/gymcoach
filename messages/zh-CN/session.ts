@@ -134,6 +134,11 @@ export const session = {
     duration: '时长（分:秒）',
     durationExample: '例如：12:30 或 12.30',
     cardioIntensity: '目标强度：{target}',
+    machineSpeed: '速度（{unit}）',
+    machineIncline: '坡度（%）',
+    machineResistance: '档位',
+    machineError:
+      '速度不超过 {maxSpeed} {unit}，坡度在 {minIncline} 到 {maxIncline} % 之间，档位为 {minLevel} 到 {maxLevel} 的整数。不需要的项目可留空。',
     durationError:
       '支持的格式：分:秒（如 12:30，数字键盘也可输入 12.30）、时:分:秒，或直接输入分钟数。',
     distance: '距离（{unit}，选填）',

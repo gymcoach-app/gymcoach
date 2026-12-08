@@ -140,6 +140,8 @@ export function ProgramExerciseRow({
         locale,
         distanceUnit,
         bpm: (value) => common('units.bpm', { value }),
+        incline: (value) => common('units.incline', { value }),
+        level: (value) => common('units.level', { value }),
       })
     : null;
 

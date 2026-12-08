@@ -106,6 +106,9 @@ export default async function ProgramPrintPage(props: Props) {
               distanceUnit: cardioDistanceUnit(user),
               // Heart rate target of a cardio row (issue #558, slice 2).
               bpm: (value) => common('units.bpm', { value }),
+              // Machine settings of a cardio row (issue #558, slice 3).
+              incline: (value) => common('units.incline', { value }),
+              level: (value) => common('units.level', { value }),
             }}
             breakAfter={index < workouts.length - 1}
           />

@@ -97,6 +97,11 @@ export async function PATCH(req: Request, props: Params) {
           distanceM: data.distanceM ?? null,
           avgHr: data.avgHr ?? null,
           maxHr: data.maxHr ?? null,
+          // Machine settings (issue #558, slice 3): absent leaves the stored
+          // value, null clears it (cardioSetPatchSchema).
+          speedKmh: data.speedKmh,
+          inclinePct: data.inclinePct,
+          resistanceLevel: data.resistanceLevel,
           ...(data.isWarmup !== undefined ? { isWarmup: data.isWarmup } : {}),
         },
       });

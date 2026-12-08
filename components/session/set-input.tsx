@@ -28,11 +28,24 @@ import {
 } from '@/lib/cardio';
 import {
   cardioTargetLoggerInputs,
+  cardioTargetMachineInputs,
   distanceMToInput,
   distanceUnitLabel,
   formatCardioIntensity,
   maxTargetDistance,
 } from '@/lib/cardio-target';
+import {
+  EMPTY_MACHINE_INPUTS,
+  MACHINE_INCLINE_PCT_MAX,
+  MACHINE_INCLINE_PCT_MIN,
+  MACHINE_RESISTANCE_MAX,
+  MACHINE_RESISTANCE_MIN,
+  machineInputsToSettings,
+  machineSettingsToInputs,
+  maxMachineSpeed,
+  speedUnitLabel,
+  type MachineSettingsInputs,
+} from '@/lib/cardio-machine';
 import { useDistanceUnit } from '@/components/shared/distance-unit-provider';
 import { parseSetShorthand, rpeToRir } from '@/lib/set-shorthand';
 import type { SetParseResult } from '@/lib/schemas/set-parse';
@@ -68,6 +81,11 @@ interface Props {
     rir: number | null;
     durationSec: number | null;
     distanceM: number | null;
+    // Machine settings of a cardio set (issue #558, slice 3), null when the
+    // field was left empty and on a strength set.
+    speedKmh: number | null;
+    inclinePct: number | null;
+    resistanceLevel: number | null;
     isWarmup: boolean;
     isDropSet: boolean;
     notes: string | null;
@@ -75,7 +93,7 @@ interface Props {
   }) => Promise<void>;
 }
 
-interface FormState {
+interface FormState extends MachineSettingsInputs {
   weight: number;
   reps: number;
   rir: number | null;
@@ -84,6 +102,9 @@ interface FormState {
   // (issue #582). Empty on strength exercises.
   durationInput: string;
   distanceInput: string;
+  // The machine settings (issue #558, slice 3) come from MachineSettingsInputs:
+  // speed in the user's unit, incline in percent, resistance level, raw
+  // strings like the two above and all optional.
   isWarmup: boolean;
   isDropSet: boolean;
   notes: string;
@@ -320,7 +341,16 @@ export function SetInput({
       distanceValue < 0 ||
       (distanceM != null && distanceM > MAX_DISTANCE_M));
   const distanceUnitText = distanceUnitLabel(distanceUnit, locale);
-  const cardioInvalid = isCardio && (durationSec === null || distanceInvalid);
+  // Machine settings (issue #558, slice 3): three optional fields. A speed
+  // still showing the value it was filled from (the previous set, the row's
+  // target) keeps that stored km/h, like the distance above.
+  const machine = machineInputsToSettings(form, distanceUnit, [
+    ...existingSets.map((s) => s.speedKmh),
+    programExercise.targetSpeedKmh,
+  ]);
+  const machineInvalid = isCardio && machine === undefined;
+  const speedUnitText = speedUnitLabel(distanceUnit, locale);
+  const cardioInvalid = isCardio && (durationSec === null || distanceInvalid || machineInvalid);
   // Intensity of the row's cardio target (issue #558, slice 2): the RPE and
   // the heart rate range to hold, shown next to the inputs. The logger has no
   // field for either, so they are a reminder, not a prefill.
@@ -341,6 +371,9 @@ export function SetInput({
             rir: null,
             durationSec: durationSec!,
             distanceM,
+            speedKmh: machine?.speedKmh ?? null,
+            inclinePct: machine?.inclinePct ?? null,
+            resistanceLevel: machine?.resistanceLevel ?? null,
             isWarmup: false,
             isDropSet: false,
             notes: form.notes.trim() || null,
@@ -351,6 +384,9 @@ export function SetInput({
             rir: form.rir,
             durationSec: null,
             distanceM: null,
+            speedKmh: null,
+            inclinePct: null,
+            resistanceLevel: null,
             isWarmup: form.isWarmup,
             isDropSet: form.isDropSet,
             notes: form.notes.trim() || null,
@@ -504,6 +540,81 @@ export function SetInput({
                   {t('distanceError', {
                     max: String(maxTargetDistance(distanceUnit)),
                     unit: distanceUnitText,
+                  })}
+                </p>
+              )}
+            </div>
+
+            {/* Machine settings (optional): speed, incline, resistance level */}
+            <div className="space-y-1">
+              <div className="grid grid-cols-3 gap-2">
+                <div className="space-y-1">
+                  <Label
+                    htmlFor="cardio-speed"
+                    className="text-xs uppercase tracking-wide text-muted-foreground"
+                  >
+                    {t('machineSpeed', { unit: speedUnitText })}
+                  </Label>
+                  <Input
+                    id="cardio-speed"
+                    type="text"
+                    inputMode="decimal"
+                    autoComplete="off"
+                    value={form.speedInput}
+                    onChange={(e) => setForm((f) => ({ ...f, speedInput: e.target.value }))}
+                    aria-invalid={machineInvalid}
+                    aria-describedby={machineInvalid ? 'cardio-machine-error' : undefined}
+                    className="h-11 text-center text-lg font-semibold"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label
+                    htmlFor="cardio-incline"
+                    className="text-xs uppercase tracking-wide text-muted-foreground"
+                  >
+                    {t('machineIncline')}
+                  </Label>
+                  <Input
+                    id="cardio-incline"
+                    type="text"
+                    inputMode="text"
+                    autoComplete="off"
+                    value={form.inclineInput}
+                    onChange={(e) => setForm((f) => ({ ...f, inclineInput: e.target.value }))}
+                    aria-invalid={machineInvalid}
+                    aria-describedby={machineInvalid ? 'cardio-machine-error' : undefined}
+                    className="h-11 text-center text-lg font-semibold"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label
+                    htmlFor="cardio-resistance"
+                    className="text-xs uppercase tracking-wide text-muted-foreground"
+                  >
+                    {t('machineResistance')}
+                  </Label>
+                  <Input
+                    id="cardio-resistance"
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    value={form.resistanceInput}
+                    onChange={(e) => setForm((f) => ({ ...f, resistanceInput: e.target.value }))}
+                    aria-invalid={machineInvalid}
+                    aria-describedby={machineInvalid ? 'cardio-machine-error' : undefined}
+                    className="h-11 text-center text-lg font-semibold"
+                  />
+                </div>
+              </div>
+              {machineInvalid && (
+                <p id="cardio-machine-error" className="text-xs text-muted-foreground">
+                  {t('machineError', {
+                    maxSpeed: String(maxMachineSpeed(distanceUnit)),
+                    unit: speedUnitText,
+                    minIncline: String(MACHINE_INCLINE_PCT_MIN),
+                    maxIncline: String(MACHINE_INCLINE_PCT_MAX),
+                    minLevel: String(MACHINE_RESISTANCE_MIN),
+                    maxLevel: String(MACHINE_RESISTANCE_MAX),
                   })}
                 </p>
               )}
@@ -725,10 +836,14 @@ function computeInitial(
   // last cardio set of this session, otherwise from the workout row's cardio
   // target (issue #558) the way strength inputs start from their targets,
   // otherwise leave the inputs empty. The weight/reps machinery below is
-  // strength-only.
+  // strength-only. The machine settings (slice 3) follow the same order: the
+  // last cardio set of the session, else the row's target, else empty.
   if (pe.exercise.category === 'CARDIO') {
     const lastCardio = existingSets.filter((s) => s.durationSec != null).at(-1);
     const fromTarget = cardioTargetLoggerInputs(pe, distanceUnit);
+    const machineInputs = lastCardio
+      ? machineSettingsToInputs(lastCardio, distanceUnit)
+      : cardioTargetMachineInputs(pe, distanceUnit);
     return {
       weight: 0,
       reps: 1,
@@ -740,6 +855,7 @@ function computeInitial(
       distanceInput: lastCardio
         ? distanceMToInput(lastCardio.distanceM, distanceUnit)
         : fromTarget.distanceInput,
+      ...machineInputs,
       isWarmup: false,
       isDropSet: false,
       notes: '',
@@ -756,6 +872,7 @@ function computeInitial(
       rir: recommendation?.rir ?? lastInSession.rir,
       durationInput: '',
       distanceInput: '',
+      ...EMPTY_MACHINE_INPUTS,
       isWarmup: false,
       isDropSet: false,
       notes: '',
@@ -790,6 +907,7 @@ function computeInitial(
       rir: pe.targetRIR,
       durationInput: '',
       distanceInput: '',
+      ...EMPTY_MACHINE_INPUTS,
       isWarmup: false,
       isDropSet: false,
       notes: '',
@@ -815,6 +933,7 @@ function computeInitial(
       rir: pe.targetRIR,
       durationInput: '',
       distanceInput: '',
+      ...EMPTY_MACHINE_INPUTS,
       isWarmup: false,
       isDropSet: false,
       notes: '',
@@ -828,6 +947,7 @@ function computeInitial(
     rir: pe.targetRIR,
     durationInput: '',
     distanceInput: '',
+    ...EMPTY_MACHINE_INPUTS,
     isWarmup: false,
     isDropSet: false,
     notes: '',

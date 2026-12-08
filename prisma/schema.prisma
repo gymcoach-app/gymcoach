@@ -307,6 +307,15 @@ model ProgramExercise {
   targetRpe          Int?
   targetHrMin        Int?
   targetHrMax        Int?
+  // Machine settings of the cardio target (issue #558, slice 3, additive):
+  // the speed to set in km/h (above 0, up to 100; typed and shown in mph for a
+  // miles user, lib/cardio-machine), the incline in percent (-15 to 40,
+  // negative for a decline, stored to one decimal) and the resistance level
+  // of the console (1 to 100), each optional, enforced by the Zod schemas of
+  // every writer. Only set next to targetDurationSec; NULL everywhere else.
+  targetSpeedKmh        Float?
+  targetInclinePct      Float?
+  targetResistanceLevel Int?
 }
 
 enum SetAutoregulationMode {
@@ -466,6 +475,16 @@ model Set {
   // file import carries over manual logging. 40..250 when present (enforced
   // by every writer), NULL on strength sets and on cardio logged without it.
   avgHr                          Int?
+  // Machine settings of a cardio set (issue #558, slice 3, additive): what
+  // the console was set to. Speed in km/h (above 0, up to 100), incline in
+  // percent (-15 to 40, negative for a decline, one decimal), resistance level (1 to 100),
+  // each optional and enforced by every writer (lib/cardio-machine). NULL on
+  // strength sets, on cardio logged without them and on every row written
+  // before the columns existed. speedKmh is the setting the user typed, not
+  // the average derived from durationSec and distanceM.
+  speedKmh                       Float?
+  inclinePct                     Float?
+  resistanceLevel                Int?
   // Maximum (peak) heart rate in bpm (issue #203, additive): the companion HR
   // metric watches record, carried in the same TCX exports. 40..250 when
   // present (enforced by every writer), NULL on strength sets and on cardio

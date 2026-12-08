@@ -53,6 +53,17 @@ export async function POST(req: Request, props: Params) {
     if (hasIntensityInput && data.targetDurationSec == null) {
       throw new ApiError(400, 'An RPE or heart rate target needs a duration target.');
     }
+    // Machine settings (slice 3): speed, incline, resistance level. Same rules.
+    const hasMachineInput =
+      data.targetSpeedKmh != null ||
+      data.targetInclinePct != null ||
+      data.targetResistanceLevel != null;
+    if (hasMachineInput && !isCardioExercise(exercise)) {
+      throw new ApiError(400, 'Only a cardio exercise takes a speed, incline or resistance target.');
+    }
+    if (hasMachineInput && data.targetDurationSec == null) {
+      throw new ApiError(400, 'A speed, incline or resistance target needs a duration target.');
+    }
 
     // Refuse an exercise the workout already contains (issue #379). The
     // in-session menu and the program editor hide exercises already in the
@@ -99,6 +110,9 @@ export async function POST(req: Request, props: Params) {
         targetRpe: data.targetRpe ?? null,
         targetHrMin: data.targetHrMin ?? null,
         targetHrMax: data.targetHrMax ?? null,
+        targetSpeedKmh: data.targetSpeedKmh ?? null,
+        targetInclinePct: data.targetInclinePct ?? null,
+        targetResistanceLevel: data.targetResistanceLevel ?? null,
       },
       include: { exercise: true },
     });

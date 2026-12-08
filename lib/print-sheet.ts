@@ -40,6 +40,10 @@ export interface PrintSheetExerciseInput extends SupersetItem {
   targetRpe?: number | null;
   targetHrMin?: number | null;
   targetHrMax?: number | null;
+  // Machine settings of the cardio target (slice 3), printed in the plan.
+  targetSpeedKmh?: number | null;
+  targetInclinePct?: number | null;
+  targetResistanceLevel?: number | null;
 }
 
 export interface PrintSheetCell {
@@ -67,8 +71,8 @@ export interface PrintSheetRow {
   /** True for a CARDIO exercise: its plan is not sets, reps and effort. */
   cardio: boolean;
   /**
-   * "20 min", "20 min · 5 km" or "20 min · RPE 6 · 140-150 bpm" for a cardio
-   * row with a target, else null.
+   * "20 min", "20 min · 5 km", "20 min · 5 km/h · 2% incline · RPE 5" or
+   * "15 min · level 6" for a cardio row with a target, else null.
    */
   cardioTarget: string | null;
   /**

@@ -126,6 +126,13 @@ export const programs = {
     cardioDurationError: 'Dakika cinsinden bir süre girin, en fazla 1440.',
     cardioDistanceError: 'En fazla {max} {unit} olan bir mesafe girin veya alanı boş bırakın.',
     cardioNoTarget: 'Kardiyo - hedef belirlenmedi',
+    cardioSpeed: 'Hız ({unit}, isteğe bağlı)',
+    cardioIncline: 'Eğim (%, isteğe bağlı)',
+    cardioResistance: 'Direnç seviyesi (isteğe bağlı)',
+    cardioSpeedError: 'En fazla {max} {unit} bir hız girin veya alanı boş bırakın.',
+    cardioInclineError: '%{min} ile %{max} arasında bir eğim girin veya alanı boş bırakın.',
+    cardioResistanceError:
+      '{min} ile {max} arasında tam sayı bir seviye girin veya alanı boş bırakın.',
     cardioRpe: 'Hedef RPE (1-10, isteğe bağlı)',
     cardioRpeHint: '1 çok kolay, 10 maksimum efor.',
     cardioHrMin: 'Nabız alt sınırı (bpm, isteğe bağlı)',

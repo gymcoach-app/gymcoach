@@ -60,6 +60,17 @@ export async function PUT(req: Request, props: Params) {
     if (cardio && hasIntensityInput && nextDurationSec == null) {
       throw new ApiError(400, 'An RPE or heart rate target needs a duration target.');
     }
+    // Machine settings (slice 3): speed, incline, resistance level. Same rules.
+    const hasMachineInput =
+      data.targetSpeedKmh != null ||
+      data.targetInclinePct != null ||
+      data.targetResistanceLevel != null;
+    if (!cardio && hasMachineInput) {
+      throw new ApiError(400, 'Only a cardio exercise takes a speed, incline or resistance target.');
+    }
+    if (cardio && hasMachineInput && nextDurationSec == null) {
+      throw new ApiError(400, 'A speed, incline or resistance target needs a duration target.');
+    }
     // Clearing the duration clears the distance and the intensity with it, so
     // a stored row never holds one of them without a duration.
     const clearDistance = cardio && data.targetDurationSec === null;
@@ -101,6 +112,13 @@ export async function PUT(req: Request, props: Params) {
         targetRpe: cardio ? (clearDistance ? null : data.targetRpe) : null,
         targetHrMin: cardio ? (clearDistance ? null : data.targetHrMin) : null,
         targetHrMax: cardio ? (clearDistance ? null : data.targetHrMax) : null,
+        targetSpeedKmh: cardio ? (clearDistance ? null : data.targetSpeedKmh) : null,
+        targetInclinePct: cardio ? (clearDistance ? null : data.targetInclinePct) : null,
+        targetResistanceLevel: cardio
+          ? clearDistance
+            ? null
+            : data.targetResistanceLevel
+          : null,
       },
       include: { exercise: true },
     });

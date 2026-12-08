@@ -47,6 +47,10 @@ export interface EditorSet {
   distanceM: number | null;
   avgHr: number | null;
   maxHr: number | null;
+  // Machine settings of a cardio set (issue #558, slice 3).
+  speedKmh: number | null;
+  inclinePct: number | null;
+  resistanceLevel: number | null;
   notes: string | null;
   isWarmup: boolean;
   isDropSet: boolean;
@@ -445,6 +449,9 @@ export function SessionEditor({
                           distanceM: set.distanceM,
                           avgHr: set.avgHr,
                           maxHr: set.maxHr,
+                          speedKmh: set.speedKmh,
+                          inclinePct: set.inclinePct,
+                          resistanceLevel: set.resistanceLevel,
                         }),
                       )}
                       onAdd={(values: CardioSetValues) =>

@@ -518,11 +518,11 @@ describe('backup - cardio intensity (issue #558)', () => {
     ['Bench', null, null, null, null],
   ];
 
-  it('exports format version 15 with the intensity and restores it into another account', async () => {
+  it('exports the intensity (format version 15 and later) and restores it into another account', async () => {
     const source = await seedBackupUser('intensity-backup-a@test.dev');
     const dump = await exportOf(source.user.id);
 
-    expect(dump.version).toBe(15);
+    expect(dump.version).toBe(16);
     expect(
       rowsOf(dump).map((r) => [
         r.exerciseName,
@@ -569,7 +569,7 @@ describe('backup - cardio intensity (issue #558)', () => {
   it('refuses a backup of a newer format version', async () => {
     const source = await seedBackupUser('intensity-backup-newer@test.dev');
     const dump = await exportOf(source.user.id);
-    dump.version = 16;
+    dump.version = 17;
 
     actAs(source.user.id);
     const res = await postBackup(jsonReq('POST', { payload: dump, confirmReplace: true }));

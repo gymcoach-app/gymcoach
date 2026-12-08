@@ -34,6 +34,9 @@ function row(category: 'COMPOUND' | 'CARDIO', extra: Record<string, unknown> = {
     targetRpe: null,
     targetHrMin: null,
     targetHrMax: null,
+    targetSpeedKmh: null,
+    targetInclinePct: null,
+    targetResistanceLevel: null,
     exercise: { id: 'ex1', name: 'Running', muscleGroup: 'OTHER', category },
     ...extra,
   } as unknown as Row;
@@ -79,6 +82,44 @@ describe('ProgramExerciseRow prescription (issue #558)', () => {
       />,
     );
     expect(prescription()).toBe('20 min · RPE 6 · 140-150 bpm');
+  });
+
+  // Slice 3: the machine settings sit between the distance and the intensity.
+  it('reads the treadmill and the bike of the request', () => {
+    const { unmount } = render(
+      <ProgramExerciseRow
+        programExercise={row('CARDIO', {
+          targetDurationSec: 1200,
+          targetSpeedKmh: 5,
+          targetInclinePct: 2,
+          targetRpe: 5,
+        })}
+        catalog={[]}
+      />,
+    );
+    expect(prescription()).toBe('20 min · 5 km/h · 2% incline · RPE 5');
+    unmount();
+    render(
+      <ProgramExerciseRow
+        programExercise={row('CARDIO', { targetDurationSec: 900, targetResistanceLevel: 6 })}
+        catalog={[]}
+      />,
+    );
+    expect(prescription()).toBe('15 min · level 6');
+  });
+
+  it('never shows a machine setting on a strength exercise', () => {
+    render(
+      <ProgramExerciseRow
+        programExercise={row('COMPOUND', {
+          targetSpeedKmh: 5,
+          targetInclinePct: 2,
+          targetResistanceLevel: 6,
+        })}
+        catalog={[]}
+      />,
+    );
+    expect(prescription()).not.toMatch(/km\/h|incline|level/);
   });
 
   it('never shows an intensity on a strength exercise', () => {

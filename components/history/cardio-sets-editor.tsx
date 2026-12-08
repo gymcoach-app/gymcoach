@@ -15,6 +15,17 @@ import {
   parseDurationToSec,
 } from '@/lib/cardio';
 import { distanceInputToM, distanceMToInput, distanceUnitLabel } from '@/lib/cardio-target';
+import {
+  MACHINE_INCLINE_PCT_MAX,
+  MACHINE_INCLINE_PCT_MIN,
+  MACHINE_RESISTANCE_MAX,
+  MACHINE_RESISTANCE_MIN,
+  machineInputsToSettings,
+  machineSettingsToInputs,
+  maxMachineSpeed,
+  roundInclinePct,
+  speedUnitLabel,
+} from '@/lib/cardio-machine';
 import { useDistanceUnit } from '@/components/shared/distance-unit-provider';
 
 export interface CardioSetValues {
@@ -22,9 +33,18 @@ export interface CardioSetValues {
   distanceM: number | null;
   avgHr: number | null;
   maxHr: number | null;
+  // Machine settings (issue #558, slice 3): speed in km/h, incline in
+  // percent, resistance level. Only the ones the user changed are sent: null
+  // clears a setting, an absent key leaves the stored value as it is (the
+  // rule of PATCH /api/sets/[id]), so saving a row never rewrites a setting
+  // it did not touch.
+  speedKmh?: number | null;
+  inclinePct?: number | null;
+  resistanceLevel?: number | null;
 }
 
-export interface CardioEditorSet extends CardioSetValues {
+// A stored set carries all three, each null when not logged.
+export interface CardioEditorSet extends Required<CardioSetValues> {
   id: string;
   setNumber: number;
 }
@@ -44,10 +64,27 @@ interface Draft {
   distance: string;
   avgHr: string;
   maxHr: string;
+  // Machine settings: speed in the user's unit, incline, resistance level.
+  speedInput: string;
+  inclineInput: string;
+  resistanceInput: string;
 }
 
-const EMPTY_DRAFT: Draft = { duration: '', distance: '', avgHr: '', maxHr: '' };
-const GRID = 'grid grid-cols-[2rem_minmax(4.5rem,1fr)_minmax(4rem,1fr)_4rem_4rem_5.5rem] items-center gap-1';
+const EMPTY_DRAFT: Draft = {
+  duration: '',
+  distance: '',
+  avgHr: '',
+  maxHr: '',
+  speedInput: '',
+  inclineInput: '',
+  resistanceInput: '',
+};
+const GRID =
+  'grid grid-cols-[2rem_minmax(4.5rem,1fr)_minmax(4rem,1fr)_4rem_4rem_4rem_4rem_4rem_5.5rem] items-center gap-1';
+
+// Why a row could not be read: the duration and the fields next to it, or
+// one of the three machine settings. Each has its own message.
+type ParseFailure = 'cardio' | 'machine';
 
 // An optional heart rate field: empty is null, anything out of range is
 // undefined (invalid).
@@ -68,6 +105,7 @@ export function CardioSetsEditor({ sets, disabled = false, onAdd, onSave, onDele
   const locale = useLocale();
   const distanceUnit = useDistanceUnit();
   const unitLabel = distanceUnitLabel(distanceUnit, locale);
+  const speedUnit = speedUnitLabel(distanceUnit, locale);
   // Drafts of the rows being typed in, by set id. A row without a draft shows
   // what is stored.
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
@@ -83,18 +121,49 @@ export function CardioSetsEditor({ sets, disabled = false, onAdd, onSave, onDele
       distance: distanceMToInput(set.distanceM, distanceUnit),
       avgHr: set.avgHr == null ? '' : String(set.avgHr),
       maxHr: set.maxHr == null ? '' : String(set.maxHr),
+      ...machineSettingsToInputs(set, distanceUnit),
     };
   }
 
-  function parse(draft: Draft, shownM: (number | null)[]): CardioSetValues | null {
+  // `shown` is the stored set the row was filled from: a distance or a speed
+  // left as shown keeps its stored value instead of being converted again.
+  function parse(draft: Draft, shown: CardioEditorSet | null): CardioSetValues | ParseFailure {
     const durationSec = parseDurationToSec(draft.duration);
-    const distanceM = distanceInputToM(draft.distance, distanceUnit, shownM);
+    const distanceM = distanceInputToM(draft.distance, distanceUnit, [shown?.distanceM]);
     const avgHr = parseHeartRate(draft.avgHr, AVG_HR_MIN, AVG_HR_MAX);
     const maxHr = parseHeartRate(draft.maxHr, MAX_HR_MIN, MAX_HR_MAX);
     if (durationSec == null || distanceM === undefined || avgHr === undefined || maxHr === undefined) {
-      return null;
+      return 'cardio';
     }
-    return { durationSec, distanceM, avgHr, maxHr };
+    const machine = machineInputsToSettings(draft, distanceUnit, [shown?.speedKmh]);
+    if (machine === undefined) return 'machine';
+    const values: CardioSetValues = { durationSec, distanceM, avgHr, maxHr };
+    if (machine.speedKmh !== (shown?.speedKmh ?? null)) values.speedKmh = machine.speedKmh;
+    // Like with like: the field shows the stored incline to one decimal, so
+    // the typed value is compared with the stored one at that precision. A
+    // row stored with more decimals is not rewritten by a save that did not
+    // touch its incline.
+    const shownIncline = shown?.inclinePct == null ? null : roundInclinePct(shown.inclinePct);
+    if (machine.inclinePct !== shownIncline) values.inclinePct = machine.inclinePct;
+    if (machine.resistanceLevel !== (shown?.resistanceLevel ?? null)) {
+      values.resistanceLevel = machine.resistanceLevel;
+    }
+    return values;
+  }
+
+  function reportInvalid(failure: ParseFailure) {
+    toast.error(
+      failure === 'machine'
+        ? t('cardioMachineInvalid', {
+            maxSpeed: String(maxMachineSpeed(distanceUnit)),
+            unit: speedUnit,
+            minIncline: String(MACHINE_INCLINE_PCT_MIN),
+            maxIncline: String(MACHINE_INCLINE_PCT_MAX),
+            minLevel: String(MACHINE_RESISTANCE_MIN),
+            maxLevel: String(MACHINE_RESISTANCE_MAX),
+          })
+        : t('cardioInvalid'),
+    );
   }
 
   function dropDraft(id: string) {
@@ -108,9 +177,9 @@ export function CardioSetsEditor({ sets, disabled = false, onAdd, onSave, onDele
   async function save(set: CardioEditorSet) {
     const draft = drafts[set.id];
     if (!draft || busyId) return;
-    const values = parse(draft, [set.distanceM]);
-    if (!values) {
-      toast.error(t('cardioInvalid'));
+    const values = parse(draft, set);
+    if (typeof values === 'string') {
+      reportInvalid(values);
       return;
     }
     setBusyId(set.id);
@@ -137,9 +206,9 @@ export function CardioSetsEditor({ sets, disabled = false, onAdd, onSave, onDele
 
   async function add() {
     if (busyId) return;
-    const values = parse(newDraft, []);
-    if (!values) {
-      toast.error(t('cardioInvalid'));
+    const values = parse(newDraft, null);
+    if (typeof values === 'string') {
+      reportInvalid(values);
       return;
     }
     setBusyId('new');
@@ -191,6 +260,30 @@ export function CardioSetsEditor({ sets, disabled = false, onAdd, onSave, onDele
           className="h-9 px-2 text-center"
           onChange={(event) => onDraft({ ...draft, maxHr: event.target.value })}
         />
+        <Input
+          value={draft.speedInput}
+          disabled={disabled}
+          inputMode="decimal"
+          aria-label={t('cardioSpeed', { number, unit: speedUnit })}
+          className="h-9 px-2 text-center"
+          onChange={(event) => onDraft({ ...draft, speedInput: event.target.value })}
+        />
+        <Input
+          value={draft.inclineInput}
+          disabled={disabled}
+          inputMode="text"
+          aria-label={t('cardioIncline', { number })}
+          className="h-9 px-2 text-center"
+          onChange={(event) => onDraft({ ...draft, inclineInput: event.target.value })}
+        />
+        <Input
+          value={draft.resistanceInput}
+          disabled={disabled}
+          inputMode="numeric"
+          aria-label={t('cardioResistance', { number })}
+          className="h-9 px-2 text-center"
+          onChange={(event) => onDraft({ ...draft, resistanceInput: event.target.value })}
+        />
       </>
     );
   }
@@ -198,7 +291,7 @@ export function CardioSetsEditor({ sets, disabled = false, onAdd, onSave, onDele
   return (
     <section className="overflow-hidden rounded-md border border-border">
       <div className="overflow-x-auto overscroll-x-contain">
-        <div className="min-w-[27rem]">
+        <div className="min-w-[40rem]">
           <div
             className={`${GRID} border-b border-border bg-muted/30 px-2 py-2 text-center text-[0.6875rem] font-medium uppercase text-muted-foreground`}
           >
@@ -209,6 +302,11 @@ export function CardioSetsEditor({ sets, disabled = false, onAdd, onSave, onDele
             </span>
             <span>{detail('avgHr')}</span>
             <span>{detail('maxHr')}</span>
+            <span>
+              {detail('machineSpeed')} ({speedUnit})
+            </span>
+            <span>{detail('machineIncline')} (%)</span>
+            <span>{detail('machineLevel')}</span>
             <span />
           </div>
           {sets.map((set) => {
