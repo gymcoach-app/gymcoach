@@ -34,6 +34,17 @@ The public URL must use HTTPS. A local or LAN URL is not suitable for ChatGPT.
   with the seconds to wait. The limiter is in memory, per server process.
 - `/mcp` refuses a request body larger than 8 MiB with `413`, counted on the
   bytes received, before the request is parsed.
+- Every token, read-only included, can read the owner's workout history
+  through `list_sessions` and `get_session`, notes included. A token only ever
+  reads its own user's sessions: another user's session ID answers "Session not
+  found", like an ID that does not exist. Sessions cannot be changed through
+  MCP.
+- The text a tool returns (notes, and the names of exercises, workouts,
+  programs, gyms and equipment) is the user's own content, some of it imported
+  from files. A client should treat it as untrusted data, never as
+  instructions. In a session read, notes are cut to 2000 characters for a
+  session and 500 for a set (`notesTruncated: true` marks a cut), and names to
+  120.
 - The agent never receives direct database, filesystem or shell access.
 - The connector URL carries the token as a query string, so treat the URL
   itself as a secret: query strings routinely end up in reverse-proxy and
@@ -65,6 +76,14 @@ Read tools:
 - `get_gym_inventory` (shared free weights and physical equipment; per-exercise
   coverage only with `includeExerciseCoverage: true`)
 - `get_gym_equipment_image`
+- `list_sessions` (workout history, newest first: start and finish time,
+  duration, workout, program, gym, exercise and set counts; `from` / `to` date
+  range, `finishedOnly`, at most 50 sessions per page, `nextCursor` to pass
+  back as `cursor` for the next page)
+- `get_session` (one session with its exercises and logged sets: weight in kg,
+  reps, RIR, warm-up and drop set flags, notes and, for a cardio set, duration,
+  distance, speed, incline, resistance level and heart rate; at most 300 sets,
+  with `truncated: true` when the session holds more)
 - `list_programs`
 - `get_program`
 - `preview_historical_equipment_backfill` (finished-session sets that have no
@@ -83,7 +102,9 @@ Write tools:
 - `create_program`
 - `update_program_metadata`
 - `add_workout` (append a session, cardio included, to an existing program)
-- `add_program_exercise`
+- `add_program_exercise` (a cardio target is saved for an exercise that is
+  cardio in your catalog, as in `create_program` and `add_workout`; sent for a
+  strength exercise, the call is refused and nothing is saved)
 - `update_program_exercise`
 - `remove_program_exercise`
 - `reorder_workout_exercises` (saves a new order for one workout's exercises from

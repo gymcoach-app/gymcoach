@@ -24,6 +24,21 @@ export const MCP_MAX_TOOL_INPUT_ELEMENTS = 10_000;
 export const MCP_WRITE_RATE_LIMIT = 60;
 export const MCP_WRITE_RATE_WINDOW_MS = 60_000;
 
+// Session reads (issue #331). list_sessions returns compact summaries one
+// page at a time; get_session returns one session with its sets. A session
+// logged in the app holds a few dozen sets, but an import can write far more
+// into one session, so the set list is capped and the result says when it was
+// cut (truncated: true, next to the full count).
+export const MCP_SESSION_LIST_DEFAULT_LIMIT = 20;
+export const MCP_SESSION_LIST_MAX_LIMIT = 50;
+export const MCP_SESSION_MAX_SETS = 300;
+// Free text in a session read is cut to what the app's forms accept (2000 for
+// session notes, 500 for set notes, 120 for a name): a CSV import writes notes
+// and names of any length.
+export const MCP_SESSION_NOTES_MAX_CHARS = 2000;
+export const MCP_SET_NOTES_MAX_CHARS = 500;
+export const MCP_NAME_MAX_CHARS = 120;
+
 export type McpBodyResult =
   | { ok: true; body: Uint8Array<ArrayBuffer> }
   | { ok: false; status: 400 | 413 };
