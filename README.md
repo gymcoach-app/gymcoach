@@ -274,6 +274,12 @@ on your own key - all self-hosted.
   a rest of 0 s from a local model, is moved to the nearest allowed value in
   the direction that adds no volume or intensity, and the preview lists every
   value it adjusted.
+- **Plan today for me** - on the session start page, give the time you have
+  and an optional focus, and the coach builds one session for today from the
+  muscles that are recovered (a 0 to 100 score per muscle group over the last
+  72 hours of working sets) and from what the selected gym offers, then starts
+  it. An exercise the gym cannot offer is refused by the server, not only
+  asked of the model, and nothing is saved then.
 - **Explainable by design** - a "What your coach sees" card shows the exact
   structured context the AI receives.
 - **Your provider** - Anthropic SDK, any OpenRouter model, or any
@@ -612,7 +618,8 @@ than CI reaching in to a small VPS.
 - [x] Free session without a program
 - [x] Reorder the exercises of a workout, by drag-and-drop or from the menu
 - [x] Cardio exercises prescribed by duration and distance in a program, with
-      an optional RPE and heart rate target (slices 1 and 2 of #558)
+      an optional RPE and heart rate target, and machine settings (speed,
+      incline, resistance level) planned and logged (slices 1 to 3 of #558)
 - [x] Heart rate in the coach context, and a watch file attached to a logged
       session
 - [x] Heart rate per set from an attached watch file
@@ -625,6 +632,7 @@ than CI reaching in to a small VPS.
 - [x] Reorder a workout's exercises from an MCP client
 - [x] Configurable AI request timeouts, AI errors that name their cause, and
       generated programs kept when a value is slightly out of range
+- [x] Plan today's session from muscle recovery and the gym you are in
 
 ## Contributing
 
@@ -697,8 +705,8 @@ Notable changes are tracked in the [CHANGELOG](CHANGELOG.md).
   instead of build (#310).
 - [@mattordev](https://github.com/mattordev) - asked for exercise reordering
   in the program builder (#557, shipped: menu and drag-and-drop) and through
-  MCP (#602, shipped), for cardio-specific prescriptions (#558, the first two
-  steps have shipped), and reported what a llama.cpp setup needed (#601,
+  MCP (#602, shipped), for cardio-specific prescriptions (#558, the first three
+  steps have shipped, machine settings included), and reported what a llama.cpp setup needed (#601,
   shipped: message format, timeouts, errors, program repair).
 - [@gogoku121](https://github.com/gogoku121) - proposed the browsable
   exercise library built on an MIT-licensed dataset (#308, scoped and tracked
