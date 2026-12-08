@@ -133,7 +133,7 @@ export const programs = {
     cardioResistance: 'Poziom oporu (opcjonalnie)',
     cardioSpeedError: 'Wpisz prędkość do {max} {unit} albo zostaw pole puste.',
     cardioInclineError: 'Wpisz nachylenie od {min} do {max} % albo zostaw pole puste.',
-    cardioResistanceError: 'Wpisz całkowity poziom od {min} do {max} albo zostaw pole puste.',
+    cardioResistanceError: 'Wpisz poziom od {min} do {max} (liczba całkowita) albo zostaw pole puste.',
     cardioRpe: 'Docelowe RPE (1-10, opcjonalnie)',
     cardioRpeHint: '1 to bardzo lekko, 10 to maksymalny wysiłek.',
     cardioHrMin: 'Tętno od (ud./min, opcjonalnie)',

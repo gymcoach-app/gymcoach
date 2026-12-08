@@ -146,7 +146,7 @@ export const session = {
     machineIncline: 'Nachylenie (%)',
     machineResistance: 'Poziom',
     machineError:
-      'Prędkość do {maxSpeed} {unit}, nachylenie od {minIncline} do {maxIncline} %, całkowity poziom od {minLevel} do {maxLevel}. Zostaw pole puste, aby je pominąć.',
+      'Prędkość do {maxSpeed} {unit}, nachylenie od {minIncline} do {maxIncline} %, poziom od {minLevel} do {maxLevel} (liczba całkowita). Zostaw pole puste, aby je pominąć.',
     durationError:
       'Oczekiwany format: mm:ss (np. 12:30 albo 12.30 na klawiaturze numerycznej), g:mm:ss albo same minuty.',
     distance: 'Dystans ({unit}, opcjonalnie)',

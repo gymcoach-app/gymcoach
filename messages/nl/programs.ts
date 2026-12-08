@@ -133,7 +133,7 @@ export const programs = {
     cardioResistance: 'Weerstandsniveau (optioneel)',
     cardioSpeedError: 'Voer een snelheid in tot {max} {unit}, of laat het veld leeg.',
     cardioInclineError: 'Voer een helling in van {min} tot {max} %, of laat het veld leeg.',
-    cardioResistanceError: 'Voer een heel niveau in van {min} tot {max}, of laat het veld leeg.',
+    cardioResistanceError: 'Voer een niveau in van {min} tot {max} (geheel getal), of laat het veld leeg.',
     cardioRpe: 'Doel-RPE (1-10, optioneel)',
     cardioRpeHint: '1 is heel licht, 10 is maximale inspanning.',
     cardioHrMin: 'Hartslag van (bpm, optioneel)',

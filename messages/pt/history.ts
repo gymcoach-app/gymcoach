@@ -147,7 +147,7 @@ export const history = {
     cardioIncline: 'Inclinação da série {number} (%)',
     cardioResistance: 'Nível de resistência da série {number}',
     cardioMachineInvalid:
-      'Verifique as definições da máquina: velocidade até {maxSpeed} {unit}, inclinação de {minIncline} a {maxIncline} %, nível inteiro de {minLevel} a {maxLevel}.',
+      'Verifique as configurações da máquina: velocidade até {maxSpeed} {unit}, inclinação de {minIncline} a {maxIncline} %, nível inteiro de {minLevel} a {maxLevel}.',
     cardioSave: 'Salvar a série {number}',
     cardioAdd: 'Adicionar a série {number}',
     cardioDelete: 'Excluir a série {number}',

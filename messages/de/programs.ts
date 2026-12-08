@@ -129,7 +129,7 @@ export const programs = {
     cardioResistance: 'Widerstandsstufe (optional)',
     cardioSpeedError: 'Gib eine Geschwindigkeit bis {max} {unit} ein oder lass das Feld leer.',
     cardioInclineError: 'Gib eine Steigung von {min} bis {max} % ein oder lass das Feld leer.',
-    cardioResistanceError: 'Gib eine ganze Stufe von {min} bis {max} ein oder lass das Feld leer.',
+    cardioResistanceError: 'Gib eine ganzzahlige Stufe von {min} bis {max} ein oder lass das Feld leer.',
     cardioRpe: 'Ziel-RPE (1-10, optional)',
     cardioRpeHint: '1 ist sehr leicht, 10 ist maximale Anstrengung.',
     cardioHrMin: 'Herzfrequenz von (bpm, optional)',

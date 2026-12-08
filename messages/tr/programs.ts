@@ -130,7 +130,7 @@ export const programs = {
     cardioIncline: 'Eğim (%, isteğe bağlı)',
     cardioResistance: 'Direnç seviyesi (isteğe bağlı)',
     cardioSpeedError: 'En fazla {max} {unit} bir hız girin veya alanı boş bırakın.',
-    cardioInclineError: '{min} ile {max} % arasında bir eğim girin veya alanı boş bırakın.',
+    cardioInclineError: '%{min} ile %{max} arasında bir eğim girin veya alanı boş bırakın.',
     cardioResistanceError:
       '{min} ile {max} arasında tam sayı bir seviye girin veya alanı boş bırakın.',
     cardioRpe: 'Hedef RPE (1-10, isteğe bağlı)',

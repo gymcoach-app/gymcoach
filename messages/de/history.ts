@@ -42,7 +42,7 @@ export const history = {
     avgHr: 'Durchschn. HF',
     maxHr: 'Max HF',
     machine: 'Gerät',
-    machineSpeed: 'Tempo',
+    machineSpeed: 'Geschw.',
     machineIncline: 'Steigung',
     machineLevel: 'Stufe',
     load: 'Gewicht',
@@ -147,7 +147,7 @@ export const history = {
     cardioIncline: 'Steigung von Satz {number} (%)',
     cardioResistance: 'Widerstandsstufe von Satz {number}',
     cardioMachineInvalid:
-      'Prüfe die Geräteeinstellungen: Geschwindigkeit bis {maxSpeed} {unit}, Steigung von {minIncline} bis {maxIncline} %, ganze Stufe von {minLevel} bis {maxLevel}.',
+      'Prüfe die Geräteeinstellungen: Geschwindigkeit bis {maxSpeed} {unit}, Steigung von {minIncline} bis {maxIncline} %, ganzzahlige Stufe von {minLevel} bis {maxLevel}.',
     cardioSave: 'Satz {number} speichern',
     cardioAdd: 'Satz {number} hinzufügen',
     cardioDelete: 'Satz {number} löschen',

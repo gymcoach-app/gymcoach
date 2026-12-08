@@ -40,7 +40,7 @@ export const history = {
     pace: 'Pace',
     avgHr: 'Gem. HS',
     maxHr: 'Max. HS',
-    machine: 'Toestel',
+    machine: 'Machine',
     machineSpeed: 'Snelheid',
     machineIncline: 'Helling',
     machineLevel: 'Niveau',
@@ -146,7 +146,7 @@ export const history = {
     cardioIncline: 'Helling van set {number} (%)',
     cardioResistance: 'Weerstandsniveau van set {number}',
     cardioMachineInvalid:
-      'Controleer de instellingen van het toestel: snelheid tot {maxSpeed} {unit}, helling van {minIncline} tot {maxIncline} %, heel niveau van {minLevel} tot {maxLevel}.',
+      'Controleer de instellingen van de machine: snelheid tot {maxSpeed} {unit}, helling van {minIncline} tot {maxIncline} %, niveau van {minLevel} tot {maxLevel} (geheel getal).',
     cardioSave: 'Set {number} opslaan',
     cardioAdd: 'Set {number} toevoegen',
     cardioDelete: 'Set {number} verwijderen',

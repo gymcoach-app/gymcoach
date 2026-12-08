@@ -146,7 +146,7 @@ export const history = {
     cardioIncline: '{number}. setin eğimi (%)',
     cardioResistance: '{number}. setin direnç seviyesi',
     cardioMachineInvalid:
-      'Makine ayarlarını kontrol edin: hız en fazla {maxSpeed} {unit}, eğim {minIncline} ile {maxIncline} % arasında, seviye {minLevel} ile {maxLevel} arasında tam sayı.',
+      'Makine ayarlarını kontrol edin: hız en fazla {maxSpeed} {unit}, eğim %{minIncline} ile %{maxIncline} arasında, seviye {minLevel} ile {maxLevel} arasında tam sayı.',
     cardioSave: '{number}. seti kaydet',
     cardioAdd: '{number}. seti ekle',
     cardioDelete: '{number}. seti sil',

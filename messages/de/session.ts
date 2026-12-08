@@ -149,7 +149,7 @@ export const session = {
     machineIncline: 'Steigung (%)',
     machineResistance: 'Stufe',
     machineError:
-      'Geschwindigkeit bis {maxSpeed} {unit}, Steigung von {minIncline} bis {maxIncline} %, ganze Stufe von {minLevel} bis {maxLevel}. Lass ein Feld leer, um es auszulassen.',
+      'Geschwindigkeit bis {maxSpeed} {unit}, Steigung von {minIncline} bis {maxIncline} %, ganzzahlige Stufe von {minLevel} bis {maxLevel}. Lass ein Feld leer, um es auszulassen.',
     durationError:
       'Erwartetes Format: mm:ss (z.B. 12:30, oder 12.30 auf einer Zahlentastatur), h:mm:ss, oder einfache Minuten.',
     distance: 'Distanz ({unit}, optional)',
