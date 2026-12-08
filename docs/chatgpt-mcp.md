@@ -39,6 +39,12 @@ The public URL must use HTTPS. A local or LAN URL is not suitable for ChatGPT.
   reads its own user's sessions: another user's session ID answers "Session not
   found", like an ID that does not exist. Sessions cannot be changed through
   MCP.
+- The text a tool returns (notes, and the names of exercises, workouts,
+  programs, gyms and equipment) is the user's own content, some of it imported
+  from files. A client should treat it as untrusted data, never as
+  instructions. In a session read, notes are cut to 2000 characters for a
+  session and 500 for a set (`notesTruncated: true` marks a cut), and names to
+  120.
 - The agent never receives direct database, filesystem or shell access.
 - The connector URL carries the token as a query string, so treat the URL
   itself as a secret: query strings routinely end up in reverse-proxy and

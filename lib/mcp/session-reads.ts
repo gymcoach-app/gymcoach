@@ -1,8 +1,11 @@
 import { db } from '@/lib/db';
 import {
+  MCP_NAME_MAX_CHARS,
   MCP_SESSION_LIST_DEFAULT_LIMIT,
   MCP_SESSION_LIST_MAX_LIMIT,
   MCP_SESSION_MAX_SETS,
+  MCP_SESSION_NOTES_MAX_CHARS,
+  MCP_SET_NOTES_MAX_CHARS,
 } from '@/lib/mcp/limits';
 
 // ============================================================
@@ -59,11 +62,36 @@ function sessionHeader(row: SessionHeaderRow) {
     // A session has no name of its own: it is named after its workout. Null
     // for a freestyle session, an imported one, or one whose workout was
     // deleted.
-    workout: row.workout,
-    program: row.program,
+    workout: named(row.workout),
+    program: named(row.program),
     freestyle: row.freestyle,
-    gym: row.gym,
+    gym: named(row.gym),
   };
+}
+
+// Free text is cut to the length the app's own forms accept. The forms cap
+// what a user types, but an import writes notes and names of any length, and
+// one call must not return megabytes of them. A cut value ends with "...".
+function capText(value: string, max: number): { text: string; truncated: boolean } {
+  return value.length > max
+    ? { text: `${value.slice(0, max)}...`, truncated: true }
+    : { text: value, truncated: false };
+}
+
+function capName(value: string): string {
+  return capText(value, MCP_NAME_MAX_CHARS).text;
+}
+
+function named(row: { id: string; name: string } | null) {
+  return row ? { id: row.id, name: capName(row.name) } : null;
+}
+
+// Notes under `notes`, with notesTruncated: true next to them only when they
+// were cut. Null notes stay null.
+function cappedNotes(notes: string | null, max: number) {
+  if (notes == null) return { notes: null };
+  const { text, truncated } = capText(notes, max);
+  return truncated ? { notes: text, notesTruncated: true } : { notes: text };
 }
 
 export async function listOwnedSessions(userId: string, input: SessionListQuery = {}) {
@@ -75,23 +103,32 @@ export async function listOwnedSessions(userId: string, input: SessionListQuery 
     Math.min(MCP_SESSION_LIST_MAX_LIMIT, input.limit ?? MCP_SESSION_LIST_DEFAULT_LIMIT),
   );
 
-  // The cursor is a session id. It is checked against the owner first:
-  // Prisma positions a cursor by its row's sort values, so a foreign id would
-  // otherwise page the caller's own sessions from a stranger's start time.
+  const where = {
+    userId,
+    ...(input.from || input.to ? { startedAt: { gte: input.from, lte: input.to } } : {}),
+    ...(input.finishedOnly ? { finishedAt: { not: null } } : {}),
+  };
+
+  // The cursor is a session id, and it must be a row of the list being paged:
+  // the owner's, and inside the same filters. Prisma positions a cursor by
+  // its row's sort values, so a foreign id would page the caller's own
+  // sessions from a stranger's start time, and an own session outside the
+  // filters (a cursor reused with another date range or finishedOnly) would
+  // make skip: 1 drop a row that was never returned. Both get one answer.
   if (input.cursor) {
     const anchor = await db.session.findFirst({
-      where: { id: input.cursor, userId },
+      where: { ...where, id: input.cursor },
       select: { id: true },
     });
-    if (!anchor) throw new Error('Unknown cursor. Call list_sessions again without a cursor.');
+    if (!anchor) {
+      throw new Error(
+        'Unknown cursor for these filters. Repeat the from, to and finishedOnly of the previous page, or call list_sessions again without a cursor.',
+      );
+    }
   }
 
   const rows = await db.session.findMany({
-    where: {
-      userId,
-      ...(input.from || input.to ? { startedAt: { gte: input.from, lte: input.to } } : {}),
-      ...(input.finishedOnly ? { finishedAt: { not: null } } : {}),
-    },
+    where,
     // Newest first; the id breaks ties so two sessions started at the same
     // instant (an import) keep one order from page to page.
     orderBy: [{ startedAt: 'desc' }, { id: 'desc' }],
@@ -204,7 +241,7 @@ export async function getOwnedSession(userId: string, sessionId: string) {
   return {
     session: {
       ...sessionHeader(session),
-      notes: session.notes,
+      ...cappedNotes(session.notes, MCP_SESSION_NOTES_MAX_CHARS),
       // Heart rate of an attached watch recording, over the whole session.
       avgHr: session.avgHr,
       maxHr: session.maxHr,
@@ -216,7 +253,7 @@ export async function getOwnedSession(userId: string, sessionId: string) {
       truncated: setCount > sets.length,
       exercises: [...byExercise.values()].map(({ exercise, sets: exerciseSets }) => ({
         exerciseId: exercise.id,
-        name: exercise.name,
+        name: capName(exercise.name),
         muscleGroup: exercise.muscleGroup,
         category: exercise.category,
         equipmentType: exercise.equipmentType,
@@ -241,10 +278,11 @@ export async function getOwnedSession(userId: string, sessionId: string) {
             maxHr: set.maxHr,
             watchAvgHr: set.watchAvgHr,
             watchMaxHr: set.watchMaxHr,
-            notes: set.notes,
             gymEquipmentId: set.gymEquipmentId,
-            equipmentName: set.equipmentNameSnapshot,
+            equipmentName:
+              set.equipmentNameSnapshot == null ? null : capName(set.equipmentNameSnapshot),
           }),
+          ...(set.notes == null ? {} : cappedNotes(set.notes, MCP_SET_NOTES_MAX_CHARS)),
         })),
       })),
     },

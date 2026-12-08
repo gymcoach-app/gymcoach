@@ -32,6 +32,12 @@ export const MCP_WRITE_RATE_WINDOW_MS = 60_000;
 export const MCP_SESSION_LIST_DEFAULT_LIMIT = 20;
 export const MCP_SESSION_LIST_MAX_LIMIT = 50;
 export const MCP_SESSION_MAX_SETS = 300;
+// Free text in a session read is cut to what the app's forms accept (2000 for
+// session notes, 500 for set notes, 120 for a name): a CSV import writes notes
+// and names of any length.
+export const MCP_SESSION_NOTES_MAX_CHARS = 2000;
+export const MCP_SET_NOTES_MAX_CHARS = 500;
+export const MCP_NAME_MAX_CHARS = 120;
 
 export type McpBodyResult =
   | { ok: true; body: Uint8Array<ArrayBuffer> }

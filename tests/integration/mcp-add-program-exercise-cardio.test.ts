@@ -179,6 +179,8 @@ describe('MCP add_program_exercise cardio targets (issue #616)', () => {
     });
 
     expect(response.isError).toBe(true);
+    // Refused for the cardio rule, not for another reason.
+    expect(JSON.stringify(response.content)).toContain('is not a cardio exercise in your catalog');
     expect(await db.exercise.count({ where: { userId: user.id } })).toBe(before);
     expect(await db.programExercise.count({ where: { workoutId: workout.id } })).toBe(0);
   });

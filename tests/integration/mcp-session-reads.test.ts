@@ -3,7 +3,13 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { afterEach, describe, expect, it } from 'vitest';
 import { db } from '@/lib/db';
 import { createGymCoachMcpServer } from '@/lib/mcp/server';
-import { MCP_SESSION_LIST_MAX_LIMIT, MCP_SESSION_MAX_SETS } from '@/lib/mcp/limits';
+import {
+  MCP_NAME_MAX_CHARS,
+  MCP_SESSION_LIST_MAX_LIMIT,
+  MCP_SESSION_MAX_SETS,
+  MCP_SESSION_NOTES_MAX_CHARS,
+  MCP_SET_NOTES_MAX_CHARS,
+} from '@/lib/mcp/limits';
 
 // Issue #331, step "session reads": list_sessions and get_session give an
 // external agent the workout history. Both are read-only, work on a read-only
@@ -221,6 +227,87 @@ describe('MCP list_sessions', () => {
     expect(third.nextCursor).toBeNull();
   });
 
+  it('pages sessions that share one start time without a repeat or a skip', async () => {
+    // An import can write several sessions with the same startedAt: the id is
+    // the tie-break, and a page boundary falls inside the tie.
+    const seeded = await seedUser('ties@test.dev');
+    const sameInstant = new Date('2026-10-10T10:00:00Z');
+    const created: string[] = [];
+    for (let i = 0; i < 5; i++) {
+      const session = await db.session.create({
+        data: { userId: seeded.user.id, startedAt: sameInstant, finishedAt: sameInstant },
+      });
+      created.push(session.id);
+    }
+    const older = await db.session.create({
+      data: { userId: seeded.user.id, startedAt: new Date('2026-10-09T10:00:00Z') },
+    });
+    const client = await connect(seeded.user.id);
+
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    let pages = 0;
+    do {
+      const page: SessionList = await listSessions(client, {
+        limit: 2,
+        ...(cursor ? { cursor } : {}),
+      });
+      expect(page.sessions.length).toBeLessThanOrEqual(2);
+      seen.push(...page.sessions.map((s) => s.id));
+      cursor = page.nextCursor;
+      pages += 1;
+    } while (cursor && pages < 10);
+
+    expect(pages).toBe(3);
+    expect(seen).toHaveLength(6);
+    expect(new Set(seen).size).toBe(6);
+    // Every tied session exactly once, before the older one.
+    expect([...seen.slice(0, 5)].sort()).toEqual([...created].sort());
+    expect(seen[5]).toBe(older.id);
+  });
+
+  it('refuses a cursor that is not a row of the filtered list', async () => {
+    const seeded = await seedUser('cursor-filters@test.dev');
+    const oldest = await seedSession(seeded, '2026-11-01T08:00:00Z');
+    const middle = await seedSession(seeded, '2026-11-02T08:00:00Z');
+    const inProgress = await db.session.create({
+      data: { userId: seeded.user.id, startedAt: new Date('2026-11-03T08:00:00Z') },
+    });
+    const client = await connect(seeded.user.id);
+
+    // The first page of the unfiltered list ends on the in-progress session.
+    const first = await listSessions(client, { limit: 1 });
+    expect(first.nextCursor).toBe(inProgress.id);
+
+    // Reused with finishedOnly, that cursor is outside the list: skip: 1 would
+    // silently drop `middle`, which no page has returned yet.
+    const withOtherFlag = await client.callTool({
+      name: 'list_sessions',
+      arguments: { limit: 1, finishedOnly: true, cursor: inProgress.id },
+    });
+    expect(withOtherFlag.isError).toBe(true);
+    expect(JSON.stringify(withOtherFlag.content)).toContain('Unknown cursor for these filters');
+
+    // Same for a date range the cursor's session is not in.
+    const withOtherRange = await client.callTool({
+      name: 'list_sessions',
+      arguments: { limit: 1, to: '2026-11-01', cursor: middle.id },
+    });
+    expect(withOtherRange.isError).toBe(true);
+    expect(JSON.stringify(withOtherRange.content)).toContain('Unknown cursor for these filters');
+
+    // A cursor inside the same filters still pages on.
+    const page = await listSessions(client, { limit: 1, finishedOnly: true });
+    expect(page.sessions.map((s) => s.id)).toEqual([middle.id]);
+    const next = await listSessions(client, {
+      limit: 1,
+      finishedOnly: true,
+      cursor: page.nextCursor,
+    });
+    expect(next.sessions.map((s) => s.id)).toEqual([oldest.id]);
+    expect(next.nextCursor).toBeNull();
+  });
+
   it('filters on a date range; a date-only upper bound includes that whole day', async () => {
     const seeded = await seedUser('range@test.dev');
     await seedSession(seeded, '2026-11-01T08:00:00Z');
@@ -335,6 +422,74 @@ describe('MCP get_session', () => {
       avgHr: 148,
       maxHr: 171,
     });
+  });
+
+  it('cuts imported notes and names to the caps of the app and flags the cut', async () => {
+    // The forms cap what a user types; an import does not. One call must not
+    // return megabytes of text.
+    const seeded = await seedUser('long-text@test.dev');
+    const longName = await db.exercise.create({
+      data: {
+        userId: seeded.user.id,
+        name: 'N'.repeat(5000),
+        muscleGroup: 'OTHER',
+        category: 'COMPOUND',
+      },
+    });
+    const start = new Date('2026-11-04T18:00:00Z');
+    const session = await db.session.create({
+      data: {
+        userId: seeded.user.id,
+        startedAt: start,
+        finishedAt: start,
+        notes: 'S'.repeat(200_000),
+      },
+    });
+    await db.set.create({
+      data: {
+        sessionId: session.id,
+        exerciseId: longName.id,
+        setNumber: 1,
+        weight: 50,
+        reps: 5,
+        notes: 'T'.repeat(200_000),
+        equipmentNameSnapshot: 'E'.repeat(5000),
+        completedAt: start,
+      },
+    });
+    await db.set.create({
+      data: {
+        sessionId: session.id,
+        exerciseId: longName.id,
+        setNumber: 2,
+        weight: 50,
+        reps: 5,
+        // Exactly at the cap: returned whole, with no flag.
+        notes: 'U'.repeat(MCP_SET_NOTES_MAX_CHARS),
+        completedAt: new Date(start.getTime() + 1000),
+      },
+    });
+    const client = await connect(seeded.user.id);
+
+    const response = await client.callTool({
+      name: 'get_session',
+      arguments: { sessionId: session.id },
+    });
+    expect(response.isError).toBeFalsy();
+    const detail = (response.structuredContent as unknown as SessionDetail).session;
+
+    expect(detail.notes).toBe(`${'S'.repeat(MCP_SESSION_NOTES_MAX_CHARS)}...`);
+    expect(detail).toMatchObject({ notesTruncated: true });
+    const exercise = detail.exercises[0]!;
+    expect(exercise.name).toBe(`${'N'.repeat(MCP_NAME_MAX_CHARS)}...`);
+    const [cut, whole] = exercise.sets;
+    expect(cut!.notes).toBe(`${'T'.repeat(MCP_SET_NOTES_MAX_CHARS)}...`);
+    expect(cut!.notesTruncated).toBe(true);
+    expect(cut!.equipmentName).toBe(`${'E'.repeat(MCP_NAME_MAX_CHARS)}...`);
+    expect(whole!.notes).toBe('U'.repeat(MCP_SET_NOTES_MAX_CHARS));
+    expect(whole).not.toHaveProperty('notesTruncated');
+    // The whole response stays small.
+    expect(JSON.stringify(response).length).toBeLessThan(20_000);
   });
 
   it('caps the sets of one session and says it was cut', async () => {
