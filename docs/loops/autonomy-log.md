@@ -4049,7 +4049,9 @@ spend: the ledger has 24 agents in the window. Two of them name #588 and #592 (t
 write-up and its review, about $33 at API list prices) and are left out. The other 22: 5
 Fable 5.2 (implementers; no list price in `automation/usage/prices.ts`) and 17 Opus 5.5
 (reviews, review rounds) at about $57 at API list prices. Agents are assigned to this batch
-by time window, not by PR (their `prRefs` are empty). The orchestrating session's ledger
+by time window, not by PR (19 of the 22 have empty `prRefs`; corrected 2026-12-08 after
+#608's review: this entry first said all were empty, while three carry one, the two #594
+reviewers and one #595 reviewer). The orchestrating session's ledger
 lines are cumulative from 2026-11-16 and span this batch and the last one, so its share is
 not computed, and neither is cost per accepted change.
 
@@ -4065,3 +4067,115 @@ with RPE and heart rate), `print-sheet.png` (a cardio row now reads "20 min · R
 bpm"; the script has no shot for it), the history session page, the settings page (distance
 unit, import sources). The recorded session clip still predates free switching, RPE and the
 free session (past its staleness cap).
+
+## 2026-12-07 to 2026-12-08 - Plan today, cardio machine settings, offline residuals, the sets table under load: four PRs
+
+**Context.** Since the last write-up (#608, merged 2026-12-07 15:55 UTC): four loop-authored
+PRs, all merged by the maintainer account. **#609** (2026-12-07, items 1, 2 and 5 of #496:
+a set stuck in `syncing` is taken over after 15 minutes, a legacy set refused three times
+for an account is parked behind a Keep / Discard warning), **#610** (2026-12-07, closes
+#539: "Plan today for me", a session built from a per-muscle recovery score and the
+selected gym), **#613** (2026-12-08, #593 part 4: the sets table renders once on mount,
+the CPU cost test does a fifth of the work, conclusions for `canary-live`, the evals runner
+and `distance-unit.spec.ts`) and **#612** (2026-12-08, #558 slice 3: speed, incline and
+resistance level on a cardio exercise, prescribed and logged; migration
+`20261208090000_add_cardio_machine_settings`, backup format 16). #612 implements
+@mattordev's request. No revert, no external PR in the window.
+
+**Operator authorizations on #612.** #612 is the first PR whose hard-block paths were
+cleared by authorizations posted with `automation/review/authorize.ts` (#607). Two
+comments, both from 2026-12-08, quoted here verbatim as recorded:
+
+- 10:32:06 UTC, paths `messages/**`, `prisma/migrations/**`, `prisma/schema.prisma`: "Ok
+  continue , et biensur on essaye de répondre ua vrais user en premier, si ça ne casse pas
+  tout le modèle, on adapte." (French: OK, go on; of course we try to answer a real user
+  first, and if it does not break the whole model, we adapt.)
+- 10:32:10 UTC, path `app/api/backup/**`: "O aussi pour 612" (also for 612). This second
+  one exists because the first did not cover the backup route: the security and
+  threat-model record on head `3c61028` reported, as a minor finding, that
+  `app/api/backup/route.ts` (a group A bulk-data path) was outside the authorization and
+  had to be added before the merge gate would record it.
+
+The PR body says the first authorization was given before the PR was opened (09:26 UTC);
+both comments were posted 45 s and 49 s before the merge (10:32:55 UTC). The parser of
+the merge gate (`parseAuthorizationComments`), run by this write-up on the live comments,
+accepts both and rejects none: GitHub returned the bodies, accented French included, in
+the exact form `authorize.ts` checks, which answers the open question of #607's review for
+these two. The two cover all 47 hard-block paths of #612's diff (44 message catalogs, the
+schema, the migration, the backup route). #610 also touched group A (`lib/prompts/**`,
+`lib/llm/**`, `messages/**`), but implements a maintainer issue, so no authorization was
+needed. Whether each merge went through `automation/publish/merge.ts` is not recorded in
+anything this write-up can read; the timing is consistent with it.
+
+**Trust policy at merge.** Rollback tags at the pre-merge `main`, checked on the remote:
+`autonomy-baseline-2026-12-07-610` (`1022aba`, before #610) and
+`autonomy-baseline-2026-12-08-612` (`075127f`, before #612). Review records, 12 in all:
+#609 two (security; correctness and works) on `df28e4f`; #610 three on `c2a9c14`
+(correctness and works; security and threat-model; translation quality) and a delta record
+on `c0207ea`; #612 three on `3c61028`, one of them `needs-changes` (translation quality, a
+major: the German speed and pace columns both read "Tempo"; now "Geschw."), and two on
+`c70acae`, both ready; #613 one (correctness and tests). The #610 fixup answered its
+reviews with a repair step for out-of-range values, a cap of 20 generations a day next to
+the 10 a minute, and three translation fixes. Every record's `createdAt` is 33 s to 2 min
+44 s before its comment: L68's rule held. #609 and #612 were merged on a head that adds only
+a merge of `main` (`bfdc7a8`, `2f229fd`); CI was green (five checks) on every merged head.
+
+**Green gate.** Ledger `verify` lines from the #607 merge to the #612 merge: 9. One is
+#608's own default-tier run (green), not counted here. The other 8 are `--full`: 6 green, 2
+red, none interrupted. Every merged PR has a green `--full` line on the tree of its
+reviewed head: #609 `df28e4f`, #610 `c2a9c14` and `c0207ea`, #612 `3c61028` and `c70acae`,
+#613 `b11a857`. The two red runs are both #612's fixup head `c70acae`, at the unit tier
+(09:41 to 09:49 and 09:51 to 09:55 UTC), then green on the same tree (09:56 to 10:11);
+under #598's rule the later green decides. They coincide with the #613 tick's load
+reproduction (lesson L69 below). The PR bodies say each gate ran pinned
+(`GYMCOACH_HEAVY_SLOTS=1 taskset -c 4-11`); the ledger does not record the pinning.
+
+**Still open.**
+- #496: the five follow-ups its comment lists (no idempotency key on a taken-over send,
+  `claimedAt` not cleared, refusals never reset by Keep, an account switch counted against
+  the owner, translations not checked by native speakers); items 3 and 4 as before.
+- #611: the Plan today follow-ups from the reviews of #610 (gym availability for gyms
+  without items, a preview before start, the "Generated sessions" program found by its
+  English name, near-duplicate exercises, demo routing by a prompt sentence, the
+  `adjustments` the card does not show).
+- #558: slices 1 to 3 shipped; slice 4 (the coach and the program generator writing cardio
+  prescriptions) touches `lib/prompts/**` and `lib/llm/**` and needs a new operator OK
+  (orchestrator's note).
+- #593: open. #613 left `editable-sets-table` reduced (9 to 14% less time) but still red in
+  3 of 6 runs at load 25 to 29, and the `canary-live` reordering, which would give each test
+  its own 300 s, as a maintainer call. #613's findings are in its PR body; #593 has no
+  comment about them.
+
+**One metric.** 4 PRs merged, 0 abandoned, 0 reverted. Token spend: the ledger has 18
+agents in the window. Two are #608's write-up and its review (about $5.93 at API list
+prices) and are left out. The other 16: 4 Fable 5.2 implementers (389 responses, 424,187
+output tokens; no list price in `automation/usage/prices.ts`) and 12 Opus 5.5 reviewers
+at about $8.54 at API list prices. All 12 reviewers carry the PR in `prRefs`; the four
+implementers do not, and are matched to #609, #610, #612 and #613 by their times only. The
+orchestrating session (a new one, from 2026-12-07) has no session line yet, so its share is
+not computed, and neither is cost per accepted change.
+
+**Correction to the previous entry.** It said the counted agents' `prRefs` were empty;
+three of the 22 carry one (two #594 reviewers, one #595 reviewer). Corrected in place.
+
+**Lessons.** L69 (new): a tick that generates load never runs beside a tick that gates.
+The #613 tick ran 16 busy loops for about 25 minutes (the duration is the orchestrator's
+observation; the busy loops and load 24 to 30 are in #613's body) while #612's fixup gate
+ran; that gate went red twice at the unit tier and passed on the same tree once the load
+was gone. The orchestrator names the failing tests as `cpu-cost`, `workout-card`,
+`static-ui-localization` and `canary-live`; the ledger records only the tier, and
+`static-ui-localization.test.tsx` is in #612's diff (three `null` fixture fields), so
+"outside its diff" holds for three of the four. -> `06-orchestration.md` and
+`implement-issue` step 5. L70 (new): reviewer prompts asked for a `not-ready` verdict and
+line `0`, and one reviewer wrote `title` and `detail`; the schema accepts `needs-changes`,
+`null` and `claim`, and the orchestrator mapped them before posting. -> `ship-pr` step 4.
+
+**Media.** No captured page changed visibly at rest: the Plan today card is on
+`/session/new`, which no screenshot or clip captures; the Keep / Discard warning appears
+only with parked legacy sets; the "Machine" column is on the history session page, not on
+the calendar that `history.png` shows. No re-shoot. Owed, as before plus this batch: the
+program editor (cardio rows with intensity and machine settings), `print-sheet.png` (a
+cardio row now reads "20 min · 5 km/h · 2% incline · RPE 5"; the script has no shot for
+it), the history session page, the settings page, and the session start page with Plan
+today. The recorded session clip still predates free switching, RPE and the free session
+(past its staleness cap).
