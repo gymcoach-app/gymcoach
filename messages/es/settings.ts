@@ -259,9 +259,31 @@ export const settings = {
     create: 'Crear conexión',
     created: 'Conexión MCP creada.',
     createError: 'No se pudo crear la conexión MCP.',
-    writeAccess: 'Permitir cambios en los datos guardados',
-    writeAccessDescription:
-      'ChatGPT puede crear y editar programas, actualizar el inventario de tu gimnasio (pesos libres, equipo y sus fotos) y actualizar datos del historial de entrenamiento, como el equipo registrado en series pasadas, después de mostrarte la acción para que la confirmes.',
+    permissions: 'Permisos para cambiar los datos guardados',
+    permissionsDescription:
+      'La lectura siempre está permitida. Activa solo lo que esta conexión puede cambiar; el agente te seguirá mostrando cada cambio para que lo confirmes. Los permisos no se pueden editar después: crea una conexión nueva.',
+    scopes: {
+      programsWrite: {
+        name: 'Programas',
+        description:
+          'Crear y editar programas, sus entrenamientos y ejercicios, y activar un programa.',
+      },
+      equipmentWrite: {
+        name: 'Equipo del gimnasio',
+        description:
+          'Actualizar los pesos libres, el equipo y sus fotos, y el equipo registrado en series pasadas.',
+      },
+      profileWrite: {
+        name: 'Perfil',
+        description:
+          'Actualizar propiedades del perfil, como tu peso corporal actual.',
+      },
+      sessionsWrite: {
+        name: 'Sesiones',
+        description:
+          'Reservado para registrar sesiones y series. Ninguna herramienta lo usa todavía; cuando exista, solo las conexiones con este permiso podrán usarla.',
+      },
+    },
     readyTitle: 'La URL del conector de ChatGPT está lista',
     readyDescription:
       'Cópiala ahora. La parte secreta solo se muestra una vez. En ChatGPT elige sin autenticación, porque la URL ya contiene un token privado.',
@@ -269,7 +291,7 @@ export const settings = {
     copy: 'Copiar la URL del conector',
     activeKeys: 'Conexiones activas',
     noKeys: 'Aún no hay conexiones MCP.',
-    readWrite: 'Lectura y escritura',
+    grants: 'Puede cambiar: {scopes}',
     readOnly: 'Solo lectura',
     lastUsed: 'usada el {date}',
     revoke: 'Revocar conexión',

@@ -259,9 +259,31 @@ export const settings = {
     create: 'Criar conexão',
     created: 'Conexão MCP criada.',
     createError: 'Não foi possível criar a conexão MCP.',
-    writeAccess: 'Permitir alterações nos dados salvos',
-    writeAccessDescription:
-      'O ChatGPT pode criar e editar programas, atualizar o inventário da sua academia (pesos livres, equipamentos e suas fotos) e atualizar dados do histórico de treino, como o equipamento registrado em séries anteriores, depois de mostrar a ação para você confirmar.',
+    permissions: 'Permissões para alterar os dados salvos',
+    permissionsDescription:
+      'A leitura é sempre permitida. Ative apenas o que esta conexão pode alterar; o agente ainda mostra cada alteração para você confirmar. As permissões não podem ser editadas depois: crie uma nova conexão.',
+    scopes: {
+      programsWrite: {
+        name: 'Programas',
+        description:
+          'Criar e editar programas, seus treinos e exercícios, e ativar um programa.',
+      },
+      equipmentWrite: {
+        name: 'Equipamentos da academia',
+        description:
+          'Atualizar pesos livres, equipamentos e suas fotos, e o equipamento registrado em séries anteriores.',
+      },
+      profileWrite: {
+        name: 'Perfil',
+        description:
+          'Atualizar propriedades do perfil, como o seu peso corporal atual.',
+      },
+      sessionsWrite: {
+        name: 'Sessões',
+        description:
+          'Reservada para registrar sessões e séries. Nenhuma ferramenta a usa ainda; quando existir, apenas conexões com esta permissão poderão usá-la.',
+      },
+    },
     readyTitle: 'A URL do conector do ChatGPT está pronta',
     readyDescription:
       'Copie agora. A parte secreta só é mostrada uma vez. No ChatGPT, escolha sem autenticação, porque a URL já contém um token privado.',
@@ -269,7 +291,7 @@ export const settings = {
     copy: 'Copiar a URL do conector',
     activeKeys: 'Conexões ativas',
     noKeys: 'Nenhuma conexão MCP ainda.',
-    readWrite: 'Leitura e escrita',
+    grants: 'Pode alterar: {scopes}',
     readOnly: 'Somente leitura',
     lastUsed: 'usada em {date}',
     revoke: 'Revogar conexão',

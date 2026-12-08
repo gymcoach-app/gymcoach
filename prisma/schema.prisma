@@ -79,7 +79,13 @@ model McpAccessToken {
   name        String
   tokenHash   String    @unique
   tokenPrefix String
+  // Deprecated since token scopes (issue #331): nothing reads it. It is still
+  // written (true only when the token holds every scope the flag used to
+  // grant) so a rollback to a version that enforces it cannot widen a token.
   canWrite    Boolean   @default(false)
+  // Per-domain write scopes, validated against MCP_SCOPES in lib/mcp/scopes.ts
+  // on write and on read. Empty means read-only.
+  scopes      String[]  @default([])
   createdAt   DateTime  @default(now())
   lastUsedAt  DateTime?
   revokedAt   DateTime?

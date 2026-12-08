@@ -45,6 +45,7 @@ import {
 import { guardToolHandler } from '@/lib/mcp/errors';
 import { consumeMcpWriteQuota, MCP_MAX_TOOL_INPUT_ELEMENTS } from '@/lib/mcp/limits';
 import { updateUserProperties } from '@/lib/user-properties';
+import { MCP_SCOPES, type McpScope } from '@/lib/mcp/scopes';
 
 export const GYMCOACH_MCP_INSTRUCTIONS = `GymCoach stores the trainee's profile, gyms, equipment, programs, workout history, sets, RIR, goals and recovery signals.
 
@@ -81,17 +82,6 @@ function result(data: Record<string, unknown>) {
     content: [{ type: 'text' as const, text: JSON.stringify(data, null, 2) }],
     structuredContent: data,
   };
-}
-
-function requireWrite(principal: McpPrincipal) {
-  if (!principal.canWrite) {
-    throw new Error(
-      'This GymCoach MCP token is read-only. Create a write-enabled token in Settings.',
-    );
-  }
-  // Every write tool calls this once, so the per-token write limit covers them
-  // all (issue #376).
-  consumeMcpWriteQuota(principal.tokenId);
 }
 
 async function getOwnedProgram(userId: string, programId?: string) {
@@ -152,6 +142,73 @@ const MCP_CAPABILITY_INDEX = {
   allTools: GYMCOACH_MCP_TOOL_NAMES,
   ...MCP_CAPABILITY_GROUPS,
 };
+
+// Token scopes (issue #331). Every capability group that has write tools maps
+// to the one scope those tools require; the mapped type makes a new write
+// group without a scope a compile error, and the integration test checks that every
+// write tool refuses a token that lacks its scope.
+type CapabilityGroups = typeof MCP_CAPABILITY_GROUPS;
+type WriteGroupName = {
+  [Name in keyof CapabilityGroups]: CapabilityGroups[Name] extends { write: readonly string[] }
+    ? Name
+    : never;
+}[keyof CapabilityGroups];
+type McpWriteToolName = CapabilityGroups[WriteGroupName]['write'][number];
+
+const MCP_WRITE_GROUP_SCOPES: Record<WriteGroupName, McpScope> = {
+  profile: 'profile:write',
+  gyms: 'equipment:write',
+  equipmentHistory: 'equipment:write',
+  programs: 'programs:write',
+};
+
+// Scope to the exact tool names it enables. A scope no tool uses yet
+// (sessions:write) maps to an empty list.
+export const GYMCOACH_MCP_SCOPE_TOOLS = Object.fromEntries(
+  MCP_SCOPES.map((scope) => [
+    scope,
+    (Object.keys(MCP_WRITE_GROUP_SCOPES) as WriteGroupName[])
+      .filter((group) => MCP_WRITE_GROUP_SCOPES[group] === scope)
+      .flatMap((group): McpWriteToolName[] => [...MCP_CAPABILITY_GROUPS[group].write]),
+  ]),
+) as Record<McpScope, McpWriteToolName[]>;
+
+function scopeForWriteTool(tool: McpWriteToolName): McpScope {
+  const scope = MCP_SCOPES.find((candidate) => GYMCOACH_MCP_SCOPE_TOOLS[candidate].includes(tool));
+  // Unreachable: every write tool belongs to a group and every group has a scope.
+  if (!scope) throw new Error('Server error.');
+  return scope;
+}
+
+// Called first by every write tool with its own name: the token must hold the
+// scope of that tool's domain. The deprecated canWrite flag plays no part.
+function requireWrite(principal: McpPrincipal, tool: McpWriteToolName) {
+  const scope = scopeForWriteTool(tool);
+  if (!principal.scopes.includes(scope)) {
+    throw new Error(
+      principal.scopes.length === 0
+        ? `This GymCoach MCP token is read-only: ${tool} requires the ${scope} scope. Create a connection with that permission in Settings.`
+        : `This GymCoach MCP token lacks the ${scope} scope, which ${tool} requires. Create a connection with that permission in Settings.`,
+    );
+  }
+  // Every write tool calls this once, so the per-token write limit covers them
+  // all (issue #376).
+  consumeMcpWriteQuota(principal.tokenId);
+}
+
+function writeAccessNote(scopes: readonly McpScope[]): string {
+  if (scopes.length === 0) {
+    return 'This connection is read-only: every tool listed under "write" is refused. Do not plan around them; tell the trainee a connection with the needed permission from Settings is required for changes.';
+  }
+  const missing = MCP_SCOPES.filter(
+    (scope) => !scopes.includes(scope) && GYMCOACH_MCP_SCOPE_TOOLS[scope].length > 0,
+  );
+  const confirmation =
+    'Each write tool still requires confirmed: true after the trainee agreed to the change.';
+  return missing.length === 0
+    ? `This connection can call the tools listed under "write". ${confirmation}`
+    : `This connection can call only the write tools of its granted scopes (${scopes.join(', ')}); see "scopes". Tools of ${missing.join(', ')} are refused: do not plan around them. ${confirmation}`;
+}
 
 export function createGymCoachMcpServer({ principal, baseUrl }: ServerOptions): McpServer {
   const server = new McpServer(
@@ -214,12 +271,18 @@ export function createGymCoachMcpServer({ principal, baseUrl }: ServerOptions): 
       result({
         discoveryRule:
           'Prefer one complete tools/list. If unavailable, call get_mcp_capability_index once, then use exact names. Stop repeated synonym probing.',
-        // Same flag requireWrite checks: the index is served to read-only
-        // connections too, and they must not plan around tools they cannot call.
-        writeAccess: principal.canWrite,
-        writeAccessNote: principal.canWrite
-          ? 'This connection can call the tools listed under "write". Each one still requires confirmed: true after the trainee agreed to the change.'
-          : 'This connection is read-only: every tool listed under "write" is refused. Do not plan around them; tell the trainee a write-enabled connection from Settings is needed for changes.',
+        // Same scopes requireWrite checks: the index is served to every
+        // connection, and none must plan around tools it cannot call.
+        writeAccess: principal.scopes.length > 0,
+        writeAccessNote: writeAccessNote(principal.scopes),
+        scopes: {
+          granted: [...principal.scopes],
+          tools: MCP_SCOPES.map((scope) => ({
+            scope,
+            granted: principal.scopes.includes(scope),
+            tools: GYMCOACH_MCP_SCOPE_TOOLS[scope],
+          })),
+        },
         capabilities: MCP_CAPABILITY_INDEX,
       }),
     ),
@@ -314,7 +377,7 @@ export function createGymCoachMcpServer({ principal, baseUrl }: ServerOptions): 
       },
     },
     guardToolHandler(async ({ gymId, confirmed: _confirmed, ...patch }) => {
-      requireWrite(principal);
+      requireWrite(principal, 'update_gym_free_weights');
       const { gym, previous } = await updateOwnedGymFreeWeights(principal.userId, gymId, patch);
       return result({ ok: true, gym, previous });
     }),
@@ -348,7 +411,7 @@ export function createGymCoachMcpServer({ principal, baseUrl }: ServerOptions): 
       },
     },
     guardToolHandler(async ({ gymId, confirmed: _confirmed, ...input }) => {
-      requireWrite(principal);
+      requireWrite(principal, 'upsert_gym_equipment');
       const previous = await findOwnedGymEquipmentUpsertTarget(principal.userId, gymId, input);
       const saved = await upsertOwnedGymEquipment(principal.userId, gymId, input);
       return result({ ok: true, ...saved, previous });
@@ -376,7 +439,7 @@ export function createGymCoachMcpServer({ principal, baseUrl }: ServerOptions): 
       },
     },
     guardToolHandler(async ({ equipmentId, clear, imageBase64, mimeType }) => {
-      requireWrite(principal);
+      requireWrite(principal, 'set_gym_equipment_image');
       // Uploaded bytes or clear only: an external URL written by an agent would be
       // handed back to every later MCP client, so that mode stays web-UI only.
       if ((clear === true) === (imageBase64 != null)) {
@@ -454,7 +517,7 @@ export function createGymCoachMcpServer({ principal, baseUrl }: ServerOptions): 
       },
     },
     guardToolHandler(async ({ currentWeightKg }) => {
-      requireWrite(principal);
+      requireWrite(principal, 'update_user_properties');
       const updated = await updateUserProperties(principal.userId, { currentWeightKg });
       return result({ ok: true, ...updated });
     }),
@@ -570,7 +633,7 @@ export function createGymCoachMcpServer({ principal, baseUrl }: ServerOptions): 
       },
     },
     guardToolHandler(async (input) => {
-      requireWrite(principal);
+      requireWrite(principal, 'apply_historical_equipment_backfill');
       const applied = await applyHistoricalEquipmentBackfill(principal.userId, input);
       return result(applied);
     }),
@@ -594,7 +657,7 @@ export function createGymCoachMcpServer({ principal, baseUrl }: ServerOptions): 
       },
     },
     guardToolHandler(async (input) => {
-      requireWrite(principal);
+      requireWrite(principal, 'undo_historical_equipment_backfill');
       const undone = await undoHistoricalEquipmentBackfill(principal.userId, input);
       return result(undone);
     }),
@@ -670,7 +733,7 @@ export function createGymCoachMcpServer({ principal, baseUrl }: ServerOptions): 
       },
     },
     guardToolHandler(async ({ program }) => {
-      requireWrite(principal);
+      requireWrite(principal, 'create_program');
       const id = await buildProgramFromGenerated(principal.userId, program);
       return result({ ok: true, programId: id, active: false });
     }),
@@ -694,7 +757,7 @@ export function createGymCoachMcpServer({ principal, baseUrl }: ServerOptions): 
       },
     },
     guardToolHandler(async ({ programId, values }) => {
-      requireWrite(principal);
+      requireWrite(principal, 'update_program_metadata');
       await getOwnedProgram(principal.userId, programId);
       const program = await db.program.update({
         where: { id: programId },
@@ -727,7 +790,7 @@ export function createGymCoachMcpServer({ principal, baseUrl }: ServerOptions): 
       },
     },
     guardToolHandler(async ({ programId, workout: input }) => {
-      requireWrite(principal);
+      requireWrite(principal, 'add_workout');
       const id = await getOwnedProgram(principal.userId, programId);
       const workoutId = await addWorkoutToProgram(principal.userId, id, input);
       const workout = await db.workout.findUnique({
@@ -756,7 +819,7 @@ export function createGymCoachMcpServer({ principal, baseUrl }: ServerOptions): 
       },
     },
     guardToolHandler(async ({ workoutId, exercise: input }) => {
-      requireWrite(principal);
+      requireWrite(principal, 'add_program_exercise');
       const workout = await db.workout.findFirst({
         where: { id: workoutId, program: { userId: principal.userId } },
         select: { id: true },
@@ -842,7 +905,7 @@ export function createGymCoachMcpServer({ principal, baseUrl }: ServerOptions): 
       },
     },
     guardToolHandler(async ({ programExerciseId, confirmed: _confirmed, ...patch }) => {
-      requireWrite(principal);
+      requireWrite(principal, 'update_program_exercise');
       const current = await db.programExercise.findFirst({
         where: { id: programExerciseId, workout: { program: { userId: principal.userId } } },
       });
@@ -876,7 +939,7 @@ export function createGymCoachMcpServer({ principal, baseUrl }: ServerOptions): 
       },
     },
     guardToolHandler(async ({ programExerciseId }) => {
-      requireWrite(principal);
+      requireWrite(principal, 'remove_program_exercise');
       const current = await db.programExercise.findFirst({
         where: { id: programExerciseId, workout: { program: { userId: principal.userId } } },
         include: { exercise: { select: { name: true } } },
@@ -908,7 +971,7 @@ export function createGymCoachMcpServer({ principal, baseUrl }: ServerOptions): 
       },
     },
     guardToolHandler(async ({ workoutId, programExerciseIds }) => {
-      requireWrite(principal);
+      requireWrite(principal, 'reorder_workout_exercises');
       const workout = await db.workout.findFirst({
         where: { id: workoutId, program: { userId: principal.userId } },
         select: { id: true },
@@ -949,7 +1012,7 @@ export function createGymCoachMcpServer({ principal, baseUrl }: ServerOptions): 
       },
     },
     guardToolHandler(async ({ programId }) => {
-      requireWrite(principal);
+      requireWrite(principal, 'activate_program');
       await getOwnedProgram(principal.userId, programId);
       await db.$transaction([
         db.program.updateMany({

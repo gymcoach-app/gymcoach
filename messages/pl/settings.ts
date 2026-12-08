@@ -259,9 +259,31 @@ export const settings = {
     create: 'Utwórz połączenie',
     created: 'Połączenie MCP utworzone.',
     createError: 'Nie udało się utworzyć połączenia MCP.',
-    writeAccess: 'Zezwól na zmiany zapisanych danych',
-    writeAccessDescription:
-      'ChatGPT może tworzyć i edytować programy, aktualizować sprzęt siłowni (wolne ciężary, sprzęt i jego zdjęcia) oraz dane historii treningów, np. sprzęt zapisany przy wcześniejszych seriach, po pokazaniu działania do potwierdzenia.',
+    permissions: 'Uprawnienia do zmiany zapisanych danych',
+    permissionsDescription:
+      'Odczyt jest zawsze dozwolony. Włącz tylko to, co to połączenie może zmieniać; agent i tak najpierw pokaże każdą zmianę do potwierdzenia. Uprawnień nie można później edytować: utwórz nowe połączenie.',
+    scopes: {
+      programsWrite: {
+        name: 'Programy',
+        description:
+          'Tworzenie i edycja programów, ich treningów i ćwiczeń oraz aktywowanie programu.',
+      },
+      equipmentWrite: {
+        name: 'Sprzęt siłowni',
+        description:
+          'Aktualizacja wolnych ciężarów, sprzętu i jego zdjęć oraz sprzętu zapisanego przy wcześniejszych seriach.',
+      },
+      profileWrite: {
+        name: 'Profil',
+        description:
+          'Aktualizacja właściwości profilu, np. aktualnej masy ciała.',
+      },
+      sessionsWrite: {
+        name: 'Sesje',
+        description:
+          'Zarezerwowane dla zapisywania sesji i serii. Żadne narzędzie jeszcze z tego nie korzysta; gdy się pojawi, użyją go tylko połączenia z tym uprawnieniem.',
+      },
+    },
     readyTitle: 'Adres URL konektora ChatGPT jest gotowy',
     readyDescription:
       'Skopiuj go teraz. Część tajna jest pokazywana tylko raz. W ChatGPT wybierz brak uwierzytelniania, bo adres URL zawiera już prywatny token.',
@@ -269,7 +291,7 @@ export const settings = {
     copy: 'Kopiuj adres URL konektora',
     activeKeys: 'Aktywne połączenia',
     noKeys: 'Brak połączeń MCP.',
-    readWrite: 'Odczyt i zapis',
+    grants: 'Może zmieniać: {scopes}',
     readOnly: 'Tylko odczyt',
     lastUsed: 'użyte {date}',
     revoke: 'Unieważnij połączenie',

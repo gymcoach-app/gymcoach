@@ -257,9 +257,31 @@ export const settings = {
     create: 'Crea connessione',
     created: 'Connessione MCP creata.',
     createError: 'Impossibile creare la connessione MCP.',
-    writeAccess: 'Consenti modifiche ai dati salvati',
-    writeAccessDescription:
-      'ChatGPT può creare e modificare programmi, aggiornare l’inventario della tua palestra (pesi liberi, attrezzatura e relative foto) e aggiornare i dati dello storico di allenamento, come l’attrezzatura registrata nelle serie passate, dopo averti mostrato l’azione da confermare.',
+    permissions: 'Permessi di modifica dei dati salvati',
+    permissionsDescription:
+      'La lettura è sempre consentita. Attiva solo ciò che questa connessione può modificare; l’agente ti mostrerà comunque ogni modifica da confermare. I permessi non si possono cambiare in seguito: crea una nuova connessione.',
+    scopes: {
+      programsWrite: {
+        name: 'Programmi',
+        description:
+          'Creare e modificare programmi, i loro allenamenti ed esercizi, e attivare un programma.',
+      },
+      equipmentWrite: {
+        name: 'Attrezzatura della palestra',
+        description:
+          'Aggiornare i pesi liberi, l’attrezzatura e le relative foto, e l’attrezzatura registrata nelle serie passate.',
+      },
+      profileWrite: {
+        name: 'Profilo',
+        description:
+          'Aggiornare proprietà del profilo, come il tuo peso corporeo attuale.',
+      },
+      sessionsWrite: {
+        name: 'Sessioni',
+        description:
+          'Riservato alla registrazione di sessioni e serie. Nessuno strumento lo usa ancora; quando esisterà, solo le connessioni con questo permesso potranno usarlo.',
+      },
+    },
     readyTitle: 'L’URL del connettore ChatGPT è pronto',
     readyDescription:
       'Copialo ora. La parte segreta viene mostrata una sola volta. In ChatGPT scegli «Nessuna autenticazione», perché l’URL contiene già un token privato.',
@@ -267,7 +289,7 @@ export const settings = {
     copy: 'Copia l’URL del connettore',
     activeKeys: 'Connessioni attive',
     noKeys: 'Ancora nessuna connessione MCP.',
-    readWrite: 'Lettura e scrittura',
+    grants: 'Può modificare: {scopes}',
     readOnly: 'Sola lettura',
     lastUsed: 'usata il {date}',
     revoke: 'Revoca connessione',

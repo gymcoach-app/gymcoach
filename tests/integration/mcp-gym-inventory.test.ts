@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { db } from '@/lib/db';
 import { setOwnedGymEquipmentImage } from '@/lib/gym-equipment';
 import { createGymCoachMcpServer } from '@/lib/mcp/server';
+import { MCP_LEGACY_WRITE_SCOPES } from '@/lib/mcp/scopes';
 
 const servers: Array<ReturnType<typeof createGymCoachMcpServer>> = [];
 const clients: Client[] = [];
@@ -12,7 +13,11 @@ const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 async function connect(userId: string, canWrite: boolean) {
   const server = createGymCoachMcpServer({
-    principal: { tokenId: `token-${userId}`, userId, canWrite },
+    principal: {
+      tokenId: `token-${userId}`,
+      userId,
+      scopes: canWrite ? MCP_LEGACY_WRITE_SCOPES : [],
+    },
     baseUrl: 'https://gymcoach.example',
   });
   const client = new Client({ name: 'gym-inventory-test', version: '1.0.0' });

@@ -337,13 +337,13 @@ on your own key - all self-hosted.
 - **Self-hosted** - your training lives in your own Postgres; the AI runs on your
   own key. No subscription, no rate-limited free tier.
 - **ChatGPT / MCP connector** - external agents can analyse your training data
-  and, when you enable "Allow changes to saved data" on the connection, change
-  it: create or edit programs (reordering a workout's exercises included),
-  maintain your gym inventory (free weights, equipment and its photos),
-  backfill the equipment on past sets with an audited undo, and update your
-  current bodyweight. Every write asks for
+  and, with the permissions you turn on for the connection, change it. Each
+  connection gets its own write scopes: programs (create or edit them,
+  reordering a workout's exercises included), gym equipment (free weights,
+  equipment and its photos, and the equipment on past sets with an audited
+  undo) and profile (your current bodyweight). Every write asks for
   confirmation and is rate limited per connection token, and a capability
-  index tool tells a client which tools exist and whether it can write. Details in
+  index tool tells a client which tools exist and which scopes it holds. Details in
   [docs/chatgpt-mcp.md](docs/chatgpt-mcp.md).
 - **Import and export** - bring history in from a Strong (warm-up, failure
   and drop set markers kept) or Hevy CSV, or from

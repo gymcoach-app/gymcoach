@@ -255,9 +255,31 @@ export const settings = {
     create: 'Créer la connexion',
     created: 'Connexion MCP créée.',
     createError: 'Impossible de créer la connexion MCP.',
-    writeAccess: 'Autoriser les modifications des données enregistrées',
-    writeAccessDescription:
-      'ChatGPT pourra créer et modifier des programmes, mettre à jour l’inventaire de votre salle (poids libres, équipements et leurs photos) et des données de l’historique d’entraînement, comme l’équipement enregistré sur des séries passées, après avoir montré l’action pour confirmation.',
+    permissions: 'Autorisations de modification des données enregistrées',
+    permissionsDescription:
+      'La lecture est toujours autorisée. Activez uniquement ce que cette connexion peut modifier ; l’agent montre quand même chaque modification pour confirmation. Les autorisations ne peuvent pas être modifiées ensuite : créez une nouvelle connexion.',
+    scopes: {
+      programsWrite: {
+        name: 'Programmes',
+        description:
+          'Créer et modifier des programmes, leurs séances et leurs exercices, et activer un programme.',
+      },
+      equipmentWrite: {
+        name: 'Équipement de la salle',
+        description:
+          'Mettre à jour les poids libres, les équipements et leurs photos, ainsi que l’équipement enregistré sur des séries passées.',
+      },
+      profileWrite: {
+        name: 'Profil',
+        description:
+          'Mettre à jour des propriétés du profil, comme votre poids corporel actuel.',
+      },
+      sessionsWrite: {
+        name: 'Séances',
+        description:
+          'Réservée à l’enregistrement de séances et de séries. Aucun outil ne l’utilise pour l’instant ; quand ce sera le cas, seules les connexions ayant cette autorisation pourront s’en servir.',
+      },
+    },
     readyTitle: 'L’URL du connecteur ChatGPT est prête',
     readyDescription:
       'Copiez-la maintenant. La partie secrète n’est affichée qu’une seule fois. Dans ChatGPT, choisissez « sans authentification » car l’URL contient déjà un jeton privé.',
@@ -265,7 +287,7 @@ export const settings = {
     copy: 'Copier l’URL du connecteur',
     activeKeys: 'Connexions actives',
     noKeys: 'Aucune connexion MCP pour l’instant.',
-    readWrite: 'Lecture et écriture',
+    grants: 'Peut modifier : {scopes}',
     readOnly: 'Lecture seule',
     lastUsed: 'utilisée le {date}',
     revoke: 'Révoquer la connexion',

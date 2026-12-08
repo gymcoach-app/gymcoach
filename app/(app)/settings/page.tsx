@@ -9,6 +9,7 @@ import { ImportSection } from '@/components/settings/import-section';
 import { cardioDistanceUnit } from '@/lib/cardio';
 import { GymProfilesSection } from '@/components/settings/gym-profiles-section';
 import { McpSection } from '@/components/settings/mcp-section';
+import { parseStoredMcpScopes } from '@/lib/mcp/scopes';
 
 export default async function SettingsPage() {
   const t = await getTranslations('settings');
@@ -46,7 +47,7 @@ export default async function SettingsPage() {
         id: true,
         name: true,
         tokenPrefix: true,
-        canWrite: true,
+        scopes: true,
         createdAt: true,
         lastUsedAt: true,
       },
@@ -98,6 +99,7 @@ export default async function SettingsPage() {
         <McpSection
           initialTokens={mcpTokens.map((token) => ({
             ...token,
+            scopes: parseStoredMcpScopes(token.scopes),
             createdAt: token.createdAt.toISOString(),
             lastUsedAt: token.lastUsedAt?.toISOString() ?? null,
           }))}

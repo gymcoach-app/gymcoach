@@ -5,6 +5,7 @@ import { db } from '@/lib/db';
 import { MCP_WRITE_RATE_LIMIT } from '@/lib/mcp/limits';
 import { createGymCoachMcpServer } from '@/lib/mcp/server';
 import { resetRateLimits } from '@/lib/rate-limit';
+import { MCP_LEGACY_WRITE_SCOPES } from '@/lib/mcp/scopes';
 
 const openServers: Array<ReturnType<typeof createGymCoachMcpServer>> = [];
 const openClients: Client[] = [];
@@ -18,7 +19,7 @@ afterEach(async () => {
 
 async function connect(userId: string, tokenId: string) {
   const server = createGymCoachMcpServer({
-    principal: { tokenId, userId, canWrite: true },
+    principal: { tokenId, userId, scopes: MCP_LEGACY_WRITE_SCOPES },
     baseUrl: 'https://gymcoach.example',
   });
   const client = new Client({ name: 'write-rate-limit-test', version: '1.0.0' });

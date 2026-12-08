@@ -2,11 +2,31 @@ import { z } from 'zod';
 import { db } from '@/lib/db';
 import { ApiError, handleApiError, parseJsonBody, requireApiUserId } from '@/lib/api';
 import { generateMcpToken, hashMcpToken, visibleMcpTokenPrefix } from '@/lib/mcp/auth';
+import { legacyCanWriteFor, mcpScopeSetSchema, parseStoredMcpScopes } from '@/lib/mcp/scopes';
 
-const createTokenSchema = z.object({
-  name: z.string().trim().min(1).max(80),
-  canWrite: z.boolean().default(false),
-});
+// strict: an unknown key is refused instead of dropped, so a client still
+// sending the retired `canWrite` flag gets a 400 rather than a token that is
+// silently read-only.
+const createTokenSchema = z
+  .object({
+    name: z.string().trim().min(1).max(80),
+    // Least privilege: no scope unless the caller asks for it.
+    scopes: mcpScopeSetSchema.default([]),
+  })
+  .strict();
+
+const tokenSelect = {
+  id: true,
+  name: true,
+  tokenPrefix: true,
+  scopes: true,
+  createdAt: true,
+  lastUsedAt: true,
+} as const;
+
+function serializeToken<T extends { scopes: string[] }>(token: T) {
+  return { ...token, scopes: parseStoredMcpScopes(token.scopes) };
+}
 
 export async function GET() {
   try {
@@ -14,16 +34,9 @@ export async function GET() {
     const tokens = await db.mcpAccessToken.findMany({
       where: { userId, revokedAt: null },
       orderBy: { createdAt: 'desc' },
-      select: {
-        id: true,
-        name: true,
-        tokenPrefix: true,
-        canWrite: true,
-        createdAt: true,
-        lastUsedAt: true,
-      },
+      select: tokenSelect,
     });
-    return Response.json(tokens);
+    return Response.json(tokens.map(serializeToken));
   } catch (err) {
     return handleApiError(err);
   }
@@ -41,25 +54,20 @@ export async function POST(req: Request) {
       data: {
         userId,
         name: input.name,
-        canWrite: input.canWrite,
+        scopes: input.scopes,
+        // Deprecated column, written for rollback safety only (see the schema).
+        canWrite: legacyCanWriteFor(input.scopes),
         tokenHash: hashMcpToken(token),
         tokenPrefix: visibleMcpTokenPrefix(token),
       },
-      select: {
-        id: true,
-        name: true,
-        tokenPrefix: true,
-        canWrite: true,
-        createdAt: true,
-        lastUsedAt: true,
-      },
+      select: tokenSelect,
     });
 
     const configuredBase = process.env.MCP_PUBLIC_URL?.trim().replace(/\/+$/, '');
     const baseUrl = configuredBase || new URL(req.url).origin;
     const connectorUrl = `${baseUrl}/mcp?token=${encodeURIComponent(token)}`;
 
-    return Response.json({ token: created, connectorUrl }, { status: 201 });
+    return Response.json({ token: serializeToken(created), connectorUrl }, { status: 201 });
   } catch (err) {
     return handleApiError(err);
   }

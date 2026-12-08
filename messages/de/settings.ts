@@ -261,9 +261,31 @@ export const settings = {
     create: 'Verbindung erstellen',
     created: 'MCP-Verbindung erstellt.',
     createError: 'MCP-Verbindung konnte nicht erstellt werden.',
-    writeAccess: 'Änderungen an gespeicherten Daten erlauben',
-    writeAccessDescription:
-      'ChatGPT darf Programme erstellen und bearbeiten, dein Gym-Inventar aktualisieren (Freihanteln, Ausrüstung und ihre Fotos) und Workout-Historiendaten aktualisieren, wie die bei vergangenen Sätzen aufgezeichnete Ausrüstung, nach Anzeige der Aktion zur Bestätigung.',
+    permissions: 'Berechtigungen zum Ändern gespeicherter Daten',
+    permissionsDescription:
+      'Lesen ist immer erlaubt. Aktiviere nur, was diese Verbindung ändern darf; der Agent zeigt jede Änderung trotzdem zuerst zur Bestätigung an. Berechtigungen lassen sich später nicht ändern: Erstelle stattdessen eine neue Verbindung.',
+    scopes: {
+      programsWrite: {
+        name: 'Programme',
+        description:
+          'Programme, ihre Workouts und Übungen erstellen und bearbeiten sowie ein Programm aktivieren.',
+      },
+      equipmentWrite: {
+        name: 'Gym-Ausrüstung',
+        description:
+          'Freihanteln, Ausrüstung und ihre Fotos sowie die bei vergangenen Sätzen aufgezeichnete Ausrüstung aktualisieren.',
+      },
+      profileWrite: {
+        name: 'Profil',
+        description:
+          'Profileigenschaften wie dein aktuelles Körpergewicht aktualisieren.',
+      },
+      sessionsWrite: {
+        name: 'Einheiten',
+        description:
+          'Reserviert für das Protokollieren von Einheiten und Sätzen. Noch nutzt kein Tool diese Berechtigung; sobald es eines gibt, können nur Verbindungen mit dieser Berechtigung es verwenden.',
+      },
+    },
     readyTitle: 'ChatGPT-Connector-URL ist fertig',
     readyDescription:
       'Kopiere sie jetzt. Der geheime Teil wird nur einmal angezeigt. Wähle in ChatGPT keine Authentifizierung, da die URL bereits ein privates Token enthält.',
@@ -271,7 +293,7 @@ export const settings = {
     copy: 'Connector-URL kopieren',
     activeKeys: 'Aktive Verbindungen',
     noKeys: 'Noch keine MCP-Verbindungen.',
-    readWrite: 'Lesen und schreiben',
+    grants: 'Darf ändern: {scopes}',
     readOnly: 'Nur lesen',
     lastUsed: 'verwendet {date}',
     revoke: 'Verbindung widerrufen',

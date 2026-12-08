@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { consumeMcpWriteQuota, MCP_WRITE_RATE_LIMIT } from '@/lib/mcp/limits';
 import { resetRateLimits } from '@/lib/rate-limit';
 import { createGymCoachMcpServer } from './server';
+import { MCP_LEGACY_WRITE_SCOPES } from '@/lib/mcp/scopes';
 
 beforeEach(() => resetRateLimits());
 
@@ -25,7 +26,7 @@ describe('MCP write limit coverage', () => {
   it('refuses every write tool once the token has spent its write budget', async () => {
     const tokenId = 'token-write-limit-coverage';
     const server = createGymCoachMcpServer({
-      principal: { tokenId, userId: 'user-1', canWrite: true },
+      principal: { tokenId, userId: 'user-1', scopes: MCP_LEGACY_WRITE_SCOPES },
       baseUrl: 'https://gymcoach.example',
     });
     for (let i = 0; i < MCP_WRITE_RATE_LIMIT; i++) consumeMcpWriteQuota(tokenId);
@@ -44,7 +45,7 @@ describe('MCP write limit coverage', () => {
 
   it('marks every tool with an explicit readOnlyHint, so none escapes the filter above', () => {
     const server = createGymCoachMcpServer({
-      principal: { tokenId: 'token-hints', userId: 'user-1', canWrite: true },
+      principal: { tokenId: 'token-hints', userId: 'user-1', scopes: MCP_LEGACY_WRITE_SCOPES },
       baseUrl: 'https://gymcoach.example',
     });
     for (const [name, tool] of Object.entries(registeredTools(server))) {

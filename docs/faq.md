@@ -130,7 +130,8 @@ read:
 3. **Review the account's MCP tokens** (Settings). A token is not tied to the
    password or to `JWT_SECRET`: it has no expiry and works until it is
    revoked. Someone who signed in with the leaked password could have created
-   one. Revoke any token the account's owner does not recognise.
+   one. Revoke any token the account's owner does not recognise; the list
+   shows what each one may change.
 4. **Change the password wherever else it was used.**
 
 Since the fix, the forms are sent as a POST, the server answers a `/login` or

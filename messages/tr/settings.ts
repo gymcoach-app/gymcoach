@@ -257,9 +257,31 @@ export const settings = {
     create: 'Bağlantı oluştur',
     created: 'MCP bağlantısı oluşturuldu.',
     createError: 'MCP bağlantısı oluşturulamadı.',
-    writeAccess: 'Kayıtlı verilerde değişikliğe izin ver',
-    writeAccessDescription:
-      'ChatGPT, işlemi onayına sunduktan sonra program oluşturup düzenleyebilir, salon ekipmanını (serbest ağırlıklar, ekipman ve fotoğrafları) güncelleyebilir ve geçmiş setlere kaydedilen ekipman gibi antrenman geçmişi verilerini güncelleyebilir.',
+    permissions: 'Kayıtlı verileri değiştirme izinleri',
+    permissionsDescription:
+      'Okumaya her zaman izin verilir. Yalnızca bu bağlantının değiştirebileceği alanları aç; ajan her değişikliği yine önce onayına sunar. İzinler sonradan düzenlenemez: bunun yerine yeni bir bağlantı oluştur.',
+    scopes: {
+      programsWrite: {
+        name: 'Programlar',
+        description:
+          'Programları, antrenmanlarını ve egzersizlerini oluşturup düzenleme ve bir programı etkinleştirme.',
+      },
+      equipmentWrite: {
+        name: 'Salon ekipmanı',
+        description:
+          'Serbest ağırlıkları, ekipmanı ve fotoğraflarını, ayrıca geçmiş setlere kaydedilen ekipmanı güncelleme.',
+      },
+      profileWrite: {
+        name: 'Profil',
+        description:
+          'Güncel vücut ağırlığın gibi profil özelliklerini güncelleme.',
+      },
+      sessionsWrite: {
+        name: 'Seanslar',
+        description:
+          'Seans ve set kaydı için ayrılmıştır. Henüz hiçbir araç bunu kullanmıyor; kullanan bir araç geldiğinde yalnızca bu izne sahip bağlantılar onu kullanabilir.',
+      },
+    },
     readyTitle: "ChatGPT bağlayıcı URL'si hazır",
     readyDescription:
       'Şimdi kopyala. Gizli kısım yalnızca bir kez gösterilir. ChatGPT\'de kimlik doğrulama olarak "yok" seç, çünkü URL zaten özel bir token içeriyor.',
@@ -267,7 +289,7 @@ export const settings = {
     copy: "Bağlayıcı URL'sini kopyala",
     activeKeys: 'Aktif bağlantılar',
     noKeys: 'Henüz MCP bağlantısı yok.',
-    readWrite: 'Okuma ve yazma',
+    grants: 'Değiştirebilir: {scopes}',
     readOnly: 'Yalnızca okuma',
     lastUsed: 'son kullanım: {date}',
     revoke: 'Bağlantıyı iptal et',

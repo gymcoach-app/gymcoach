@@ -249,9 +249,31 @@ export const settings = {
     create: 'Create connection',
     created: 'MCP connection created.',
     createError: 'Could not create the MCP connection.',
-    writeAccess: 'Allow changes to saved data',
-    writeAccessDescription:
-      'ChatGPT may create and edit programs, update your gym inventory (free weights, equipment and its photos) and update workout history data, such as the equipment recorded on past sets, after showing the action for confirmation.',
+    permissions: 'Permissions to change saved data',
+    permissionsDescription:
+      'Reading is always allowed. Turn on only what this connection may change; the agent still shows each change for confirmation first. Permissions cannot be edited later: create a new connection instead.',
+    scopes: {
+      programsWrite: {
+        name: 'Programs',
+        description:
+          'Create and edit programs, their workouts and exercises, and activate a program.',
+      },
+      equipmentWrite: {
+        name: 'Gym equipment',
+        description:
+          'Update free weights, equipment and its photos, and the equipment recorded on past sets.',
+      },
+      profileWrite: {
+        name: 'Profile',
+        description:
+          'Update profile properties such as your current bodyweight.',
+      },
+      sessionsWrite: {
+        name: 'Sessions',
+        description:
+          'Reserved for logging sessions and sets. No tool uses it yet; once one does, only connections with this permission can use it.',
+      },
+    },
     readyTitle: 'ChatGPT connector URL is ready',
     readyDescription:
       'Copy it now. The secret part is shown only once. In ChatGPT choose no authentication because the URL already contains a private token.',
@@ -259,7 +281,7 @@ export const settings = {
     copy: 'Copy connector URL',
     activeKeys: 'Active connections',
     noKeys: 'No MCP connections yet.',
-    readWrite: 'Read and write',
+    grants: 'Can change: {scopes}',
     readOnly: 'Read only',
     lastUsed: 'used {date}',
     revoke: 'Revoke connection',

@@ -1,12 +1,15 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { db } from '@/lib/db';
+import { parseStoredMcpScopes, type McpScope } from '@/lib/mcp/scopes';
 
 const TOKEN_PREFIX = 'gmc_';
 
 export interface McpPrincipal {
   tokenId: string;
   userId: string;
-  canWrite: boolean;
+  // Write scopes the token holds (lib/mcp/scopes.ts). Empty means read-only.
+  // The deprecated canWrite column is not read: scopes are the only authority.
+  scopes: readonly McpScope[];
 }
 
 export function generateMcpToken(): string {
@@ -39,7 +42,7 @@ export async function authenticateMcpRequest(req: Request): Promise<McpPrincipal
 
   const row = await db.mcpAccessToken.findUnique({
     where: { tokenHash: hashMcpToken(token) },
-    select: { id: true, userId: true, canWrite: true, revokedAt: true, lastUsedAt: true },
+    select: { id: true, userId: true, scopes: true, revokedAt: true, lastUsedAt: true },
   });
   if (!row || row.revokedAt) return null;
 
@@ -50,5 +53,5 @@ export async function authenticateMcpRequest(req: Request): Promise<McpPrincipal
       .catch(() => {});
   }
 
-  return { tokenId: row.id, userId: row.userId, canWrite: row.canWrite };
+  return { tokenId: row.id, userId: row.userId, scopes: parseStoredMcpScopes(row.scopes) };
 }

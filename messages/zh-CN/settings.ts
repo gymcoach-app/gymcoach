@@ -223,9 +223,31 @@ export const settings = {
     create: '创建连接',
     created: 'MCP 连接已创建。',
     createError: '创建 MCP 连接失败。',
-    writeAccess: '允许修改已保存的数据',
-    writeAccessDescription:
-      '经操作确认后，ChatGPT 可以创建和编辑训练计划、更新健身房器械清单（包括自由重量器械、设备及其照片），以及修改训练历史数据，例如历史训练组关联的器械。',
+    permissions: '修改已保存数据的权限',
+    permissionsDescription:
+      '始终允许读取。请只开启此连接可以修改的内容；每次修改前，智能体仍会先展示操作供你确认。权限创建后无法更改：如需调整，请新建连接。',
+    scopes: {
+      programsWrite: {
+        name: '训练计划',
+        description:
+          '创建和编辑训练计划及其训练日和动作，并启用训练计划。',
+      },
+      equipmentWrite: {
+        name: '健身房器械',
+        description:
+          '更新自由重量器械、设备及其照片，以及历史训练组关联的器械。',
+      },
+      profileWrite: {
+        name: '个人资料',
+        description:
+          '更新个人资料属性，例如当前体重。',
+      },
+      sessionsWrite: {
+        name: '训练记录',
+        description:
+          '预留给记录训练和训练组。目前还没有工具使用此权限；将来有工具使用时，只有拥有此权限的连接才能调用。',
+      },
+    },
     readyTitle: 'ChatGPT 连接地址已就绪',
     readyDescription:
       '请立即复制连接地址，其中的密钥部分只会显示一次。在 ChatGPT 中选择“无需身份验证”，因为该地址已经包含私人访问令牌。',
@@ -233,7 +255,7 @@ export const settings = {
     copy: '复制连接地址',
     activeKeys: '有效连接',
     noKeys: '暂无 MCP 连接。',
-    readWrite: '读取与写入',
+    grants: '可修改：{scopes}',
     readOnly: '仅限读取',
     lastUsed: '上次使用：{date}',
     revoke: '撤销连接',

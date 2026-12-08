@@ -1,11 +1,25 @@
 // @vitest-environment jsdom
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { McpSection } from './mcp-section';
+import { McpSection, type McpTokenSummary } from './mcp-section';
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
+
+function token(overrides: Partial<McpTokenSummary>): McpTokenSummary {
+  return {
+    id: 'token-1',
+    name: 'ChatGPT',
+    tokenPrefix: 'gmc_test',
+    scopes: [],
+    createdAt: '2026-01-01T00:00:00.000Z',
+    lastUsedAt: null,
+    ...overrides,
+  };
+}
 
 describe('McpSection', () => {
   it('formats the last-used date through the app formatter', () => {
@@ -18,19 +32,73 @@ describe('McpSection', () => {
     render(
       <McpSection
         initialTokens={[
-          {
-            id: 'token-1',
-            name: 'ChatGPT',
-            tokenPrefix: 'gmc_test',
-            canWrite: true,
-            createdAt: '2026-01-01T00:00:00.000Z',
+          token({
+            scopes: ['programs:write', 'equipment:write', 'profile:write'],
             lastUsedAt: '2026-01-02T23:30:00.000Z',
-          },
+          }),
         ]}
       />,
     );
 
     expect(screen.getByText(/used 01\/02\/2026/u)).toBeInTheDocument();
     expect(browserDateFormatter).not.toHaveBeenCalled();
+  });
+
+  it('lists the scopes of each connection, or read only when it has none', () => {
+    render(
+      <McpSection
+        initialTokens={[
+          token({ id: 'a', name: 'Planner', scopes: ['programs:write', 'equipment:write'] }),
+          token({ id: 'b', name: 'Analyst', scopes: [] }),
+        ]}
+      />,
+    );
+
+    const planner = screen.getByText('Planner').parentElement!;
+    expect(within(planner).getByText('Can change: Programs, Gym equipment')).toBeInTheDocument();
+    const analyst = screen.getByText('Analyst').parentElement!;
+    expect(within(analyst).getByText('Read only')).toBeInTheDocument();
+  });
+
+  it('offers one switch per scope, all off, and sends only the chosen scopes', async () => {
+    const fetchMock = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) =>
+      Response.json(
+        {
+          token: token({ id: 'new', name: 'ChatGPT', scopes: ['equipment:write'] }),
+          connectorUrl: 'https://gymcoach.example/mcp?token=placeholder',
+        },
+        { status: 201 },
+      ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+    render(<McpSection initialTokens={[]} />);
+
+    const switches = screen.getAllByRole('switch');
+    expect(switches.map((item) => item.getAttribute('aria-label'))).toEqual([
+      'Programs',
+      'Gym equipment',
+      'Profile',
+      'Sessions',
+    ]);
+    // Least privilege: nothing is granted until the user turns it on.
+    for (const item of switches) expect(item).not.toBeChecked();
+    expect(screen.getByText(/No tool uses it yet/)).toBeInTheDocument();
+
+    // Turn two on, then one back off: only what is still on is sent.
+    await user.click(screen.getByRole('switch', { name: 'Gym equipment' }));
+    await user.click(screen.getByRole('switch', { name: 'Programs' }));
+    await user.click(screen.getByRole('switch', { name: 'Programs' }));
+    await user.click(screen.getByRole('button', { name: 'Create connection' }));
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(url).toBe('/api/mcp-tokens');
+    expect(JSON.parse(String(init?.body))).toEqual({
+      name: 'ChatGPT',
+      scopes: ['equipment:write'],
+    });
+
+    expect(await screen.findByText('Can change: Gym equipment')).toBeInTheDocument();
   });
 });
