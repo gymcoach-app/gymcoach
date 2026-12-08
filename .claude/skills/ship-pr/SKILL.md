@@ -186,6 +186,9 @@ changes on.
 
    `createdAt` is the time the record is written, read from the clock (`date -u
    +%Y-%m-%dT%H:%M:%SZ`), never a placeholder or a rounded guess (lesson L68).
+   Give the reviewer the schema's words (lesson L70): `verdict` is `ready` or
+   `needs-changes`, `line` is a positive integer or `null`, and a finding has only
+   `severity`, `file`, `line` and `claim`.
    Severities are `blocking`, `major`, `minor`, `nit`; a `ready` verdict cannot carry a
    blocking or major finding (the schema rejects it), and a file not read in full is
    listed, never implied (lesson L26). Review subagents count against the session's

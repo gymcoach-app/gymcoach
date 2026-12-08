@@ -146,6 +146,10 @@ for repo conventions; this skill assumes them.
    serializes the gates only if the others set it to 1 too; vitest sizes its pool from `os.availableParallelism()`, which
    the pin lowers). Never set `VITEST_MAX_WORKERS` for the whole gate: it overrides the
    integration tier's single worker (lessons L33, L63). The exit code must still be 0.
+   A tick that generates load on purpose (busy loops or repeated runs to reproduce a
+   timeout) runs only when no other gate runs, says so in its report, and stops the load
+   before its own gate (lesson L69); a gate that went red beside such load is re-run once
+   it is gone.
    **Read the gate's own exit code** (lesson L55): run it on its own line
    (`bash scripts/verify.sh > <log> 2>&1; status=$?`) and act on `$status` or on the
    `GREEN-GATE PASSED` line. Never pipe it into `tail` or `grep` in front of an `&&` that
