@@ -337,6 +337,7 @@ on your own key - all self-hosted.
 - **Self-hosted** - your training lives in your own Postgres; the AI runs on your
   own key. No subscription, no rate-limited free tier.
 - **ChatGPT / MCP connector** - external agents can analyse your training data
+  (your workout history included, session by session and set by set)
   and, with the permissions you turn on for the connection, change it. Each
   connection gets its own write scopes: programs (create or edit them,
   reordering a workout's exercises included), gym equipment (free weights,

@@ -347,7 +347,13 @@ describe('MCP token scopes', () => {
     const { user } = await seed('mcp-scopes-reads@test.dev');
     const client = await connect(user.id, []);
 
-    for (const tool of ['list_programs', 'list_gyms', 'get_training_context', 'list_exercises']) {
+    for (const tool of [
+      'list_programs',
+      'list_gyms',
+      'get_training_context',
+      'list_exercises',
+      'list_sessions',
+    ]) {
       const response = await client.callTool({ name: tool, arguments: {} });
       expect(response.isError, tool).toBeFalsy();
     }

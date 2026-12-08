@@ -21,7 +21,7 @@ interface ScopeIndex {
     granted: McpScope[];
     tools: Array<{ scope: McpScope; granted: boolean; tools: string[] }>;
   };
-  capabilities: Record<string, { write?: string[] }>;
+  capabilities: Record<string, { read?: string[]; write?: string[] }>;
 }
 
 const openServers: Array<ReturnType<typeof createGymCoachMcpServer>> = [];
@@ -92,6 +92,18 @@ describe('GymCoach MCP scope map', () => {
     expect(hasMcpWriteAccess(['sessions:write'])).toBe(false);
     expect(hasMcpWriteAccess(['profile:write'])).toBe(true);
     expect(hasMcpWriteAccess(['sessions:write', 'equipment:write'])).toBe(true);
+  });
+
+  it('keeps sessions:write reserved while the sessions group only has read tools', async () => {
+    const index = await capabilityIndex([]);
+    // Session reads (issue #331 step 2) need no scope and enable none.
+    expect(index.capabilities.sessions).toMatchObject({ read: ['list_sessions', 'get_session'] });
+    expect(index.capabilities.sessions).not.toHaveProperty('write');
+    expect(GYMCOACH_MCP_SCOPE_TOOLS['sessions:write']).toEqual([]);
+    expect(GYMCOACH_MCP_GRANTABLE_SCOPES).not.toContain('sessions:write');
+    const scoped = MCP_SCOPES.flatMap((scope) => GYMCOACH_MCP_SCOPE_TOOLS[scope]) as string[];
+    expect(scoped).not.toContain('list_sessions');
+    expect(scoped).not.toContain('get_session');
   });
 
   it('gives every write tool of the capability index exactly one scope', async () => {
