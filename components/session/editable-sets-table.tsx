@@ -1,9 +1,9 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Loader2, MoreVertical, Pencil, RotateCcw, Trash2, Trophy } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
-import type { Exercise, ProgramExercise, WeightUnit } from '@/lib/prisma-client';
+import type { EffortScale, Exercise, ProgramExercise, WeightUnit } from '@/lib/prisma-client';
 import type { PendingSet } from '@/lib/indexeddb';
 import type { SerializedLastPerformance } from '@/components/session/session-runner';
 import {
@@ -128,6 +128,67 @@ function equipmentLoadConstraints(
   };
 }
 
+// The equipment the next set starts on: the one of the last working set, as
+// long as the gym still lists it.
+function recentEquipmentId(
+  workingSets: PendingSet[],
+  equipmentOptions: LiveEquipmentOption[],
+): string {
+  const recent = workingSets.at(-1)?.gymEquipmentId ?? '';
+  return equipmentOptions.some((equipment) => equipment.id === recent) ? recent : '';
+}
+
+const EFFORT_RIR_VALUES = [0, 1, 2, 3, 4, 5];
+
+interface EffortSelectProps {
+  // The stored RIR, whatever the scale on screen.
+  rir: number | null;
+  scale: EffortScale;
+  label: string;
+  disabled?: boolean;
+  triggerClassName: string;
+  // The logged set the select edits; absent on the row of the next set.
+  set?: PendingSet;
+  onChange: (rir: number | null, set: PendingSet | undefined) => void;
+}
+
+// The effort select of one row. A Radix select renders its items even while
+// it is closed (the trigger reads its text from them), so a table of n rows
+// holds 7 * n items, and they were rendered again on every change of the
+// table's state: a picker opening, a digit typed, a set being saved. Memoized
+// with a handler that keeps its identity, a row's select renders again only
+// when its own value, label or state changes (issue #593: these items were
+// the largest single share of a table render).
+const EffortSelect = memo(function EffortSelect({
+  rir,
+  scale,
+  label,
+  disabled,
+  triggerClassName,
+  set,
+  onChange,
+}: EffortSelectProps) {
+  return (
+    <Select
+      value={rir == null ? 'none' : String(rir)}
+      disabled={disabled}
+      onValueChange={(value) => onChange(value === 'none' ? null : Number(value), set)}
+    >
+      <SelectTrigger aria-label={label} className={triggerClassName}>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value="none">-</SelectItem>
+        {effortOptions(scale, EFFORT_RIR_VALUES).map((value) => (
+          <SelectItem key={value} value={String(value)}>
+            {effortValue(scale, value)}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+});
+
 function initialDraft(
   pe: Props['programExercise'],
   sets: PendingSet[],
@@ -199,7 +260,6 @@ export function EditableSetsTable({
   // Effort scale (issue #390): the selects keep the stored RIR as their
   // value, so only the numbers and labels on screen follow the scale.
   const effortScale = useEffortScale();
-  const effortChoices = effortOptions(effortScale, [0, 1, 2, 3, 4, 5]);
   const [metrics, setMetrics] = useState<SetTableMetric[]>(['1RM']);
   const [draft, setDraft] = useState<DraftSet>(() =>
     initialDraft(programExercise, sets, lastPerformance, readiness, deloadActive, loadConstraints),
@@ -209,9 +269,11 @@ export function EditableSetsTable({
   const [updatingSetId, setUpdatingSetId] = useState<string | null>(null);
   const [picker, setPicker] = useState<'weight' | 'reps' | null>(null);
   const [appliedRecommendationKey, setAppliedRecommendationKey] = useState<string | null>(null);
-  const [gymEquipmentId, setGymEquipmentId] = useState('');
-  const [weightEditorOpen, setWeightEditorOpen] = useState(false);
   const workingSets = useMemo(() => sets.filter((set) => !set.isWarmup), [sets]);
+  const [gymEquipmentId, setGymEquipmentId] = useState(() =>
+    recentEquipmentId(workingSets, equipmentOptions),
+  );
+  const [weightEditorOpen, setWeightEditorOpen] = useState(false);
   const listedSets = amend ? sets : workingSets;
   const latestWorkingSetId = workingSets.at(-1)?.localId ?? null;
   // The exercise strip lets the lifter jump between exercises mid-entry. An
@@ -219,6 +281,16 @@ export function EditableSetsTable({
   // when they come back, as long as no set was logged there in between.
   const parkedDrafts = useRef(new Map<string, { draft: DraftSet; setCount: number }>());
   const shownRow = useRef({ id: programExercise.id, setCount: workingSets.length });
+  // What the draft and the selected equipment were last seeded from. The
+  // state initializers above seed the first render, so the effect below has
+  // nothing to do on mount: it used to set the same draft again there, as a
+  // new object, and render the whole table a second time (issue #593).
+  const seedKey = JSON.stringify([
+    programExercise.id,
+    programExercise.exerciseId,
+    workingSets.length,
+  ]);
+  const seededFrom = useRef(seedKey);
   const prT = useTranslations('session.setsList');
   const prBaseline = useMemo(
     () => priorSets.map((set) => ({ ...set, isWarmup: false })),
@@ -226,7 +298,14 @@ export function EditableSetsTable({
   );
 
   useEffect(() => {
-    setMetrics(loadPreferences().setTableMetrics);
+    // Stored preferences are read after mount (the server render has none).
+    // The same columns keep the same array, so the usual case renders once.
+    const stored = loadPreferences().setTableMetrics;
+    setMetrics((current) =>
+      current.length === stored.length && current.every((metric, index) => metric === stored[index])
+        ? current
+        : stored,
+    );
   }, []);
 
   function metricLabel(metric: SetTableMetric, short = false) {
@@ -264,6 +343,8 @@ export function EditableSetsTable({
   }
 
   useEffect(() => {
+    if (seededFrom.current === seedKey) return;
+    seededFrom.current = seedKey;
     const previous = shownRow.current;
     if (previous.id !== programExercise.id) {
       parkedDrafts.current.set(previous.id, { draft, setCount: previous.setCount });
@@ -289,12 +370,7 @@ export function EditableSetsTable({
     setEditingSet(null);
     setPicker(null);
     setAppliedRecommendationKey(null);
-    const recentEquipmentId = workingSets.at(-1)?.gymEquipmentId ?? '';
-    setGymEquipmentId(
-      equipmentOptions.some((equipment) => equipment.id === recentEquipmentId)
-        ? recentEquipmentId
-        : '',
-    );
+    setGymEquipmentId(recentEquipmentId(workingSets, equipmentOptions));
     // Re-seed when the active exercise or logged working-set count changes.
     // exerciseId is part of the key because an in-session replace keeps the
     // program row id: the draft of the old exercise must not carry over.
@@ -461,6 +537,27 @@ export function EditableSetsTable({
         : { weight: set.weight, reps: set.reps, rir: set.rir };
     void persistEditedSet(set, { ...current, rir });
   }
+
+  // One handler for every effort select, and the same function on every
+  // render, so that a memoized select is not rendered again for it. It reads
+  // the table's current state through a ref: an effect stores the handler of
+  // the latest render, and React runs effects before the next event.
+  function applyEffort(rir: number | null, set: PendingSet | undefined) {
+    if (set) {
+      updateEditingRir(set, rir);
+      return;
+    }
+    setDraft((current) => ({ ...current, rir }));
+    setAppliedRecommendationKey(null);
+  }
+  const latestApplyEffort = useRef(applyEffort);
+  useEffect(() => {
+    latestApplyEffort.current = applyEffort;
+  });
+  const changeEffort = useCallback(
+    (rir: number | null, set: PendingSet | undefined) => latestApplyEffort.current(rir, set),
+    [],
+  );
 
   async function confirmRow() {
     if (disabled || submitting || draft.reps <= 0 || draft.weight < 0) return;
@@ -641,28 +738,15 @@ export function EditableSetsTable({
                 >
                   {rowDraft.reps}
                 </button>
-                <Select
-                  value={rowDraft.rir == null ? 'none' : String(rowDraft.rir)}
+                <EffortSelect
+                  rir={rowDraft.rir}
+                  scale={effortScale}
+                  label={t(effortScale === 'RPE' ? 'rpe' : 'rir', { number: set.setNumber })}
                   disabled={disabled || isUpdating}
-                  onValueChange={(value) =>
-                    updateEditingRir(set, value === 'none' ? null : Number(value))
-                  }
-                >
-                  <SelectTrigger
-                    aria-label={t(effortScale === 'RPE' ? 'rpe' : 'rir', { number: set.setNumber })}
-                    className="h-9 border-transparent bg-transparent px-2 text-center [&>svg]:hidden"
-                  >
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="none">-</SelectItem>
-                    {effortChoices.map((value) => (
-                      <SelectItem key={value} value={String(value)}>
-                        {effortValue(effortScale, value)}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                  triggerClassName="h-9 border-transparent bg-transparent px-2 text-center [&>svg]:hidden"
+                  set={set}
+                  onChange={changeEffort}
+                />
                 {metrics.map((metric) => (
                   <span
                     key={metric}
@@ -782,31 +866,13 @@ export function EditableSetsTable({
             >
               {draft.reps}
             </button>
-            <Select
-              value={draft.rir == null ? 'none' : String(draft.rir)}
-              onValueChange={(value) => {
-                setDraft((current) => ({
-                  ...current,
-                  rir: value === 'none' ? null : Number(value),
-                }));
-                setAppliedRecommendationKey(null);
-              }}
-            >
-              <SelectTrigger
-                aria-label={t(effortScale === 'RPE' ? 'rpe' : 'rir', { number: currentNumber })}
-                className="h-11 px-2 text-center text-base font-semibold [&>svg]:hidden"
-              >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="none">-</SelectItem>
-                {effortChoices.map((value) => (
-                  <SelectItem key={value} value={String(value)}>
-                    {effortValue(effortScale, value)}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <EffortSelect
+              rir={draft.rir}
+              scale={effortScale}
+              label={t(effortScale === 'RPE' ? 'rpe' : 'rir', { number: currentNumber })}
+              triggerClassName="h-11 px-2 text-center text-base font-semibold [&>svg]:hidden"
+              onChange={changeEffort}
+            />
             {metrics.map((metric) => (
               <span
                 key={metric}
