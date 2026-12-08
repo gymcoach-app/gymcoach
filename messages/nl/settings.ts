@@ -260,9 +260,26 @@ export const settings = {
     create: 'Koppeling aanmaken',
     created: 'MCP-koppeling aangemaakt.',
     createError: 'Kon de MCP-koppeling niet aanmaken.',
-    writeAccess: 'Wijzigingen in opgeslagen gegevens toestaan',
-    writeAccessDescription:
-      "ChatGPT kan programma's aanmaken en bewerken, je sportschoolmateriaal bijwerken (losse gewichten, materiaal en foto's daarvan) en gegevens in je trainingsgeschiedenis bijwerken, zoals het materiaal dat bij eerdere sets is vastgelegd. De actie wordt eerst aan je getoond ter bevestiging.",
+    permissions: 'Rechten om opgeslagen gegevens te wijzigen',
+    permissionsDescription:
+      'Lezen mag altijd. Zet alleen aan wat deze koppeling mag wijzigen; de agent toont elke wijziging nog steeds eerst ter bevestiging. Rechten kun je later niet aanpassen: maak dan een nieuwe koppeling.',
+    scopes: {
+      programsWrite: {
+        name: "Programma's",
+        description:
+          "Programma's, hun trainingen en oefeningen aanmaken en bewerken, en een programma activeren.",
+      },
+      equipmentWrite: {
+        name: 'Sportschoolmateriaal',
+        description:
+          "Losse gewichten, materiaal en foto's daarvan bijwerken, en het materiaal dat bij eerdere sets is vastgelegd.",
+      },
+      profileWrite: {
+        name: 'Profiel',
+        description:
+          'Profielgegevens bijwerken, zoals je huidige lichaamsgewicht.',
+      },
+    },
     readyTitle: 'De connector-URL voor ChatGPT is klaar',
     readyDescription:
       'Kopieer hem nu. Het geheime deel wordt maar één keer getoond. Kies in ChatGPT voor geen authenticatie, want de URL bevat al een privétoken.',
@@ -270,7 +287,7 @@ export const settings = {
     copy: 'Connector-URL kopiëren',
     activeKeys: 'Actieve koppelingen',
     noKeys: 'Nog geen MCP-koppelingen.',
-    readWrite: 'Lezen en schrijven',
+    grants: 'Mag wijzigen: {scopes}',
     readOnly: 'Alleen lezen',
     lastUsed: 'gebruikt op {date}',
     revoke: 'Koppeling intrekken',

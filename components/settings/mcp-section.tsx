@@ -8,30 +8,64 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
+import { MCP_SCOPES, type McpScope } from '@/lib/mcp/scopes';
 
 export interface McpTokenSummary {
   id: string;
   name: string;
   tokenPrefix: string;
-  canWrite: boolean;
+  scopes: McpScope[];
   createdAt: string;
   lastUsedAt: string | null;
 }
 
+// Message keys of each scope under settings.mcp.scopes (a key cannot hold ':').
+// A reserved scope has no entry until it can be granted; it is then neither
+// offered nor listed.
+const SCOPE_MESSAGE_KEYS = {
+  'programs:write': 'programsWrite',
+  'equipment:write': 'equipmentWrite',
+  'profile:write': 'profileWrite',
+} as const satisfies Partial<Record<McpScope, string>>;
+
+type LabelledScope = keyof typeof SCOPE_MESSAGE_KEYS;
+
+function isLabelled(scope: McpScope): scope is LabelledScope {
+  return scope in SCOPE_MESSAGE_KEYS;
+}
+
 interface Props {
+  // Scopes the token API accepts today (GYMCOACH_MCP_GRANTABLE_SCOPES), passed
+  // in by the server page: only these get a switch.
+  grantableScopes: readonly McpScope[];
   initialTokens: McpTokenSummary[];
 }
 
-export function McpSection({ initialTokens }: Props) {
+export function McpSection({ grantableScopes, initialTokens }: Props) {
   const t = useTranslations('settings.mcp');
   const format = useFormatter();
   const [tokens, setTokens] = useState(initialTokens);
   const [name, setName] = useState('ChatGPT');
-  // Least privilege: new connections start read-only; the user opts in to write.
-  const [canWrite, setCanWrite] = useState(false);
+  // Least privilege: new connections start read-only; the user opts in to each
+  // write scope separately.
+  const [scopes, setScopes] = useState<McpScope[]>([]);
   const [creating, setCreating] = useState(false);
   const [revokingId, setRevokingId] = useState<string | null>(null);
   const [connectorUrl, setConnectorUrl] = useState<string | null>(null);
+
+  function scopeNames(tokenScopes: readonly McpScope[]): string[] {
+    return tokenScopes
+      .filter(isLabelled)
+      .map((scope) => t(`scopes.${SCOPE_MESSAGE_KEYS[scope]}.name`));
+  }
+
+  function toggleScope(scope: McpScope, enabled: boolean) {
+    setScopes((current) =>
+      MCP_SCOPES.filter((candidate) =>
+        candidate === scope ? enabled : current.includes(candidate),
+      ),
+    );
+  }
 
   async function createToken() {
     setCreating(true);
@@ -39,7 +73,7 @@ export function McpSection({ initialTokens }: Props) {
       const res = await fetch('/api/mcp-tokens', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, canWrite }),
+        body: JSON.stringify({ name, scopes }),
       });
       const body = (await res.json().catch(() => ({}))) as {
         error?: string;
@@ -104,13 +138,26 @@ export function McpSection({ initialTokens }: Props) {
           </Button>
         </div>
 
-        <label className="flex items-center justify-between gap-3 rounded-md border p-3">
-          <div>
-            <p className="text-sm font-medium">{t('writeAccess')}</p>
-            <p className="text-xs text-muted-foreground">{t('writeAccessDescription')}</p>
-          </div>
-          <Switch checked={canWrite} onCheckedChange={setCanWrite} />
-        </label>
+        <fieldset className="grid gap-2 rounded-md border p-3">
+          <legend className="px-1 text-sm font-medium">{t('permissions')}</legend>
+          <p className="text-xs text-muted-foreground">{t('permissionsDescription')}</p>
+          {grantableScopes.filter(isLabelled).map((scope) => {
+            const key = SCOPE_MESSAGE_KEYS[scope];
+            return (
+              <label key={scope} className="flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-sm font-medium">{t(`scopes.${key}.name`)}</p>
+                  <p className="text-xs text-muted-foreground">{t(`scopes.${key}.description`)}</p>
+                </div>
+                <Switch
+                  checked={scopes.includes(scope)}
+                  onCheckedChange={(enabled) => toggleScope(scope, enabled)}
+                  aria-label={t(`scopes.${key}.name`)}
+                />
+              </label>
+            );
+          })}
+        </fieldset>
 
         {connectorUrl && (
           <div className="rounded-md border border-emerald-500/40 bg-emerald-500/5 p-3">
@@ -145,7 +192,14 @@ export function McpSection({ initialTokens }: Props) {
                   <p className="truncate text-sm font-medium">{token.name}</p>
                   <p className="font-mono text-xs text-muted-foreground">{token.tokenPrefix}</p>
                   <p className="text-xs text-muted-foreground">
-                    {token.canWrite ? t('readWrite') : t('readOnly')}
+                    {scopeNames(token.scopes).length > 0
+                      ? t('grants', {
+                          scopes: format.list(scopeNames(token.scopes), {
+                            type: 'conjunction',
+                            style: 'narrow',
+                          }),
+                        })
+                      : t('readOnly')}
                     {token.lastUsedAt
                       ? ` · ${t('lastUsed', {
                           date: format.dateTime(new Date(token.lastUsedAt), {

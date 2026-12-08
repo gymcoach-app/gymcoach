@@ -10,6 +10,7 @@ import {
   MCP_SESSION_NOTES_MAX_CHARS,
   MCP_SET_NOTES_MAX_CHARS,
 } from '@/lib/mcp/limits';
+import { MCP_SCOPES, type McpScope } from '@/lib/mcp/scopes';
 
 // Issue #331, step "session reads": list_sessions and get_session give an
 // external agent the workout history. Both are read-only, work on a read-only
@@ -24,9 +25,9 @@ afterEach(async () => {
 });
 
 // Read-only by default: the session tools must not need write access.
-async function connect(userId: string, canWrite = false) {
+async function connect(userId: string, scopes: readonly McpScope[] = []) {
   const server = createGymCoachMcpServer({
-    principal: { tokenId: `token-${userId}`, userId, canWrite },
+    principal: { tokenId: `token-${userId}`, userId, scopes },
     baseUrl: 'https://gymcoach.example',
   });
   const client = new Client({ name: 'gymcoach-test', version: '1.0.0' });
@@ -529,8 +530,8 @@ describe('MCP get_session', () => {
     const victim = await seedUser('victim-get@test.dev');
     const victimSession = await seedSession(victim, '2026-11-04T18:00:00Z', 'private note');
     const attacker = await seedUser('attacker-get@test.dev');
-    // A write-enabled token gets no further than a read-only one.
-    const client = await connect(attacker.user.id, true);
+    // A token holding every scope gets no further than a read-only one.
+    const client = await connect(attacker.user.id, MCP_SCOPES);
 
     const foreign = await client.callTool({
       name: 'get_session',

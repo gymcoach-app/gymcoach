@@ -15,6 +15,7 @@ vi.mock('@/lib/auth', () => ({ getCurrentUserId: vi.fn() }));
 const mockUserId = vi.mocked(getCurrentUserId);
 
 import { PUT as putProgramExercise } from '@/app/api/program-exercises/[id]/route';
+import { MCP_LEGACY_WRITE_SCOPES } from '@/lib/mcp/scopes';
 
 const targets = {
   targetSets: 3,
@@ -124,7 +125,7 @@ afterEach(async () => {
 
 async function connect(userId: string) {
   const server = createGymCoachMcpServer({
-    principal: { tokenId: `token-${userId}`, userId, canWrite: true },
+    principal: { tokenId: `token-${userId}`, userId, scopes: MCP_LEGACY_WRITE_SCOPES },
     baseUrl: 'https://gymcoach.example',
   });
   const client = new Client({ name: 'gymcoach-test', version: '1.0.0' });

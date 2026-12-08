@@ -20,7 +20,7 @@ afterEach(async () => {
 
 async function connect(userId: string) {
   const server = createGymCoachMcpServer({
-    principal: { tokenId: `token-${userId}`, userId, canWrite: true },
+    principal: { tokenId: `token-${userId}`, userId, scopes: ['programs:write'] },
     baseUrl: 'https://gymcoach.example',
   });
   const client = new Client({ name: 'gymcoach-test', version: '1.0.0' });

@@ -1,17 +1,18 @@
 # GymCoach MCP and ChatGPT
 
 GymCoach exposes a Streamable HTTP MCP endpoint at `/mcp`. It lets external AI
-agents read the trainee context and, with an explicitly write-enabled token,
-change saved data: create or edit training programs, maintain the gym
-inventory (free weights, equipment and its images), backfill the equipment
+agents read the trainee context and, with a token that holds the matching
+write scope, change saved data: create or edit training programs, maintain the
+gym inventory (free weights, equipment and its images), backfill the equipment
 recorded on past workout sets, and update the current bodyweight.
 
 ## Connect ChatGPT
 
 1. Sign in to GymCoach and open **Settings -> ChatGPT and MCP**.
-2. Create a connection. Leave write access ("Allow changes to saved data")
-   enabled only when ChatGPT should be allowed to change saved programs, the
-   gym inventory, workout history data and the current bodyweight.
+2. Create a connection. Under "Permissions to change saved data", turn on
+   only what ChatGPT should be allowed to change: programs, gym equipment,
+   profile. With every permission off the connection is read-only. See
+   [Token scopes](#token-scopes).
 3. Copy the connector URL immediately. Its secret token is shown only once.
 4. In ChatGPT Developer Mode, create a custom connector and paste the URL.
 5. Select **No authentication**. The private query token in the URL is the
@@ -23,10 +24,9 @@ The public URL must use HTTPS. A local or LAN URL is not suitable for ChatGPT.
 
 - Raw tokens are never stored; PostgreSQL contains only their SHA-256 hashes.
 - Tokens belong to one GymCoach user and can be revoked from Settings.
-- Read-only tokens cannot call any write tool. A write-enabled token can call
-  every write tool listed below - program changes, gym inventory changes,
-  workout history changes and profile updates alike; there is no narrower
-  scope.
+- A token holds a set of write scopes, one per domain, chosen when it is
+  created. Each write tool requires the scope of its domain, and a token
+  without any scope is read-only. See [Token scopes](#token-scopes).
 - Every write tool requires an explicit `confirmed: true` argument and is
   annotated as changing saved data.
 - Each token may make at most 60 write calls per minute (all write tools
@@ -56,6 +56,47 @@ The public URL must use HTTPS. A local or LAN URL is not suitable for ChatGPT.
 For a shared or publicly distributed ChatGPT app, replace personal query-token
 authentication with OAuth before submission.
 
+## Token scopes
+
+Reading never needs a scope. Writing is granted per domain:
+
+| Scope | Permission in Settings | Write tools it enables |
+| --- | --- | --- |
+| `programs:write` | Programs | `create_program`, `update_program_metadata`, `add_workout`, `add_program_exercise`, `update_program_exercise`, `remove_program_exercise`, `reorder_workout_exercises`, `activate_program` |
+| `equipment:write` | Gym equipment | `update_gym_free_weights`, `upsert_gym_equipment`, `set_gym_equipment_image`, `apply_historical_equipment_backfill`, `undo_historical_equipment_backfill` |
+| `profile:write` | Profile | `update_user_properties` |
+| `sessions:write` | not offered | none yet: reserved for logging sessions and sets, and not grantable |
+
+- A write tool called without its scope returns a tool error that names the
+  missing scope, and changes nothing. `get_mcp_capability_index` reports the
+  scopes of the connection and the tools each one enables, so an agent can
+  check before it plans a change.
+- Scopes are fixed when the token is created. To change them, create a new
+  connection and revoke the old one.
+- `POST /api/mcp-tokens` takes `{ "name": "...", "scopes": ["programs:write"] }`.
+  An unknown scope, a duplicate or any other key is refused with `400`; without
+  `scopes` the token is read-only. The former `canWrite` flag is no longer
+  accepted or returned.
+- `sessions:write` is reserved so that session and set writes, when they
+  ship, need a permission nobody holds already. Until a tool uses it, it
+  cannot be granted: Settings does not offer it and `POST /api/mcp-tokens`
+  refuses it with `400`, like any scope that enables no tool. No token can
+  therefore gain session writes without being created for them.
+
+### Tokens created before scopes
+
+Until scopes, a connection had one "Allow changes to saved data" switch. The
+upgrade migration gives each token that had it on `programs:write`,
+`equipment:write` and `profile:write`: exactly the tools it could already
+call. It never grants `sessions:write`, and a read-only token stays read-only.
+
+The old `canWrite` column is kept but no longer read. GymCoach still writes it
+(true only for a token holding all three scopes above), so going back to the
+previous version cannot widen any token: a token with fewer scopes is read-only
+there. A token the previous version creates during such a rollback has the
+flag but no scope: once you upgrade again it is read-only, and stays so until
+you recreate it.
+
 ## MCP capabilities
 
 Resources:
@@ -69,7 +110,8 @@ Prompts:
 Read tools:
 
 - `get_mcp_capability_index` (exact tool names grouped by task, for clients that
-  cannot list tools; also says whether the connection has write access)
+  cannot list tools; also reports the connection's write scopes and the tools
+  each scope enables)
 - `get_training_context`
 - `list_exercises`
 - `list_gyms`
@@ -91,7 +133,7 @@ Read tools:
 - `list_historical_equipment_backfills` (audit trail of applied backfills, to
   find the audit ID for an undo)
 
-Write tools:
+Write tools (each needs the scope shown in [Token scopes](#token-scopes)):
 
 - `update_gym_free_weights` (replaces the supplied lists; returns the previous ones)
 - `upsert_gym_equipment` (overwrites an existing item's fields and exercise links;
@@ -122,4 +164,6 @@ Write tools:
 
 ## Health check
 
-`GET /mcp/health` returns `401` without a token and `200` for an active token.
+`GET /mcp/health` returns `401` without a token and `200` for an active token,
+with the token's `scopes` (and `canWrite`, true when it can call at least one
+write tool).

@@ -33,13 +33,18 @@ vi.mock('@/lib/gym-equipment', async (importOriginal) => {
 });
 
 import { createGymCoachMcpServer } from './server';
+import { MCP_LEGACY_WRITE_SCOPES } from '@/lib/mcp/scopes';
 
 const openServers: Array<ReturnType<typeof createGymCoachMcpServer>> = [];
 const openClients: Client[] = [];
 
 async function connect(canWrite: boolean) {
   const server = createGymCoachMcpServer({
-    principal: { tokenId: 'token-1', userId: 'user-1', canWrite },
+    principal: {
+      tokenId: 'token-1',
+      userId: 'user-1',
+      scopes: canWrite ? MCP_LEGACY_WRITE_SCOPES : [],
+    },
     baseUrl: 'https://gymcoach.example',
   });
   const client = new Client({ name: 'tool-error-mapping-test', version: '1.0.0' });
@@ -97,7 +102,7 @@ describe('MCP tool error mapping', () => {
 
     expect(res.isError).toBe(true);
     expect(JSON.stringify(res.content)).toContain(
-      'This GymCoach MCP token is read-only. Create a write-enabled token in Settings.',
+      'This GymCoach MCP token is read-only: update_gym_free_weights requires the equipment:write scope. Create a connection with that permission in Settings.',
     );
   });
 });

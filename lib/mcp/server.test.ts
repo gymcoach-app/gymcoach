@@ -7,6 +7,7 @@ import {
   GYMCOACH_MCP_TOOL_NAMES,
 } from './server';
 import { MCP_MAX_TOOL_INPUT_ELEMENTS, MCP_SESSION_LIST_MAX_LIMIT } from './limits';
+import { MCP_LEGACY_WRITE_SCOPES } from '@/lib/mcp/scopes';
 
 interface CapabilityGroup {
   tools?: string[];
@@ -31,7 +32,7 @@ afterEach(async () => {
 describe('GymCoach MCP server', () => {
   it('advertises agent instructions, resources, prompts and safe tool annotations', async () => {
     const server = createGymCoachMcpServer({
-      principal: { tokenId: 'token-1', userId: 'user-1', canWrite: true },
+      principal: { tokenId: 'token-1', userId: 'user-1', scopes: MCP_LEGACY_WRITE_SCOPES },
       baseUrl: 'https://gymcoach.example',
     });
     const client = new Client({ name: 'gymcoach-test', version: '1.0.0' });
@@ -253,7 +254,7 @@ describe('GymCoach MCP server', () => {
 
   it('tells a read-only connection that the write tools in the index are refused', async () => {
     const server = createGymCoachMcpServer({
-      principal: { tokenId: 'token-2', userId: 'user-1', canWrite: false },
+      principal: { tokenId: 'token-2', userId: 'user-1', scopes: [] },
       baseUrl: 'https://gymcoach.example',
     });
     const client = new Client({ name: 'gymcoach-test', version: '1.0.0' });
@@ -277,7 +278,7 @@ describe('GymCoach MCP server', () => {
 
   it('refuses tool arguments with more elements than the input cap before validating them', async () => {
     const server = createGymCoachMcpServer({
-      principal: { tokenId: 'token-3', userId: 'user-1', canWrite: false },
+      principal: { tokenId: 'token-3', userId: 'user-1', scopes: [] },
       baseUrl: 'https://gymcoach.example',
     });
     const client = new Client({ name: 'gymcoach-test', version: '1.0.0' });

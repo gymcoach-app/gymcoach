@@ -5,6 +5,7 @@ import { db } from '@/lib/db';
 import { createGymCoachMcpServer } from '@/lib/mcp/server';
 import { addWorkoutToProgram, buildProgramFromGenerated } from '@/lib/program-generation';
 import type { GeneratedWorkout } from '@/lib/schemas/program-generation';
+import { MCP_LEGACY_WRITE_SCOPES } from '@/lib/mcp/scopes';
 
 // An external agent asked to "add a cardio session" to the trainee's program
 // used to have only create_program (a whole new, inactive program) or
@@ -21,7 +22,11 @@ afterEach(async () => {
 
 async function connect(userId: string, canWrite = true) {
   const server = createGymCoachMcpServer({
-    principal: { tokenId: `token-${userId}`, userId, canWrite },
+    principal: {
+      tokenId: `token-${userId}`,
+      userId,
+      scopes: canWrite ? MCP_LEGACY_WRITE_SCOPES : [],
+    },
     baseUrl: 'https://gymcoach.example',
   });
   const client = new Client({ name: 'gymcoach-test', version: '1.0.0' });
