@@ -1211,3 +1211,41 @@ Format per entry: trigger/evidence, the lesson (actionable), and **Status** = `g
   values in a skill are shapes, not values to copy.
 - **Status:** graduated -> `ship-pr` step 4 (the sentence after the example record). The
   14 records stay as posted: a posted record is never edited.
+
+### L69 - A tick that generates load never runs beside a tick that gates
+- **Trigger:** 2026-12-08, #613 (#593 part 4) and #612 (#558 slice 3). To reproduce the
+  unit-tier timeouts of #593, the #613 tick ran 16 busy loops (`node -e 'for(;;){}'`) on
+  the 12 threads, which its body records (load 24 to 30 with a second gate on the
+  machine); the orchestrator reports the loops ran for about 25 minutes. Meanwhile the
+  #612 fixup gate ran on head `c70acae`. The ledger shows two `--full` runs on that tree
+  red at the unit tier (09:41 to 09:49 and 09:51 to 09:55 UTC, the first one's unit tier
+  454 s against 231 s for the same PR's calm run at 09:09), then a green run on the same
+  tree (09:56 to 10:11), after which the PR merged. The orchestrator reports the failing
+  tests as `cpu-cost`, `workout-card`, `static-ui-localization` and `canary-live`; the
+  ledger does not record test names. Three of those files are outside #612's diff;
+  `static-ui-localization.test.tsx` is in it, but only for three `null` fixture fields.
+  L61 held (the red runs were not pushed on), but two gate runs and a fixup tick's time
+  were spent on load another tick made on purpose.
+- **Lesson:** load generation (busy loops, stress runs, repeated test loops to reproduce a
+  timeout) is itself a heavy job. It runs only when no gate runs on the machine, and no
+  gate starts while it runs; the orchestrator schedules them, the slot count does not
+  see busy loops. A gate that went red while a load tick ran is re-run after the load is
+  gone, and the report says so.
+- **Status:** graduated -> `06-orchestration.md` ("Concurrent ticks", the "Concurrency is
+  capped" item) and `implement-issue` step 5 (the paragraph on gates on one busy machine).
+  Recorded from the orchestrator's observation; the ledger confirms the runs and times.
+
+### L70 - A review record uses the schema's words: `needs-changes`, a `null` line, `claim`
+- **Trigger:** 2026-12-07 and 2026-12-08, the reviews of #609 to #613 (orchestrator's
+  observation, which does not name the PRs). Reviewer prompts asked for a verdict `not-ready` and line `0` when no line
+  applied; one reviewer wrote `title` and `detail` instead of `claim`. The record schema
+  (`automation/review/schema.ts`) accepts only `ready` or `needs-changes`, a positive
+  integer or `null` for `line`, and the keys `severity`, `file`, `line`, `claim` (strict).
+  The orchestrator mapped the values before posting without changing their meaning; the
+  posted records use `needs-changes` (one, on #612) and `line: null` (on #610, #612 and
+  #613). The example
+  record in `ship-pr` step 4 shows only `ready` and a numeric line, so it did not settle
+  either case.
+- **Lesson:** the reviewer brief names the accepted values, so a record is posted as the
+  reviewer wrote it, not reworded by the orchestrator.
+- **Status:** graduated -> `ship-pr` step 4 (one sentence after the example record).

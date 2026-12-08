@@ -157,6 +157,12 @@ reverted forward, re-shipped as PR #279).
   PR's pass 2) goes out in batches of at most three: dispatch three, then the fourth after
   a completion notification; or the operator raises `GYMCOACH_MAX_SUBAGENTS` for that
   session. `GYMCOACH_SESSION_TOKEN_BUDGET` bounds a run's subagent token spend.
+  **A tick that generates load never runs beside a tick that gates** (lesson L69): busy
+  loops, stress runs or repeated test runs that reproduce a timeout are a heavy job the
+  slot count does not see. Schedule them when no gate runs, start no gate until they
+  stop, and re-run on a calm machine any gate that went red while they ran. On
+  2026-12-08 the #613 tick's busy loops overlapped the #612 fixup gate, which went red
+  twice at the unit tier and passed on the same tree once the load was gone.
 - **If a commit still lands on `main`, revert forward** (a revert commit restoring `main`'s
   content), never `git push --force` shared history (it is denied anyway), then re-ship the
   work through a proper PR.
