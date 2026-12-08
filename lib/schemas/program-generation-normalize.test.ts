@@ -1,7 +1,14 @@
 import { describe, it, expect } from 'vitest';
 import {
+  CARDIO_DISTANCE_KM_MAX,
+  CARDIO_DURATION_MIN_MAX,
+  GENERATED_DISTANCE_KM_CAP,
+  GENERATED_DURATION_MIN_CAP,
+} from './cardio-target';
+import {
   NORMALIZED_CARDIO_FIELDS,
   NORMALIZED_EXERCISE_FIELDS,
+  catalogByName,
   normalizeGeneratedProgram,
   repairValue,
 } from './program-generation-normalize';
@@ -353,16 +360,11 @@ describe('normalizeGeneratedProgram: cardio prescriptions', () => {
     expect(ex.targetRepsMin).toBe(1);
   });
 
+  // The only repair of a cardio value: a fractional whole-number field is
+  // rounded down. Nothing is ever moved to a bound.
   it.each([
     // [field, received, used]
-    ['targetDurationMin', 2000, 1440],
-    ['targetDistanceKm', 5000, 1000],
-    ['targetRpe', 12, 10],
     ['targetRpe', 6.8, 6],
-    ['targetSpeedKmh', 250, 100],
-    ['targetInclinePct', 60, 40],
-    ['targetInclinePct', -30, -15],
-    ['targetResistanceLevel', 500, 100],
     ['targetResistanceLevel', 6.9, 6],
   ] as const)('%s %s becomes %s and is reported', (field, received, used) => {
     const { exercise: ex, adjustments } = saved({ [field]: received });
@@ -379,25 +381,109 @@ describe('normalizeGeneratedProgram: cardio prescriptions', () => {
     ]);
   });
 
-  it('lowers a heart rate range above the window and rounds its bounds down', () => {
-    const { exercise: ex, adjustments } = saved({ targetHrMinBpm: 139.6, targetHrMaxBpm: 300 });
+  it('rounds the bounds of a heart rate range down and keeps it when still in order', () => {
+    const { exercise: ex, adjustments } = saved({ targetHrMinBpm: 139.6, targetHrMaxBpm: 150 });
     expect(ex.targetHrMinBpm).toBe(139);
-    expect(ex.targetHrMaxBpm).toBe(250);
+    expect(ex.targetHrMaxBpm).toBe(150);
     expect(adjustments.map((a) => [a.field, a.received, a.used])).toEqual([
       ['targetHrMinBpm', 139.6, 139],
-      ['targetHrMaxBpm', 300, 250],
     ]);
+  });
+
+  // An implausible value is not turned into the storage ceiling (250 bpm,
+  // 100 km/h, a 40% incline): nobody wrote that prescription.
+  it('removes a heart rate range with a bound above the window, both bounds', () => {
+    const { exercise: ex, adjustments } = saved({ targetHrMinBpm: 130, targetHrMaxBpm: 300 });
+    expect(ex.targetHrMinBpm).toBeNull();
+    expect(ex.targetHrMaxBpm).toBeNull();
+    expect(adjustments.map((a) => [a.field, a.received, a.used])).toEqual([
+      ['targetHrMaxBpm', 300, null],
+      ['targetHrMinBpm', 130, null],
+    ]);
+  });
+
+  it.each([
+    // Backwards with a bound out of the window: clamping then swapping would
+    // have made 180-250 out of "300 to 180".
+    [{ targetHrMinBpm: 300, targetHrMaxBpm: 180 }],
+    // Backwards once rounded: not the numbers the model wrote any more.
+    [{ targetHrMinBpm: 150.9, targetHrMaxBpm: 149.5 }],
+    [{ targetHrMinBpm: 160, targetHrMaxBpm: 150.5 }],
+  ])('drops a heart rate pair that needed a repair instead of swapping it: %j', (patch) => {
+    const { exercise: ex, adjustments } = saved(patch);
+    expect(ex.targetHrMinBpm).toBeNull();
+    expect(ex.targetHrMaxBpm).toBeNull();
+    expect(ex.targetDurationMin).toBe(20);
+    expect(adjustments.map((a) => [a.field, a.received, a.used]).sort()).toEqual(
+      [
+        ['targetHrMinBpm', patch.targetHrMinBpm, null],
+        ['targetHrMaxBpm', patch.targetHrMaxBpm, null],
+      ].sort(),
+    );
+  });
+
+  it('removes a heart rate target, valid or not, when the caller takes none', () => {
+    const raw = programWith({});
+    raw.workouts[1]!.exercises[1] = {
+      ...run,
+      targetRpe: 5,
+      targetHrMinBpm: 130,
+      targetHrMaxBpm: 150,
+    } as never;
+    const { value, adjustments } = normalizeGeneratedProgram(raw, { heartRate: false });
+    const ex = (value as typeof raw).workouts[1]!.exercises[1]! as Record<string, unknown>;
+    expect(ex).toMatchObject({
+      targetDurationMin: 20,
+      targetRpe: 5,
+      targetHrMinBpm: null,
+      targetHrMaxBpm: null,
+    });
+    expect(adjustments.map((a) => [a.field, a.received, a.used])).toEqual([
+      ['targetHrMinBpm', 130, null],
+      ['targetHrMaxBpm', 150, null],
+    ]);
+    // The default keeps a valid range.
+    expect(normalizeGeneratedProgram(raw).adjustments).toEqual([]);
+  });
+
+  // Generation caps (lib/schemas/cardio-target.ts): narrower than what the
+  // editor stores, and a value above them is removed, not lowered to them.
+  it('keeps a duration and a distance at the generation caps and removes them above', () => {
+    expect(GENERATED_DURATION_MIN_CAP).toBe(300);
+    expect(GENERATED_DISTANCE_KM_CAP).toBe(200);
+    expect(GENERATED_DURATION_MIN_CAP).toBeLessThan(CARDIO_DURATION_MIN_MAX);
+    expect(GENERATED_DISTANCE_KM_CAP).toBeLessThan(CARDIO_DISTANCE_KM_MAX);
+
+    const atCaps = saved({ targetDurationMin: 300, targetDistanceKm: 200 });
+    expect(atCaps.adjustments).toEqual([]);
+    expect(atCaps.exercise).toMatchObject({ targetDurationMin: 300, targetDistanceKm: 200 });
+
+    const far = saved({ targetDistanceKm: 200.5 });
+    expect(far.exercise).toMatchObject({ targetDurationMin: 20, targetDistanceKm: null });
+    expect(far.adjustments.map((a) => [a.field, a.received, a.used])).toEqual([
+      ['targetDistanceKm', 200.5, null],
+    ]);
+    expect(repairValue('targetDurationMin', 301)).toBeNull();
+    // A value the editor would store is still not kept from a generator.
+    expect(repairValue('targetDurationMin', 1440)).toBeNull();
+    expect(repairValue('targetDistanceKm', 1000)).toBeNull();
   });
 
   it.each([
     ['targetDistanceKm', 0],
     ['targetDistanceKm', -3],
+    ['targetDistanceKm', 5000],
     ['targetRpe', 0],
+    ['targetRpe', 12],
     ['targetSpeedKmh', 0],
     ['targetSpeedKmh', -8],
+    ['targetSpeedKmh', 150],
+    ['targetInclinePct', 60],
+    ['targetInclinePct', -30],
     ['targetResistanceLevel', 0],
     ['targetResistanceLevel', 0.5],
-  ] as const)('removes %s %s instead of raising it, and reports it', (field, received) => {
+    ['targetResistanceLevel', 500],
+  ] as const)('removes %s %s instead of moving it to a bound, and reports it', (field, received) => {
     expect(repairValue(field, received)).toBeNull();
     const { exercise: ex, adjustments } = saved({ [field]: received });
     expect(ex[field]).toBeNull();
@@ -467,6 +553,56 @@ describe('normalizeGeneratedProgram: cardio prescriptions', () => {
     }
   });
 
+  // A removed cardio value never fails the draft: with the duration gone, the
+  // exercise written in cardio terms only (no reps, no RIR) still stands.
+  it.each([0, -10, 301, 5000])(
+    'keeps the draft when the duration %s is removed from an exercise without reps',
+    (duration) => {
+      const { exercise: ex, adjustments } = saved({
+        targetDurationMin: duration,
+        targetSpeedKmh: 9,
+        targetHrMinBpm: 130,
+        targetHrMaxBpm: 150,
+      });
+      expect(ex).toMatchObject({
+        targetSets: 1,
+        targetRepsMin: 1,
+        targetRepsMax: 1,
+        targetRIR: 0,
+        restSec: 60,
+        targetDurationMin: null,
+        targetSpeedKmh: null,
+        targetHrMinBpm: null,
+        targetHrMaxBpm: null,
+      });
+      expect(adjustments.map((a) => [a.field, a.received, a.used])).toEqual([
+        ['targetDurationMin', duration, null],
+        ['targetHrMinBpm', 130, null],
+        ['targetHrMaxBpm', 150, null],
+        ['targetSpeedKmh', 9, null],
+      ]);
+    },
+  );
+
+  it('keeps the sets, reps and RIR the model wrote when the duration is removed', () => {
+    const { exercise: ex } = saved({
+      targetDurationMin: 0,
+      targetSets: 3,
+      targetRepsMin: 10,
+      targetRepsMax: 12,
+      targetRIR: 2,
+      restSec: 90,
+    });
+    expect(ex).toMatchObject({
+      targetSets: 3,
+      targetRepsMin: 10,
+      targetRepsMax: 12,
+      targetRIR: 2,
+      restSec: 90,
+      targetDurationMin: null,
+    });
+  });
+
   it('does not fill placeholders for a cardio exercise that has no duration', () => {
     // Without a duration nothing says the reps are placeholders: the missing
     // field is reported, as for any exercise.
@@ -492,6 +628,118 @@ describe('normalizeGeneratedProgram: cardio prescriptions', () => {
     for (const field of NORMALIZED_CARDIO_FIELDS) expect(ex[field]).toBeUndefined();
     expect(r.adjustments).toEqual([]);
     expect(ex.targetRepsMin).toBe(6);
+  });
+
+  // The user's catalog decides what is cardio, as it does when the workout is
+  // saved: the model's label only counts for a name the catalog does not hold.
+  describe('with the user catalog', () => {
+    const catalog = catalogByName([
+      { name: 'Deadlift', category: 'COMPOUND', equipmentType: 'BARBELL' },
+      { name: 'Running', category: 'CARDIO', equipmentType: 'CARDIO' },
+    ]);
+
+    function parseWith(exercisePatch: Record<string, unknown>) {
+      const raw = programWith({});
+      raw.workouts[1]!.exercises[1] = exercisePatch as never;
+      return parseGeneratedProgram(JSON.stringify(raw), { catalog });
+    }
+
+    const mislabelled = {
+      name: 'Deadlift',
+      muscleGroup: 'HAMSTRINGS',
+      category: 'CARDIO',
+      equipmentType: 'CARDIO',
+      targetDurationMin: 10,
+      targetRpe: 8,
+    };
+
+    it('never gives cardio placeholders to a catalog strength exercise labelled CARDIO', () => {
+      const r = parseWith({
+        ...mislabelled,
+        targetSets: 5,
+        targetRepsMin: 3,
+        targetRepsMax: 5,
+        targetRIR: 2,
+        restSec: 180,
+      });
+      expect(r.ok).toBe(true);
+      if (!r.ok) return;
+      const ex = r.program.workouts[1]!.exercises[1]!;
+      // The strength plan is exactly what the model wrote, and the draft
+      // carries the catalog's category, so it is shown and saved as strength.
+      expect(ex).toMatchObject({
+        category: 'COMPOUND',
+        equipmentType: 'BARBELL',
+        targetSets: 5,
+        targetRepsMin: 3,
+        targetRepsMax: 5,
+        targetRIR: 2,
+        restSec: 180,
+      });
+      for (const field of NORMALIZED_CARDIO_FIELDS) expect(ex[field]).toBeUndefined();
+      // The cardio plan that was not kept is reported.
+      expect(r.adjustments.map((a) => [a.path, a.received, a.used])).toEqual([
+        [`${PATH}.targetDurationMin`, 10, null],
+        [`${PATH}.targetRpe`, 8, null],
+      ]);
+    });
+
+    it('refuses the draft rather than invent a strength plan for it', () => {
+      // Written in cardio terms only: there are no sets and reps to keep, and
+      // 1 rep at RIR 0 is not a plan for a Deadlift.
+      const r = parseWith({ ...mislabelled, targetSets: 1 });
+      expect(r.ok).toBe(false);
+      if (r.ok) return;
+      expect(r.issues.map((i) => i.path)).toEqual([
+        `${PATH}.targetRepsMin`,
+        `${PATH}.targetRepsMax`,
+        `${PATH}.targetRIR`,
+        `${PATH}.restSec`,
+      ]);
+    });
+
+    it('treats a catalog cardio exercise as cardio whatever the model labelled it', () => {
+      const r = parseWith({
+        name: 'Running',
+        muscleGroup: 'OTHER',
+        category: 'COMPOUND',
+        equipmentType: 'BODYWEIGHT',
+        targetSets: 1,
+        targetDurationMin: 20,
+        targetRpe: 5,
+      });
+      expect(r.ok).toBe(true);
+      if (!r.ok) return;
+      expect(r.adjustments).toEqual([]);
+      expect(r.program.workouts[1]!.exercises[1]).toMatchObject({
+        category: 'CARDIO',
+        equipmentType: 'CARDIO',
+        targetRepsMin: 1,
+        targetRepsMax: 1,
+        targetRIR: 0,
+        targetDurationMin: 20,
+        targetRpe: 5,
+      });
+    });
+
+    it('follows the model for an exercise the catalog does not hold', () => {
+      const r = parseWith({ ...mislabelled, name: 'Air bike', targetSets: 1 });
+      expect(r.ok).toBe(true);
+      if (!r.ok) return;
+      expect(r.program.workouts[1]!.exercises[1]).toMatchObject({
+        category: 'CARDIO',
+        targetDurationMin: 10,
+        targetRpe: 8,
+        targetRepsMin: 1,
+      });
+    });
+
+    it('matches the catalog by exact name, like the save', () => {
+      // "deadlift" would be saved as a new exercise, so the model's label holds.
+      const r = parseWith({ ...mislabelled, name: 'deadlift', targetSets: 1 });
+      expect(r.ok).toBe(true);
+      if (r.ok) expect(r.program.workouts[1]!.exercises[1]!.targetDurationMin).toBe(10);
+    });
   });
 
   it('leaves a cardio value of the wrong type for the schema to refuse', () => {

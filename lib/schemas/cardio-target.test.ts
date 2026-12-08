@@ -245,6 +245,32 @@ describe('applyCardioPrescription', () => {
     expect(result.issues[0]!.message).toBe('A heart rate target needs both bounds');
   });
 
+  it('clears the values named, and the whole target with the duration', () => {
+    expect(applyCardioPrescription({}, stored, ['speedKmh'])).toEqual({
+      ok: true,
+      target: { ...stored, targetSpeedKmh: null },
+    });
+    // Clear one value and set another in the same change.
+    expect(applyCardioPrescription({ rpe: 5 }, stored, ['hrMinBpm', 'hrMaxBpm'])).toEqual({
+      ok: true,
+      target: { ...stored, targetHrMin: null, targetHrMax: null, targetRpe: 5 },
+    });
+    // Nothing is planned without a duration, as in the editor.
+    expect(applyCardioPrescription({}, stored, ['durationMin'])).toEqual({
+      ok: true,
+      target: EMPTY_STORED_CARDIO_TARGET,
+    });
+    // A new value still needs a duration once the old one is cleared.
+    expect(applyCardioPrescription({ distanceKm: 5 }, stored, ['durationMin']).ok).toBe(false);
+  });
+
+  it('refuses to clear one heart rate bound without the other', () => {
+    const result = applyCardioPrescription({}, stored, ['hrMinBpm']);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.issues[0]!.message).toBe('A heart rate target needs both bounds');
+  });
+
   it('refuses an out-of-range value even when the caller skipped the field schema', () => {
     expect(applyCardioPrescription({ durationMin: 20, rpe: 11 }).ok).toBe(false);
     expect(applyCardioPrescription({ durationMin: 2000 }).ok).toBe(false);

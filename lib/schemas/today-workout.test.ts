@@ -9,6 +9,7 @@ import {
   TODAY_DEFAULT_MINUTES,
   parseTodayWorkout,
   restrictToAllowedExercises,
+  todayCatalog,
   todayWorkoutRequestSchema,
   withCatalogSpelling,
   type TodayWorkout,
@@ -222,13 +223,127 @@ describe('parseTodayWorkout', () => {
       restSec: 60,
       targetDurationMin: 10,
       targetResistanceLevel: 5,
-      targetRpe: 10,
+      // Out of range on either side: removed, never moved to a bound.
+      targetRpe: null,
       targetDistanceKm: null,
     });
     expect(parsed.adjustments).toEqual([
       { exerciseIndex: 1, field: 'targetDistanceKm', received: 0, used: null },
-      { exerciseIndex: 1, field: 'targetRpe', received: 12, used: 10 },
+      { exerciseIndex: 1, field: 'targetRpe', received: 12, used: null },
     ]);
+  });
+
+  // The prompt never asks for a heart rate target here (the model does not
+  // know the user's maximum heart rate) and this path saves without a review:
+  // the rule is held in code, not only in the prompt.
+  it('removes a heart rate target, even a valid one, and reports it', () => {
+    const parsed = parseTodayWorkout(
+      answer({
+        exercises: [
+          {
+            name: 'Rowing machine',
+            muscleGroup: 'OTHER',
+            category: 'CARDIO',
+            equipmentType: 'CARDIO',
+            targetSets: 1,
+            targetDurationMin: 10,
+            targetRpe: 5,
+            targetHrMinBpm: 130,
+            targetHrMaxBpm: 150,
+          },
+        ],
+      }),
+    );
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.workout.exercises[0]).toMatchObject({
+      targetDurationMin: 10,
+      targetRpe: 5,
+      targetHrMinBpm: null,
+      targetHrMaxBpm: null,
+    });
+    expect(parsed.adjustments).toEqual([
+      { exerciseIndex: 0, field: 'targetHrMinBpm', received: 130, used: null },
+      { exerciseIndex: 0, field: 'targetHrMaxBpm', received: 150, used: null },
+    ]);
+  });
+
+  // The catalog decides what is cardio: a strength exercise the model
+  // labelled CARDIO is never saved with the cardio placeholders.
+  describe('with the user catalog', () => {
+    const catalog = todayCatalog([
+      { name: 'Deadlift', category: 'COMPOUND', equipmentType: 'BARBELL' },
+      { name: 'Rowing machine', category: 'CARDIO', equipmentType: 'CARDIO' },
+    ]);
+    const mislabelled = {
+      name: 'deadlift',
+      muscleGroup: 'HAMSTRINGS',
+      category: 'CARDIO',
+      equipmentType: 'CARDIO',
+      targetSets: 3,
+      targetDurationMin: 10,
+    };
+
+    it('keeps the strength plan the model wrote for it and removes the cardio one', () => {
+      const parsed = parseTodayWorkout(
+        answer({
+          exercises: [
+            { ...mislabelled, targetRepsMin: 3, targetRepsMax: 5, targetRIR: 2, restSec: 180 },
+          ],
+        }),
+        catalog,
+      );
+      expect(parsed.ok).toBe(true);
+      if (!parsed.ok) return;
+      const saved = parsed.workout.exercises[0]!;
+      // Matched without case, like the save; the catalog's category wins.
+      expect(saved).toMatchObject({
+        category: 'COMPOUND',
+        equipmentType: 'BARBELL',
+        targetSets: 3,
+        targetRepsMin: 3,
+        targetRepsMax: 5,
+        targetRIR: 2,
+        restSec: 180,
+      });
+      expect(saved.targetDurationMin).toBeUndefined();
+      expect(parsed.adjustments).toEqual([
+        { exerciseIndex: 0, field: 'targetDurationMin', received: 10, used: null },
+      ]);
+    });
+
+    it('refuses the session rather than save it as 3 x 1 rep at RIR 0', () => {
+      const parsed = parseTodayWorkout(answer({ exercises: [mislabelled] }), catalog);
+      expect(parsed.ok).toBe(false);
+      if (parsed.ok) return;
+      expect(parsed.rule).toBe('invalid');
+      expect(parsed.error).toContain('exercises.0.targetRepsMin');
+    });
+
+    it('still takes a catalog cardio exercise in cardio terms', () => {
+      const parsed = parseTodayWorkout(
+        answer({
+          exercises: [
+            {
+              name: 'rowing machine',
+              muscleGroup: 'OTHER',
+              category: 'COMPOUND',
+              targetSets: 1,
+              targetDurationMin: 10,
+            },
+          ],
+        }),
+        catalog,
+      );
+      expect(parsed.ok).toBe(true);
+      if (!parsed.ok) return;
+      expect(parsed.workout.exercises[0]).toMatchObject({
+        category: 'CARDIO',
+        targetRepsMin: 1,
+        targetRIR: 0,
+        targetDurationMin: 10,
+      });
+    });
   });
 
   it('reports no adjustment for a workout that needed none', () => {

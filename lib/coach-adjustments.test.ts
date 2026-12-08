@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  adjustmentCardioClears,
   adjustmentCardioPrescription,
   applyAdjustmentsSchema,
   extractAdjustments,
+  touchesCardioTarget,
 } from './coach-adjustments';
 
 describe('extractAdjustments', () => {
@@ -153,6 +155,88 @@ describe('cardio targets of an adjustment', () => {
     const r = extractAdjustments(wrap({ [field]: value }));
     expect(r.adjustments).toEqual([]);
     expect(r.parseErrors[0]).toContain(field);
+  });
+
+  // One bad adjustment must not cost the valid ones next to it.
+  it.each([
+    ['a fractional RPE', { suggestedRpe: 6.5 }],
+    ['a duration of zero', { suggestedDurationMin: 0 }],
+    ['a heart rate under the window', { suggestedHrMinBpm: 35, suggestedHrMaxBpm: 150 }],
+  ])('keeps the valid adjustments next to one with %s', (_label, bad) => {
+    const strength = {
+      exerciseName: 'Bench',
+      summary: 'One more set',
+      suggestedSets: 5,
+      suggestedRepsMin: 6,
+      suggestedRepsMax: 10,
+      suggestedRIR: 2,
+      suggestedRestSec: 120,
+    };
+    const cardio = { exerciseName: 'Rower', summary: 'Longer', suggestedDurationMin: 12 };
+    const block = JSON.stringify([
+      strength,
+      { exerciseName: 'Running', summary: 'x', ...bad },
+      cardio,
+    ]);
+    const r = extractAdjustments(`## Recap\n\n<adjustments>${block}</adjustments>`);
+    expect(r.cleaned).toBe('## Recap');
+    expect(r.adjustments).toEqual([strength, cardio]);
+    // The one left out is named by its index and field.
+    expect(r.parseErrors).toHaveLength(1);
+    expect(r.parseErrors[0]).toMatch(/^Invalid schema: 1\./);
+    expect(r.parseErrors[0]).toContain(Object.keys(bad)[0]);
+  });
+
+  it('leaves a bad adjustment out whole: it is not applied in part', () => {
+    const r = extractAdjustments(
+      wrap({ suggestedDurationMin: 25, suggestedSpeedKmh: 150, note: 'Faster' }),
+    );
+    expect(r.adjustments).toEqual([]);
+    expect(r.parseErrors).toHaveLength(1);
+  });
+
+  it('keeps the valid ones next to a bad strength adjustment and a non-object', () => {
+    const block = JSON.stringify([
+      { exerciseName: 'Squat', summary: 'x', suggestedRIR: 9 },
+      'nope',
+      { exerciseName: 'Running', summary: 'Longer', suggestedDurationMin: 25 },
+    ]);
+    const r = extractAdjustments(`<adjustments>${block}</adjustments>`);
+    expect(r.adjustments).toEqual([
+      { exerciseName: 'Running', summary: 'Longer', suggestedDurationMin: 25 },
+    ]);
+    expect(r.parseErrors).toHaveLength(2);
+  });
+
+  it('reports a block that is not an array', () => {
+    const r = extractAdjustments('<adjustments>{"exerciseName":"Squat","summary":"x"}</adjustments>');
+    expect(r.adjustments).toEqual([]);
+    expect(r.parseErrors[0]).toMatch(/must hold a JSON array/);
+  });
+
+  // Clearing is the user's: null in an apply request clears a value, but a
+  // null the model writes is "not set" and never reaches the apply route.
+  it('drops a null the model wrote, so the coach cannot clear a target', () => {
+    const r = extractAdjustments(wrap({ suggestedDurationMin: 25, suggestedSpeedKmh: null }));
+    expect(r.adjustments).toEqual([
+      { exerciseName: 'Running', summary: 'x', suggestedDurationMin: 25 },
+    ]);
+    expect(adjustmentCardioClears(r.adjustments[0]!)).toEqual([]);
+  });
+
+  it('reads a null of an apply request as a value to clear', () => {
+    const parsed = applyAdjustmentsSchema.parse({
+      adjustments: [
+        { exerciseName: 'Running', summary: 'x', suggestedSpeedKmh: null, suggestedRpe: 5 },
+        { exerciseName: 'Bench', summary: 'x', suggestedSets: 5 },
+      ],
+    });
+    const [cardio, strength] = parsed.adjustments;
+    expect(adjustmentCardioClears(cardio!)).toEqual(['speedKmh']);
+    expect(adjustmentCardioPrescription(cardio!)).toEqual({ rpe: 5 });
+    expect(touchesCardioTarget(cardio!)).toBe(true);
+    expect(touchesCardioTarget(strength!)).toBe(false);
+    expect(adjustmentCardioClears(strength!)).toEqual([]);
   });
 
   it('puts a heart rate range written backwards in order', () => {

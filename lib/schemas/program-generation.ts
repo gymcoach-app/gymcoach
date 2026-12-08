@@ -15,6 +15,7 @@ import {
 import { MAX_SUPERSET_GROUP, MIN_SUPERSET_GROUP } from '@/lib/supersets';
 import {
   normalizeGeneratedProgram,
+  type NormalizeOptions,
   type ProgramAdjustment,
 } from '@/lib/schemas/program-generation-normalize';
 import {
@@ -133,8 +134,10 @@ export type ParseResult =
 // Extracts, parses and validates a generated program from raw model text.
 // Out-of-range prescription values are repaired first (bounded, recorded in
 // `adjustments`, see program-generation-normalize.ts); the strict schema then
-// runs on the repaired data, so nothing invalid gets through.
-export function parseGeneratedProgram(text: string): ParseResult {
+// runs on the repaired data, so nothing invalid gets through. `options.catalog`
+// is the user's catalog: with it, what is cardio is decided the way the save
+// decides it (issue #558).
+export function parseGeneratedProgram(text: string, options: NormalizeOptions = {}): ParseResult {
   const json = extractJsonObject(text);
   if (!json) {
     return { ok: false, error: 'No JSON object found in the model response.', issues: [] };
@@ -149,7 +152,7 @@ export function parseGeneratedProgram(text: string): ParseResult {
       issues: [],
     };
   }
-  const { value, adjustments } = normalizeGeneratedProgram(raw);
+  const { value, adjustments } = normalizeGeneratedProgram(raw, options);
   const result = generatedProgramSchema.safeParse(value);
   if (!result.success) {
     const issues = result.error.issues.map((i) => ({

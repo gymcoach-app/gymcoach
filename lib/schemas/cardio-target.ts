@@ -113,6 +113,15 @@ export const CARDIO_DURATION_MIN_MIN = 1 / 60;
 export const CARDIO_DISTANCE_KM_MAX = MAX_DISTANCE_M / 1000;
 export const CARDIO_DISTANCE_KM_MIN = 0.001;
 
+// Generation caps: the most a GENERATED duration or distance may be. They are
+// not bounds of the editor, where a user may type a whole day or 1000 km:
+// they are what is plausible for one exercise of a workout an AI wrote, and
+// the repair step removes a generated value above them rather than keep it
+// (program-generation-normalize.ts). Five hours covers a long endurance
+// session; 200 km covers a long ride in that time.
+export const GENERATED_DURATION_MIN_CAP = 300;
+export const GENERATED_DISTANCE_KM_CAP = 200;
+
 export const cardioDurationMinSchema = z
   .number()
   .min(CARDIO_DURATION_MIN_MIN)
@@ -266,13 +275,22 @@ export type CardioTargetResult =
 
 // Lays a prescription over the target a row already stores (nothing, for a
 // new row) and validates the result as a whole with the stored-target rules.
-// A value the prescription does not set keeps what the row has.
+// A value the prescription does not set keeps what the row has. `clear` names
+// the values to take away first: clearing the duration clears the whole
+// target, as in the program editor (nothing is planned without a duration);
+// clearing anything else must leave a target that still holds the rules, so
+// one heart rate bound cannot be cleared without the other.
 export function applyCardioPrescription(
   prescription: CardioPrescription,
   stored: StoredCardioTarget = EMPTY_STORED_CARDIO_TARGET,
+  clear: readonly CardioPrescriptionKey[] = [],
 ): CardioTargetResult {
+  const cleared: Partial<StoredCardioTarget> = clear.includes('durationMin')
+    ? EMPTY_STORED_CARDIO_TARGET
+    : Object.fromEntries(clear.map((key) => [STORED_KEY_OF[key], null]));
   const result = storedCardioTargetSchema.safeParse({
     ...stored,
+    ...cleared,
     ...prescriptionToStored(prescription),
   });
   if (result.success) return { ok: true, target: result.data };

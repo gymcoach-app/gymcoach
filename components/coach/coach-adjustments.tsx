@@ -106,14 +106,18 @@ export function CoachAdjustments({
   // A cardio row shows its whole target, but only what differs from the
   // current one is sent: the current values are shown rounded (minutes to one
   // decimal), and sending them back would rewrite a stored value nobody
-  // touched. The server keeps every value an adjustment does not carry.
+  // touched. The server keeps every value an adjustment does not carry
+  // (absent = unchanged) and clears one sent as null. So an emptied field is
+  // sent as null only when the row has a value there to clear; emptying a
+  // value the coach proposed just drops the proposal.
   function withoutUnchangedCardio(row: Row): Adjustment {
-    const current = programDefaults[row.data.exerciseName]?.cardio;
-    if (!row.cardio || !current) return row.data;
+    if (!row.cardio) return row.data;
+    const current = programDefaults[row.data.exerciseName]?.cardio ?? {};
     const data = { ...row.data };
     for (const key of CARDIO_PRESCRIPTION_KEYS) {
       const field = SUGGESTED_CARDIO_FIELD[key];
-      if (data[field] != null && data[field] === current[key]) delete data[field];
+      if (data[field] === undefined) continue;
+      if ((data[field] ?? null) === (current[key] ?? null)) delete data[field];
     }
     return data;
   }

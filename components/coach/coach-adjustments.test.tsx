@@ -154,10 +154,12 @@ describe('CoachAdjustments cardio targets', () => {
     expect(strength).toMatchObject({ suggestedSets: 5, suggestedRepsMin: 6, suggestedRestSec: 120 });
   });
 
-  it('applies a value the user typed, and nothing for a field they emptied', async () => {
+  it('applies a value the user typed, and drops a proposal they emptied', async () => {
     const fetchMock = renderCardio({ suggestedDurationMin: 25, suggestedRpe: 6 });
     fireEvent.change(input(/^Speed \(km\/h/), { target: { value: '10.5' } });
     fireEvent.change(input(/^Incline/), { target: { value: '1.5' } });
+    // The row has no RPE: emptying the proposed one leaves nothing to clear,
+    // so nothing is sent for it (absent = unchanged).
     fireEvent.change(input(/^Target RPE/), { target: { value: '' } });
     const [cardio] = await applied(fetchMock);
     expect(cardio).toEqual({
@@ -166,8 +168,29 @@ describe('CoachAdjustments cardio targets', () => {
       suggestedDurationMin: 25,
       suggestedSpeedKmh: 10.5,
       suggestedInclinePct: 1.5,
-      suggestedRpe: null,
     });
+  });
+
+  it('clears a value the row has when its field is emptied: null is sent for it', async () => {
+    const fetchMock = renderCardio({ suggestedDurationMin: 25 });
+    // The row has a speed of 9 km/h; the user removes it.
+    expect(input(/^Speed \(km\/h/).value).toBe('9');
+    fireEvent.change(input(/^Speed \(km\/h/), { target: { value: '' } });
+    const [cardio] = await applied(fetchMock);
+    expect(cardio).toEqual({
+      exerciseName: 'Treadmill',
+      summary: 'A little longer',
+      suggestedDurationMin: 25,
+      suggestedSpeedKmh: null,
+    });
+  });
+
+  it('sends nothing for a field emptied and typed back to its current value', async () => {
+    const fetchMock = renderCardio({ suggestedDurationMin: 25 });
+    fireEvent.change(input(/^Speed \(km\/h/), { target: { value: '' } });
+    fireEvent.change(input(/^Speed \(km\/h/), { target: { value: '9' } });
+    const [cardio] = await applied(fetchMock);
+    expect(cardio).not.toHaveProperty('suggestedSpeedKmh');
   });
 
   it('shows and takes the distance and the speed in miles for a miles user', async () => {
