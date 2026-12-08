@@ -6,7 +6,7 @@ import {
   GYMCOACH_MCP_INSTRUCTIONS,
   GYMCOACH_MCP_TOOL_NAMES,
 } from './server';
-import { MCP_MAX_TOOL_INPUT_ELEMENTS } from './limits';
+import { MCP_MAX_TOOL_INPUT_ELEMENTS, MCP_SESSION_LIST_MAX_LIMIT } from './limits';
 
 interface CapabilityGroup {
   tools?: string[];
@@ -145,6 +145,23 @@ describe('GymCoach MCP server', () => {
       required: expect.arrayContaining(['confirmed', 'workoutId', 'programExerciseIds']),
       properties: { programExerciseIds: { type: 'array', maxItems: 200 } },
     });
+    // Session reads (issue #331): read-only, a capped page size, no
+    // confirmation argument, and named in the instructions.
+    for (const name of ['list_sessions', 'get_session']) {
+      expect(byName.get(name)?.annotations).toMatchObject({
+        readOnlyHint: true,
+        idempotentHint: true,
+        openWorldHint: false,
+      });
+      expect(Object.keys(byName.get(name)?.inputSchema.properties ?? {})).not.toContain(
+        'confirmed',
+      );
+    }
+    expect(byName.get('list_sessions')?.inputSchema.properties).toMatchObject({
+      limit: { minimum: 1, maximum: MCP_SESSION_LIST_MAX_LIMIT },
+    });
+    expect(byName.get('get_session')?.inputSchema).toMatchObject({ required: ['sessionId'] });
+    expect(GYMCOACH_MCP_INSTRUCTIONS).toMatch(/list_sessions .* get_session/);
 
     const capabilityIndex = await client.callTool({ name: 'get_mcp_capability_index' });
     const capabilityContent = capabilityIndex.content as Array<{ type: string; text?: string }>;
@@ -170,6 +187,7 @@ describe('GymCoach MCP server', () => {
           read: ['preview_historical_equipment_backfill', 'list_historical_equipment_backfills'],
           write: ['apply_historical_equipment_backfill', 'undo_historical_equipment_backfill'],
         },
+        sessions: { read: ['list_sessions', 'get_session'] },
         programs: {
           read: ['list_programs', 'get_program'],
           write: [
@@ -199,7 +217,7 @@ describe('GymCoach MCP server', () => {
       ...(group.write ?? []).map((name) => ({ name, write: true })),
     ]);
     const groupedNames = grouped.map((entry) => entry.name);
-    expect(groupedNames).toHaveLength(24);
+    expect(groupedNames).toHaveLength(26);
     // No tool sits in two groups, and none is listed without a group.
     expect(new Set(groupedNames).size).toBe(groupedNames.length);
     expect([...allTools].sort()).toEqual([...groupedNames].sort());

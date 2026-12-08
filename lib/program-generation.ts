@@ -7,6 +7,7 @@ import {
   generatedCardioPrescription,
   generatedProgramSchema,
   parseGeneratedProgram,
+  type GeneratedExercise,
   type GeneratedProgram,
   type GeneratedWorkout,
 } from '@/lib/schemas/program-generation';
@@ -20,7 +21,7 @@ import { defaultIntraSetConfig } from '@/lib/intra-set-autoregulation';
 import { isCardioExercise } from '@/lib/cardio-target';
 import { applyCardioPrescription, hasCardioPrescription } from '@/lib/schemas/cardio-target';
 import { ApiError } from '@/lib/api';
-import type { Prisma } from '@/lib/prisma-client';
+import type { Exercise, Prisma } from '@/lib/prisma-client';
 
 export interface GeneratedProgramDraft {
   program: GeneratedProgram;
@@ -237,68 +238,95 @@ async function createGeneratedWorkout(
 
   let exerciseOrder = 1;
   for (const ex of w.exercises) {
-    const exercise = await tx.exercise.upsert({
-      where: { userId_name: { userId, name: ex.name } },
-      update: {},
-      create: {
-        userId,
-        name: ex.name,
-        muscleGroup: ex.muscleGroup,
-        // A CARDIO machine is always logged as cardio (duration/distance),
-        // whatever category the model picked.
-        category: ex.equipmentType === 'CARDIO' ? 'CARDIO' : ex.category,
-        equipmentType: ex.equipmentType ?? 'OTHER',
-        defaultRestSec: ex.restSec,
-      },
-    });
-
-    // Cardio prescription (issue #558, slice 4). The catalog is the single
-    // source of truth on what is cardio: a catalog exercise reused by name
-    // keeps its own category, whatever the caller said. A prescription is
-    // written only on a cardio exercise, the rule of the program editor, and
-    // one sent for an exercise the catalog files as strength is REFUSED, not
-    // dropped: a row written as cardio carries placeholder sets and reps
-    // (1 rep at RIR 0), which must never be saved as the strength plan of a
-    // Deadlift. The generation paths never get here with one (their repair
-    // step reads the same catalog and removes it, see
-    // program-generation-normalize.ts); this guards every other caller. The
-    // transaction is rolled back, so nothing of the program is written.
-    const prescription = generatedCardioPrescription(ex);
-    if (!isCardioExercise(exercise) && hasCardioPrescription(prescription)) {
-      throw new ApiError(
-        400,
-        `"${exercise.name}" is not a cardio exercise in your catalog: it cannot take a duration or another cardio target.`,
-      );
-    }
-    // The schema already checked the prescription as a whole; it is checked
-    // again here because this function also takes callers that did not go
-    // through that schema's refinements.
-    const cardioTarget = isCardioExercise(exercise) ? applyCardioPrescription(prescription) : null;
-    if (cardioTarget && !cardioTarget.ok) {
-      throw new ApiError(400, `Invalid cardio target for "${exercise.name}".`);
-    }
-
-    const autoregDefaults = defaultIntraSetConfig(exercise);
-    await tx.programExercise.create({
-      data: {
-        ...(cardioTarget?.ok ? cardioTarget.target : {}),
-        workoutId: workout.id,
-        exerciseId: exercise.id,
-        order: exerciseOrder++,
-        targetSets: ex.targetSets,
-        targetRepsMin: ex.targetRepsMin,
-        targetRepsMax: Math.max(ex.targetRepsMax, ex.targetRepsMin),
-        targetRIR: ex.targetRIR,
-        restSec: ex.restSec,
-        autoregulationMode: ex.autoregulationMode ?? 'PRESERVE_RIR',
-        fatigueRate: ex.fatigueRate ?? autoregDefaults.fatigueRate,
-        loadAdjustmentPct: ex.loadAdjustmentPct ?? autoregDefaults.loadAdjustmentPct,
-        tempo: ex.tempo ?? null,
-        notes: ex.notes ?? null,
-        supersetGroup: ex.supersetGroup ?? null,
-      },
-    });
+    const exercise = await upsertGeneratedExercise(tx, userId, ex);
+    await createGeneratedProgramExercise(tx, workout.id, exercise, ex, exerciseOrder++);
   }
 
   return workout.id;
+}
+
+// The catalog exercise of one generated exercise: reused by name when the
+// user already has it (its own category and equipment are kept), created
+// otherwise. Shared by every writer that takes a generated exercise: the
+// program build, add_workout and the MCP add_program_exercise tool.
+export async function upsertGeneratedExercise(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  ex: GeneratedExercise,
+): Promise<Exercise> {
+  return tx.exercise.upsert({
+    where: { userId_name: { userId, name: ex.name } },
+    update: {},
+    create: {
+      userId,
+      name: ex.name,
+      muscleGroup: ex.muscleGroup,
+      // A CARDIO machine is always logged as cardio (duration/distance),
+      // whatever category the model picked.
+      category: ex.equipmentType === 'CARDIO' ? 'CARDIO' : ex.category,
+      equipmentType: ex.equipmentType ?? 'OTHER',
+      defaultRestSec: ex.restSec,
+    },
+  });
+}
+
+// Writes the program row of one generated exercise inside an open
+// transaction, with the cardio check every such writer shares (issues #558,
+// #616). `exercise` is the catalog row from upsertGeneratedExercise. Throws,
+// so the caller's transaction rolls back, when a cardio prescription is sent
+// for an exercise the catalog files as strength.
+export async function createGeneratedProgramExercise(
+  tx: Prisma.TransactionClient,
+  workoutId: string,
+  exercise: Exercise,
+  ex: GeneratedExercise,
+  order: number,
+) {
+  // Cardio prescription (issue #558, slice 4). The catalog is the single
+  // source of truth on what is cardio: a catalog exercise reused by name
+  // keeps its own category, whatever the caller said. A prescription is
+  // written only on a cardio exercise, the rule of the program editor, and
+  // one sent for an exercise the catalog files as strength is REFUSED, not
+  // dropped: a row written as cardio carries placeholder sets and reps
+  // (1 rep at RIR 0), which must never be saved as the strength plan of a
+  // Deadlift. The generation paths never get here with one (their repair
+  // step reads the same catalog and removes it, see
+  // program-generation-normalize.ts); this guards every other caller. The
+  // transaction is rolled back, so nothing of the program is written.
+  const prescription = generatedCardioPrescription(ex);
+  if (!isCardioExercise(exercise) && hasCardioPrescription(prescription)) {
+    throw new ApiError(
+      400,
+      `"${exercise.name}" is not a cardio exercise in your catalog: it cannot take a duration or another cardio target.`,
+    );
+  }
+  // The schema already checked the prescription as a whole; it is checked
+  // again here because this function also takes callers that did not go
+  // through that schema's refinements.
+  const cardioTarget = isCardioExercise(exercise) ? applyCardioPrescription(prescription) : null;
+  if (cardioTarget && !cardioTarget.ok) {
+    throw new ApiError(400, `Invalid cardio target for "${exercise.name}".`);
+  }
+
+  const autoregDefaults = defaultIntraSetConfig(exercise);
+  return tx.programExercise.create({
+    data: {
+      ...(cardioTarget?.ok ? cardioTarget.target : {}),
+      workoutId,
+      exerciseId: exercise.id,
+      order,
+      targetSets: ex.targetSets,
+      targetRepsMin: ex.targetRepsMin,
+      targetRepsMax: Math.max(ex.targetRepsMax, ex.targetRepsMin),
+      targetRIR: ex.targetRIR,
+      restSec: ex.restSec,
+      autoregulationMode: ex.autoregulationMode ?? 'PRESERVE_RIR',
+      fatigueRate: ex.fatigueRate ?? autoregDefaults.fatigueRate,
+      loadAdjustmentPct: ex.loadAdjustmentPct ?? autoregDefaults.loadAdjustmentPct,
+      tempo: ex.tempo ?? null,
+      notes: ex.notes ?? null,
+      supersetGroup: ex.supersetGroup ?? null,
+    },
+    include: { exercise: true },
+  });
 }

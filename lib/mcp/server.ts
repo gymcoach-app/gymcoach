@@ -14,7 +14,12 @@ import {
   updateOwnedGymFreeWeights,
   upsertOwnedGymEquipment,
 } from '@/lib/gym-equipment';
-import { addWorkoutToProgram, buildProgramFromGenerated } from '@/lib/program-generation';
+import {
+  addWorkoutToProgram,
+  buildProgramFromGenerated,
+  createGeneratedProgramExercise,
+  upsertGeneratedExercise,
+} from '@/lib/program-generation';
 import {
   generatedExerciseSchema,
   generatedProgramSchema,
@@ -43,12 +48,19 @@ import {
   undoHistoricalEquipmentBackfill,
 } from '@/lib/mcp/historical-equipment-backfill';
 import { guardToolHandler } from '@/lib/mcp/errors';
-import { consumeMcpWriteQuota, MCP_MAX_TOOL_INPUT_ELEMENTS } from '@/lib/mcp/limits';
+import {
+  consumeMcpWriteQuota,
+  MCP_MAX_TOOL_INPUT_ELEMENTS,
+  MCP_SESSION_LIST_DEFAULT_LIMIT,
+  MCP_SESSION_LIST_MAX_LIMIT,
+  MCP_SESSION_MAX_SETS,
+} from '@/lib/mcp/limits';
+import { getOwnedSession, listOwnedSessions } from '@/lib/mcp/session-reads';
 import { updateUserProperties } from '@/lib/user-properties';
 
 export const GYMCOACH_MCP_INSTRUCTIONS = `GymCoach stores the trainee's profile, gyms, equipment, programs, workout history, sets, RIR, goals and recovery signals.
 
-Use read tools before making recommendations. Ground every recommendation in returned GymCoach data and never invent completed sets, available equipment, records or injuries. Respect the active gym's equipment constraints. Use the trainee's language.
+Use read tools before making recommendations. get_training_context summarises recent training; for the workout history itself, call list_sessions (newest first, paginated, optional date range) and then get_session for the sets of one session. Ground every recommendation in returned GymCoach data and never invent completed sets, available equipment, records or injuries. Respect the active gym's equipment constraints. Use the trainee's language.
 
 For MCP tool discovery, inspect the complete tool list once before guessing names. Do not repeatedly probe synonyms or issue many filtered discovery requests. If the client cannot expose the complete tool list, call get_mcp_capability_index once and use the exact tool names it returns. If a capability is still missing after that, report it as missing instead of continuing trial-and-error.
 
@@ -129,6 +141,10 @@ const MCP_CAPABILITY_GROUPS = {
     read: ['preview_historical_equipment_backfill', 'list_historical_equipment_backfills'],
     write: ['apply_historical_equipment_backfill', 'undo_historical_equipment_backfill'],
   },
+  sessions: {
+    read: ['list_sessions', 'get_session'],
+    note: 'Workout history. Sessions are read-only through MCP.',
+  },
   programs: {
     read: ['list_programs', 'get_program'],
     write: [
@@ -145,7 +161,9 @@ const MCP_CAPABILITY_GROUPS = {
 } as const;
 
 export const GYMCOACH_MCP_TOOL_NAMES = Object.values(MCP_CAPABILITY_GROUPS).flatMap((group) =>
-  'tools' in group ? [...group.tools] : [...('read' in group ? group.read : []), ...group.write],
+  'tools' in group
+    ? [...group.tools]
+    : [...('read' in group ? group.read : []), ...('write' in group ? group.write : [])],
 );
 
 const MCP_CAPABILITY_INDEX = {
@@ -601,6 +619,63 @@ export function createGymCoachMcpServer({ principal, baseUrl }: ServerOptions): 
   );
 
   server.registerTool(
+    'list_sessions',
+    {
+      title: 'List workout sessions',
+      description:
+        'Lists the trainee workout sessions, newest first, one page at a time: start and finish time, duration, the workout and program the session was run from, the gym, and how many exercises and sets were logged. Pass nextCursor back as cursor to read the next (older) page. Use get_session for the sets of one session. This tool never writes data.',
+      inputSchema: {
+        from: isoDateOrDatetime
+          .optional()
+          .describe('ISO date or datetime; only sessions started at or after it.'),
+        to: isoDateOrDatetime
+          .optional()
+          .describe('ISO date or datetime; a date-only value includes that whole UTC day.'),
+        finishedOnly: z
+          .boolean()
+          .default(false)
+          .describe('Set to true to leave out a session that is still in progress.'),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(MCP_SESSION_LIST_MAX_LIMIT)
+          .default(MCP_SESSION_LIST_DEFAULT_LIMIT),
+        cursor: databaseIdSchema
+          .optional()
+          .describe('nextCursor of the previous page. Omit for the first page.'),
+      },
+      annotations: { readOnlyHint: true, openWorldHint: false, idempotentHint: true },
+    },
+    guardToolHandler(async ({ from, to, ...input }) =>
+      result(
+        await listOwnedSessions(principal.userId, {
+          ...input,
+          from: from ? parseHistoricalDateBound(from, 'from') : undefined,
+          to: to ? parseHistoricalDateBound(to, 'to') : undefined,
+        }),
+      ),
+    ),
+  );
+
+  server.registerTool(
+    'get_session',
+    {
+      title: 'Get a workout session',
+      description: `Returns one workout session with its exercises and every logged set: weight in kg, reps, RIR, warm-up and drop set flags, notes and, for a cardio set, duration in seconds, distance in meters, speed in km/h, incline in percent, resistance level and heart rate. A field that does not apply to a set is left out. At most ${MCP_SESSION_MAX_SETS} sets are returned; truncated says when the session holds more. This tool never writes data.`,
+      inputSchema: {
+        sessionId: databaseIdSchema.describe(
+          'Opaque GymCoach session ID returned by list_sessions.',
+        ),
+      },
+      annotations: { readOnlyHint: true, openWorldHint: false, idempotentHint: true },
+    },
+    guardToolHandler(async ({ sessionId }) =>
+      result(await getOwnedSession(principal.userId, sessionId)),
+    ),
+  );
+
+  server.registerTool(
     'list_programs',
     {
       title: 'List training programs',
@@ -742,7 +817,8 @@ export function createGymCoachMcpServer({ principal, baseUrl }: ServerOptions): 
     'add_program_exercise',
     {
       title: 'Add program exercise',
-      description: 'Adds an exercise to an existing workout after user confirmation.',
+      description:
+        'Adds an exercise to an existing workout after user confirmation. A cardio target (duration and, next to it, distance, RPE, heart rate range, speed, incline, resistance) is saved only for an exercise that is cardio in the trainee catalog; sent for a strength exercise, the call is refused and nothing is saved.',
       inputSchema: {
         confirmed: explicitConfirmation,
         workoutId: z.string().cuid(),
@@ -763,19 +839,10 @@ export function createGymCoachMcpServer({ principal, baseUrl }: ServerOptions): 
       });
       if (!workout) throw new Error('Workout not found.');
 
+      // One transaction: a refused row (duplicate, or a cardio target on a
+      // strength exercise) also rolls back an exercise it just created.
       const created = await db.$transaction(async (tx) => {
-        const exercise = await tx.exercise.upsert({
-          where: { userId_name: { userId: principal.userId, name: input.name } },
-          update: {},
-          create: {
-            userId: principal.userId,
-            name: input.name,
-            muscleGroup: input.muscleGroup,
-            category: input.category,
-            equipmentType: input.equipmentType ?? 'OTHER',
-            defaultRestSec: input.restSec,
-          },
-        });
+        const exercise = await upsertGeneratedExercise(tx, principal.userId, input);
         // Same rule as the REST routes (issues #379, #426): one row per
         // exercise in a workout, because the live runner shares one set pool
         // per exercise.
@@ -789,25 +856,16 @@ export function createGymCoachMcpServer({ principal, baseUrl }: ServerOptions): 
           orderBy: { order: 'desc' },
           select: { order: true },
         });
-        return tx.programExercise.create({
-          data: {
-            workoutId,
-            exerciseId: exercise.id,
-            order: (last?.order ?? 0) + 1,
-            targetSets: input.targetSets,
-            targetRepsMin: input.targetRepsMin,
-            targetRepsMax: input.targetRepsMax,
-            targetRIR: input.targetRIR,
-            restSec: input.restSec,
-            autoregulationMode: input.autoregulationMode ?? 'PRESERVE_RIR',
-            fatigueRate: input.fatigueRate ?? null,
-            loadAdjustmentPct: input.loadAdjustmentPct ?? null,
-            supersetGroup: input.supersetGroup ?? null,
-            tempo: input.tempo ?? null,
-            notes: input.notes ?? null,
-          },
-          include: { exercise: true },
-        });
+        // Same write and cardio rule as create_program and add_workout (issue
+        // #616): the trainee's catalog decides what is cardio. A cardio target
+        // is saved on a cardio exercise and refused on a strength one.
+        return createGeneratedProgramExercise(
+          tx,
+          workoutId,
+          exercise,
+          input,
+          (last?.order ?? 0) + 1,
+        );
       });
       return result({ ok: true, programExercise: created });
     }),
