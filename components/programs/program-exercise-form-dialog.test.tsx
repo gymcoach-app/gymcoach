@@ -401,6 +401,132 @@ describe('ProgramExerciseFormDialog cardio target', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  // Machine settings (slice 3): an optional speed, incline and resistance level.
+  const SPEED = 'Speed (km/h, optional)';
+  const INCLINE = 'Incline (%, optional)';
+  const RESISTANCE = 'Resistance level (optional)';
+
+  it('shows the machine fields on a cardio exercise only', () => {
+    renderEdit(cardioRow);
+    for (const label of [SPEED, INCLINE, RESISTANCE]) {
+      expect(screen.getByLabelText(label)).toBeInTheDocument();
+    }
+  });
+
+  it('shows no machine field on a strength exercise', () => {
+    renderEdit(programExercise);
+    for (const label of [SPEED, INCLINE, RESISTANCE]) {
+      expect(screen.queryByLabelText(label)).not.toBeInTheDocument();
+    }
+  });
+
+  it('saves the speed, the incline and the resistance level typed', async () => {
+    const fetchMock = renderEdit(withTarget);
+    type(SPEED, '5');
+    type(INCLINE, '2');
+    type(RESISTANCE, '6');
+    expect(await savedBody(fetchMock)).toMatchObject({
+      targetDurationSec: 1200,
+      targetSpeedKmh: 5,
+      targetInclinePct: 2,
+      targetResistanceLevel: 6,
+    });
+  });
+
+  it('saves a decline and a flat belt as they are', async () => {
+    const fetchMock = renderEdit(withTarget);
+    type(INCLINE, '-1.5');
+    expect((await savedBody(fetchMock)).targetInclinePct).toBe(-1.5);
+  });
+
+  it('saves null for the settings left empty, which clears stored ones', async () => {
+    const fetchMock = renderEdit({
+      ...withTarget,
+      targetSpeedKmh: 5,
+      targetInclinePct: 0,
+      targetResistanceLevel: 6,
+    } as unknown as EditProps['programExercise']);
+    expect((screen.getByLabelText(SPEED) as HTMLInputElement).value).toBe('5');
+    expect((screen.getByLabelText(INCLINE) as HTMLInputElement).value).toBe('0');
+    expect((screen.getByLabelText(RESISTANCE) as HTMLInputElement).value).toBe('6');
+    type(SPEED, '');
+    type(INCLINE, '');
+    type(RESISTANCE, '');
+    const body = await savedBody(fetchMock);
+    expect(body.targetSpeedKmh).toBeNull();
+    expect(body.targetInclinePct).toBeNull();
+    expect(body.targetResistanceLevel).toBeNull();
+  });
+
+  it.each([
+    ['a speed over 100 km/h', SPEED, '101', 'Enter a speed up to 100 km/h, or leave it empty.'],
+    ['a speed of zero', SPEED, '0', 'Enter a speed up to 100 km/h, or leave it empty.'],
+    [
+      'an incline over 40 %',
+      INCLINE,
+      '41',
+      'Enter an incline from -15 to 40 %, or leave it empty.',
+    ],
+    [
+      'a decline under -15 %',
+      INCLINE,
+      '-16',
+      'Enter an incline from -15 to 40 %, or leave it empty.',
+    ],
+    [
+      'a level of zero',
+      RESISTANCE,
+      '0',
+      'Enter a whole level from 1 to 100, or leave it empty.',
+    ],
+    [
+      'a level over 100',
+      RESISTANCE,
+      '101',
+      'Enter a whole level from 1 to 100, or leave it empty.',
+    ],
+  ])('refuses %s and saves nothing', async (_name, label, value, message) => {
+    const fetchMock = renderEdit(withTarget);
+    type(label, value);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(screen.getByLabelText(label)).toHaveAttribute('aria-invalid', 'true');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('asks for a duration when only a machine setting is typed on a row without a target', async () => {
+    const fetchMock = renderEdit(cardioRow);
+    type(RESISTANCE, '6');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Enter a duration in minutes, up to 1440.')).toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('sends no machine setting for a cardio row that never had a target and is left untouched', async () => {
+    const fetchMock = renderEdit(cardioRow);
+    const body = await savedBody(fetchMock);
+    for (const key of ['targetSpeedKmh', 'targetInclinePct', 'targetResistanceLevel']) {
+      expect(key in body).toBe(false);
+    }
+  });
+
+  it('types the speed in mph for a miles user and keeps the stored km/h when untouched', async () => {
+    const fetchMock = renderEditInMiles({
+      ...withTarget,
+      targetSpeedKmh: 5,
+    } as unknown as EditProps['programExercise']);
+    // 5 km/h reads 3.11 mph; converting that back would store 5.01 km/h.
+    const speed = screen.getByLabelText('Speed (mph, optional)') as HTMLInputElement;
+    expect(speed.value).toBe('3.11');
+    expect((await savedBody(fetchMock)).targetSpeedKmh).toBe(5);
+  });
+
+  it('converts a speed typed in mph once', async () => {
+    const fetchMock = renderEditInMiles(withTarget);
+    type('Speed (mph, optional)', '6');
+    expect((await savedBody(fetchMock)).targetSpeedKmh).toBe(9.66);
+  });
+
   // Distance unit setting (issue #582).
   function renderEditInMiles(row: EditProps['programExercise']) {
     const fetchMock = vi.fn(async () => Response.json({}));

@@ -428,6 +428,30 @@ describe('ExerciseCard cardio target', () => {
     expect(screen.getByText('Target: 20 min')).toBeInTheDocument();
   });
 
+  // Slice 3: the machine settings are part of the plan line (the logger's
+  // fields only start from them); the intensity still stays with the logger.
+  it('shows the machine settings of the target and leaves the intensity out', () => {
+    render(
+      <ExerciseCard
+        programExercise={{
+          ...cardioPe,
+          targetSets: 1,
+          targetDurationSec: 1200,
+          targetSpeedKmh: 5,
+          targetInclinePct: 2,
+          targetResistanceLevel: 6,
+          targetRpe: 5,
+        }}
+        lastPerformance={undefined}
+        readiness={null}
+        deloadActive={false}
+        unit="KG"
+      />,
+    );
+    expect(screen.getByText('Target: 20 min · 5 km/h · 2% incline · level 6')).toBeInTheDocument();
+    expect(screen.queryByText(/RPE 5/)).not.toBeInTheDocument();
+  });
+
   it('keeps the existing cardio line when the row has no target', () => {
     renderTarget({ targetDurationSec: null, targetDistanceM: null });
     expect(screen.getByText('1 set · Rest 120s')).toBeInTheDocument();
