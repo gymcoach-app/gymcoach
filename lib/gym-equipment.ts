@@ -332,6 +332,13 @@ export async function upsertOwnedGymEquipment(
       // Serialize creations per gym so concurrent requests cannot both observe
       // the same pre-limit count and exceed MAX_GYM_EQUIPMENT_PER_GYM.
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${gymId}))`;
+      // The lock is enough at READ COMMITTED, where the count below reads what
+      // was committed once it is held. A REPEATABLE READ caller (an MCP write
+      // confirmed with a preview token) took its snapshot before the lock, so
+      // its count could miss a creation committed while it waited. Rewriting
+      // the gym row (to the same value) makes such a caller fail with a
+      // serialization error instead of counting a stale total.
+      await tx.$executeRaw`UPDATE "Gym" SET "updatedAt" = "updatedAt" WHERE "id" = ${gymId}`;
       const equipmentCount = await tx.gymEquipment.count({ where: { gymId } });
       if (equipmentCount >= MAX_GYM_EQUIPMENT_PER_GYM) {
         throw new ApiError(
