@@ -1,4 +1,5 @@
 import { db } from '@/lib/db';
+import { inTransaction, type DbClient } from '@/lib/db-transaction';
 import { resolveSetEquipmentSnapshot } from '@/lib/set-equipment';
 import { Prisma } from '@/prisma/generated/client';
 
@@ -247,6 +248,7 @@ export interface ApplyHistoricalEquipmentBackfillInput {
 export async function applyHistoricalEquipmentBackfill(
   userId: string,
   input: ApplyHistoricalEquipmentBackfillInput,
+  client: DbClient = db,
 ) {
   if (input.confirmed !== true) {
     throw new Error('Historical equipment backfill requires explicit confirmation.');
@@ -257,7 +259,7 @@ export async function applyHistoricalEquipmentBackfill(
     throw new Error('Historical equipment backfill requires between 1 and 500 unique set IDs.');
   }
 
-  return db.$transaction(async (tx) => {
+  return inTransaction(client, async (tx) => {
     const equipmentSnapshot = await resolveSetEquipmentSnapshot(tx, {
       userId,
       sessionGymId: input.gymId,
@@ -380,12 +382,13 @@ export interface UndoHistoricalEquipmentBackfillInput {
 export async function undoHistoricalEquipmentBackfill(
   userId: string,
   input: UndoHistoricalEquipmentBackfillInput,
+  client: DbClient = db,
 ) {
   if (input.confirmed !== true) {
     throw new Error('Historical equipment backfill undo requires explicit confirmation.');
   }
 
-  return db.$transaction(async (tx) => {
+  return inTransaction(client, async (tx) => {
     const audit = await tx.mcpHistoricalEquipmentBackfillAudit.findFirst({
       where: { id: input.auditId, userId },
       select: {

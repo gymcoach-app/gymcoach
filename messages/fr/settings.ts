@@ -288,5 +288,18 @@ export const settings = {
     revoke: 'Révoquer la connexion',
     revoked: 'Connexion MCP révoquée.',
     revokeError: 'Impossible de révoquer la connexion MCP.',
+    activity: {
+      show: 'Appels récents',
+      hide: 'Masquer les appels récents',
+      title: 'Appels en écriture récents de cette connexion',
+      loading: 'Chargement...',
+      empty: 'Aucun appel en écriture pour le moment.',
+      error: 'Impossible de charger les appels récents.',
+      outcome: {
+        ok: 'Effectué',
+        refused: 'Refusé',
+        error: 'Échec',
+      },
+    },
   },
 } satisfies MessageShape<typeof english>;

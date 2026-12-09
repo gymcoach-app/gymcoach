@@ -13,6 +13,24 @@ const PRISMA_TOOL_ERROR_MESSAGES: Record<string, string> = {
   P2025: 'Not found or already changed.',
 };
 
+// A write tool call refused before anything ran: the token lacks the tool's
+// scope, or it is over its write limit. The message reaches the client as is
+// (mapToolError passes it through); the code is what the write audit log
+// records (lib/mcp/write-audit.ts).
+export type McpWriteRefusalCode = 'missing_scope' | 'rate_limited';
+
+export class McpWriteRefusal extends Error {
+  constructor(
+    public readonly code: McpWriteRefusalCode,
+    message: string,
+    // For rate_limited: how long the token stays refused.
+    public readonly retryAfterMs?: number,
+  ) {
+    super(message);
+    this.name = 'McpWriteRefusal';
+  }
+}
+
 export function mapToolError(err: unknown): Error {
   if (err instanceof Prisma.PrismaClientKnownRequestError) {
     const message = PRISMA_TOOL_ERROR_MESSAGES[err.code];

@@ -1,6 +1,7 @@
 import { Buffer } from 'node:buffer';
 import { ApiError } from '@/lib/api';
 import { db } from '@/lib/db';
+import { inTransaction, type DbClient } from '@/lib/db-transaction';
 import { getExerciseMedia } from '@/lib/exercise-media';
 import { itemStackAppliesToExercise, itemStackStopsApplying } from '@/lib/gym-loads';
 import type { EquipmentType } from '@/lib/prisma-client';
@@ -194,8 +195,9 @@ export async function updateOwnedGymFreeWeights(
     plateWeights?: number[];
     barWeights?: number[];
   },
+  client: DbClient = db,
 ) {
-  const gym = await resolveOwnedGym(userId, gymId);
+  const gym = await resolveOwnedGym(userId, gymId, client);
   if (
     patch.dumbbellWeights === undefined &&
     patch.plateWeights === undefined &&
@@ -205,11 +207,11 @@ export async function updateOwnedGymFreeWeights(
   }
   // The update replaces whole lists, so hand back what was there before: the
   // caller can show the change or restore it.
-  const previous = await db.gym.findUniqueOrThrow({
+  const previous = await client.gym.findUniqueOrThrow({
     where: { id: gym.id },
     select: { dumbbellWeights: true, plateWeights: true, barWeights: true },
   });
-  const updated = await db.gym.update({
+  const updated = await client.gym.update({
     where: { id: gym.id },
     data: patch,
     select: {
@@ -232,9 +234,10 @@ export async function findOwnedGymEquipmentUpsertTarget(
   userId: string,
   gymId: string,
   input: Pick<UpsertGymEquipmentInput, 'equipmentId' | 'name'>,
+  client: DbClient = db,
 ) {
-  await requireOwnedGym(userId, gymId);
-  const target = await db.gymEquipment.findFirst({
+  await requireOwnedGym(userId, gymId, client);
+  const target = await client.gymEquipment.findFirst({
     where: input.equipmentId
       ? { id: input.equipmentId, gymId }
       : { gymId, name: { equals: input.name, mode: 'insensitive' } },
@@ -281,11 +284,12 @@ export async function upsertOwnedGymEquipment(
   userId: string,
   gymId: string,
   input: UpsertGymEquipmentInput,
+  client: DbClient = db,
 ) {
-  await requireOwnedGym(userId, gymId);
+  await requireOwnedGym(userId, gymId, client);
   const requestedExerciseIds = input.exerciseIds ? [...new Set(input.exerciseIds)] : undefined;
   const current = input.equipmentId
-    ? await db.gymEquipment.findFirst({
+    ? await client.gymEquipment.findFirst({
         where: { id: input.equipmentId, gymId },
         select: {
           id: true,
@@ -294,7 +298,7 @@ export async function upsertOwnedGymEquipment(
           exerciseLinks: { select: { exerciseId: true } },
         },
       })
-    : await db.gymEquipment.findFirst({
+    : await client.gymEquipment.findFirst({
         where: { gymId, name: { equals: input.name, mode: 'insensitive' } },
         select: {
           id: true,
@@ -309,7 +313,7 @@ export async function upsertOwnedGymEquipment(
   const exerciseIds =
     requestedExerciseIds ?? current?.exerciseLinks.map((link) => link.exerciseId) ?? [];
   const exercises = exerciseIds.length
-    ? await db.exercise.findMany({
+    ? await client.exercise.findMany({
         where: { userId, id: { in: exerciseIds } },
         select: { id: true, name: true, equipmentType: true },
       })
@@ -323,7 +327,7 @@ export async function upsertOwnedGymEquipment(
     requestedExerciseIds !== undefined || input.weightOptions !== undefined || equipmentTypeChanged;
   const effectiveWeightOptions = input.weightOptions ?? current?.weightOptions ?? [];
 
-  const item = await db.$transaction(async (tx) => {
+  const item = await inTransaction(client, async (tx) => {
     if (created) {
       // Serialize creations per gym so concurrent requests cannot both observe
       // the same pre-limit count and exceed MAX_GYM_EQUIPMENT_PER_GYM.
@@ -414,7 +418,7 @@ export async function upsertOwnedGymEquipment(
     return saved;
   });
 
-  const saved = await db.gymEquipment.findUnique({
+  const saved = await client.gymEquipment.findUnique({
     where: { id: item.id },
     select: equipmentSelection,
   });
@@ -531,8 +535,9 @@ export async function setOwnedGymEquipmentImage(
   userId: string,
   equipmentId: string,
   input: SetGymEquipmentImageInput,
+  client: DbClient = db,
 ) {
-  const equipment = await requireOwnedEquipment(userId, equipmentId);
+  const equipment = await requireOwnedEquipment(userId, equipmentId, client);
   const modes = [input.clear === true, input.imageUrl != null, input.imageBase64 != null].filter(
     Boolean,
   ).length;
@@ -552,7 +557,7 @@ export async function setOwnedGymEquipmentImage(
       ? { imageUrl: null, imageData: decoded.bytes, imageMimeType: decoded.mimeType }
       : { imageUrl: input.imageUrl, imageData: null, imageMimeType: null };
 
-  return db.gymEquipment.update({
+  return client.gymEquipment.update({
     where: { id: equipment.id },
     data,
     select: {
@@ -597,11 +602,11 @@ export function decodeGymEquipmentImage(
   return { bytes, mimeType };
 }
 
-async function resolveOwnedGym(userId: string, gymId?: string) {
+async function resolveOwnedGym(userId: string, gymId?: string, client: DbClient = db) {
   const resolvedId =
     gymId ??
     (
-      await db.user.findUnique({
+      await client.user.findUnique({
         where: { id: userId },
         select: { activeGymId: true },
       })
@@ -609,7 +614,7 @@ async function resolveOwnedGym(userId: string, gymId?: string) {
   if (!resolvedId) {
     throw new ApiError(400, 'No active gym. Provide gymId or activate a gym first.');
   }
-  const gym = await db.gym.findFirst({
+  const gym = await client.gym.findFirst({
     where: { id: resolvedId, userId },
     select: { id: true, name: true },
   });
@@ -636,14 +641,14 @@ export function gymEquipmentImageRef(item: {
   return item.imageUrl ? { kind: 'external' as const, url: item.imageUrl, mimeType: null } : null;
 }
 
-async function requireOwnedGym(userId: string, gymId: string) {
-  const gym = await db.gym.findFirst({ where: { id: gymId, userId }, select: { id: true } });
+async function requireOwnedGym(userId: string, gymId: string, client: DbClient = db) {
+  const gym = await client.gym.findFirst({ where: { id: gymId, userId }, select: { id: true } });
   if (!gym) throw new ApiError(404, 'Gym not found.');
   return gym;
 }
 
-async function requireOwnedEquipment(userId: string, equipmentId: string) {
-  const equipment = await db.gymEquipment.findFirst({
+async function requireOwnedEquipment(userId: string, equipmentId: string, client: DbClient = db) {
+  const equipment = await client.gymEquipment.findFirst({
     where: { id: equipmentId, gym: { userId } },
     select: { id: true, gymId: true },
   });

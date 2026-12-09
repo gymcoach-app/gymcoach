@@ -1,5 +1,6 @@
 import { ApiError } from '@/lib/api';
 import { db } from '@/lib/db';
+import { inTransaction, type DbClient } from '@/lib/db-transaction';
 import { WORKOUT_ORDER_SPLITS_SUPERSET_MESSAGE } from '@/lib/supersets';
 
 // Saving a new order for the exercises of one workout (issue #557, MCP in
@@ -100,8 +101,9 @@ export async function saveWorkoutOrder(
   userId: string,
   workoutId: string,
   programExerciseIds: readonly string[],
+  client: DbClient = db,
 ): Promise<void> {
-  await db.$transaction(async (tx) => {
+  await inTransaction(client, async (tx) => {
     // Ownership and rows are read inside the transaction, and every write
     // repeats the workout and owner scope, so a row moved to another workout
     // or deleted in between fails the write and rolls everything back.

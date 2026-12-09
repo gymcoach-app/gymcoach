@@ -290,5 +290,18 @@ export const settings = {
     revoke: 'Отозвать подключение',
     revoked: 'MCP-подключение отозвано.',
     revokeError: 'Не удалось отозвать MCP-подключение.',
+    activity: {
+      show: 'Последние вызовы',
+      hide: 'Скрыть последние вызовы',
+      title: 'Последние вызовы записи этого подключения',
+      loading: 'Загрузка...',
+      empty: 'Вызовов записи пока нет.',
+      error: 'Не удалось загрузить последние вызовы.',
+      outcome: {
+        ok: 'Выполнено',
+        refused: 'Отклонено',
+        error: 'Ошибка',
+      },
+    },
   },
 } satisfies MessageShape<typeof english>;

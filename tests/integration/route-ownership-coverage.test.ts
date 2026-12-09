@@ -47,6 +47,8 @@ const COVERED_ELSEWHERE: Record<string, string> = {
   'app/api/sessions/[id]/watch-file/route.ts': 'tests/integration/session-watch-file.test.ts',
   // Log a past workout (issue #389): a stranger's workoutId is 404 there.
   'app/api/sessions/past/route.ts': 'tests/integration/session-edit.test.ts',
+  // MCP write audit of one connection (issue #331): a stranger's token is 404 there.
+  'app/api/mcp-tokens/[id]/audit/route.ts': 'tests/integration/mcp-write-audit.test.ts',
   // Plan today's session (issue #539): a stranger's gymId is 404 there.
   'app/api/coach/today/route.ts': 'tests/integration/coach-today-route.test.ts',
 };

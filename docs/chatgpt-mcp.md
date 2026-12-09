@@ -34,6 +34,8 @@ The public URL must use HTTPS. A local or LAN URL is not suitable for ChatGPT.
   with the seconds to wait. The limiter is in memory, per server process.
 - `/mcp` refuses a request body larger than 8 MiB with `413`, counted on the
   bytes received, before the request is parsed.
+- Every write tool call is recorded in an append-only audit log, refused and
+  failed calls included. See [Write audit log](#write-audit-log).
 - Every token, read-only included, can read the owner's workout history
   through `list_sessions` and `get_session`, notes included. A token only ever
   reads its own user's sessions: another user's session ID answers "Session not
@@ -97,6 +99,46 @@ there. A token the previous version creates during such a rollback has the
 flag but no scope: once you upgrade again it is read-only, and stays so until
 you recreate it.
 
+## Write audit log
+
+Each call of a write tool leaves exactly one audit row, whatever its outcome:
+
+| Field | Content |
+| --- | --- |
+| user, connection | the owner and the token ID of the connection that made the call |
+| tool, scope | the write tool and the scope it requires |
+| outcome | `ok`, `refused` (`missing_scope`, `rate_limited`) or `error` with a short code (`not_found`, `conflict`, `invalid`, `rejected`, `audit_failed`, `server_error`) |
+| time | when the call was made |
+| argument digest | a SHA-256 hash of the arguments (two identical calls share it) and a short summary: IDs, numbers and flags as sent, text cut to 80 characters, image bytes replaced by their length, anything shaped like a GymCoach token redacted, at most 2 KB in all. The `confirmed` flag is left out of the summary. |
+
+The error message itself is never stored, only its code, and neither is the
+token value.
+
+- **A successful call is audited in the same transaction as its write.** If
+  the audit row cannot be written, the transaction rolls back, the write does
+  not happen and the client gets `Server error.`: there is never a change
+  made through MCP that the log does not show. This fails closed on purpose,
+  at the cost of refusing a write when only the audit table is unavailable.
+- **A refused or failed call is audited on its own**, after the fact. Nothing
+  was changed, so if that row cannot be written the client still gets the
+  original refusal or error, and the audit failure is only logged on the
+  server.
+- A token over its write limit records one `rate_limited` row per limit window,
+  not one per refused call, so a flooding token cannot turn every refused call
+  into a database insert.
+- A call whose arguments fail the tool's input schema is answered by the MCP
+  layer before any GymCoach code runs, and is not audited.
+- Retention: per user, the newest 5000 rows and nothing older than 180 days.
+  Older rows are pruned on a later write call, at most once a minute per user.
+  Rows go away with the account; a revoked connection's rows stay until they
+  age out.
+- Read it with `list_mcp_audit` (any connection, no scope needed, only the
+  owner's rows) or in **Settings -> ChatGPT and MCP**, where "Recent calls"
+  under each connection shows its last 10 calls and their outcome.
+- The audit of historical equipment backfills
+  (`list_historical_equipment_backfills`) is separate and unchanged: it keeps
+  what an undo needs.
+
 ## MCP capabilities
 
 Resources:
@@ -132,6 +174,9 @@ Read tools:
   equipment assignment, with candidate equipment)
 - `list_historical_equipment_backfills` (audit trail of applied backfills, to
   find the audit ID for an undo)
+- `list_mcp_audit` (the [write audit log](#write-audit-log) of the owner's
+  connections, newest first; `tokenId` keeps one connection, at most 100 rows
+  per page, `nextCursor` to pass back as `cursor` for the next page)
 
 Write tools (each needs the scope shown in [Token scopes](#token-scopes)):
 

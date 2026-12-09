@@ -1,0 +1,614 @@
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { db } from '@/lib/db';
+import { getCurrentUserId } from '@/lib/auth';
+import { MCP_WRITE_RATE_LIMIT } from '@/lib/mcp/limits';
+import { createGymCoachMcpServer, GYMCOACH_MCP_SCOPE_TOOLS } from '@/lib/mcp/server';
+import { MCP_SCOPES, type McpScope } from '@/lib/mcp/scopes';
+import {
+  MCP_WRITE_AUDIT_SUMMARY_MAX_CHARS,
+  MCP_WRITE_AUDIT_SUMMARY_MAX_STRING,
+  pruneMcpWriteAudit,
+  resetMcpWriteAuditThrottles,
+} from '@/lib/mcp/write-audit';
+import { buildProgramFromGenerated } from '@/lib/program-generation';
+import { resetRateLimits } from '@/lib/rate-limit';
+import type { Prisma } from '@/lib/prisma-client';
+
+vi.mock('@/lib/auth', () => ({ getCurrentUserId: vi.fn() }));
+const mockUserId = vi.mocked(getCurrentUserId);
+
+import { GET as getTokenAudit } from '@/app/api/mcp-tokens/[id]/audit/route';
+
+// Issue #331, step 3: one McpWriteAudit row per MCP write tool call, on
+// success (same transaction as the write), refusal and failure.
+
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const GRANTABLE: McpScope[] = ['programs:write', 'equipment:write', 'profile:write'];
+
+const openServers: Array<ReturnType<typeof createGymCoachMcpServer>> = [];
+const openClients: Client[] = [];
+
+beforeEach(() => {
+  resetRateLimits();
+  resetMcpWriteAuditThrottles();
+});
+
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await Promise.allSettled(openClients.splice(0).map((client) => client.close()));
+  await Promise.allSettled(openServers.splice(0).map((server) => server.close()));
+});
+
+async function connect(userId: string, tokenId: string, scopes: readonly McpScope[]) {
+  const server = createGymCoachMcpServer({
+    principal: { tokenId, userId, scopes },
+    baseUrl: 'https://gymcoach.example',
+  });
+  const client = new Client({ name: 'write-audit-test', version: '1.0.0' });
+  openServers.push(server);
+  openClients.push(client);
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  await server.connect(serverTransport);
+  await client.connect(clientTransport);
+  return client;
+}
+
+const textOf = (response: unknown) =>
+  JSON.stringify((response as { content?: unknown }).content ?? '');
+
+const exercise = {
+  name: 'Back Squat',
+  muscleGroup: 'QUADS',
+  category: 'COMPOUND',
+  targetSets: 3,
+  targetRepsMin: 5,
+  targetRepsMax: 8,
+  targetRIR: 2,
+  restSec: 120,
+} as const;
+
+async function seed(email: string) {
+  const user = await db.user.create({ data: { email, passwordHash: 'x', bodyweight: 75 } });
+  const gym = await db.gym.create({
+    data: { userId: user.id, name: 'Audit gym', dumbbellWeights: [10, 20] },
+  });
+  await db.user.update({ where: { id: user.id }, data: { activeGymId: gym.id } });
+  const cableRow = await db.exercise.create({
+    data: {
+      userId: user.id,
+      name: 'Audit cable row',
+      muscleGroup: 'BACK_THICKNESS',
+      category: 'COMPOUND',
+      equipmentType: 'CABLE',
+    },
+  });
+  const equipment = await db.gymEquipment.create({
+    data: {
+      gymId: gym.id,
+      name: 'Audit cable stack',
+      equipmentType: 'CABLE',
+      weightOptions: [10, 20, 30],
+      imageData: new Uint8Array(PNG),
+      imageMimeType: 'image/png',
+      exerciseLinks: { create: { exerciseId: cableRow.id } },
+    },
+  });
+  const programId = await buildProgramFromGenerated(user.id, {
+    name: 'Audit program',
+    phase: 'Hypertrophy',
+    workouts: [{ name: 'Legs', exercises: [exercise] }],
+  });
+  const workout = await db.workout.findFirstOrThrow({
+    where: { programId },
+    include: { exercises: true },
+  });
+  const programExercise = workout.exercises[0]!;
+  const session = await db.session.create({
+    data: { userId: user.id, gymId: gym.id, finishedAt: new Date() },
+  });
+  const set = await db.set.create({
+    data: { sessionId: session.id, exerciseId: cableRow.id, setNumber: 1, weight: 20, reps: 10 },
+  });
+
+  const calls: Record<string, Record<string, unknown>> = {
+    update_user_properties: { currentWeightKg: 81 },
+    update_gym_free_weights: { gymId: gym.id, dumbbellWeights: [99] },
+    upsert_gym_equipment: { gymId: gym.id, name: 'New machine', equipmentType: 'MACHINE' },
+    set_gym_equipment_image: { equipmentId: equipment.id, clear: true },
+    apply_historical_equipment_backfill: {
+      gymId: gym.id,
+      exerciseId: cableRow.id,
+      equipmentId: equipment.id,
+      setIds: [set.id],
+    },
+    undo_historical_equipment_backfill: { auditId: set.id },
+    create_program: {
+      program: {
+        name: 'New program',
+        phase: 'Base',
+        workouts: [{ name: 'A', exercises: [exercise] }],
+      },
+    },
+    update_program_metadata: { programId, values: { name: 'Renamed', phase: 'Base' } },
+    add_workout: { programId, workout: { name: 'Extra day', exercises: [exercise] } },
+    add_program_exercise: {
+      workoutId: workout.id,
+      exercise: { ...exercise, name: 'Leg Press' },
+    },
+    update_program_exercise: { programExerciseId: programExercise.id, targetSets: 5 },
+    remove_program_exercise: { programExerciseId: programExercise.id },
+    reorder_workout_exercises: {
+      workoutId: workout.id,
+      programExerciseIds: [programExercise.id],
+    },
+    activate_program: { programId },
+  };
+  return { user, gym, equipment, programId, calls };
+}
+
+function call(client: Client, calls: Record<string, Record<string, unknown>>, tool: string) {
+  return client.callTool({ name: tool, arguments: { confirmed: true, ...calls[tool] } });
+}
+
+const scopedTools = MCP_SCOPES.flatMap((scope) =>
+  GYMCOACH_MCP_SCOPE_TOOLS[scope].map((tool) => ({ scope, tool })),
+);
+
+// Every write tool, in an order where each call has what it needs (the
+// reorder while the workout still has one exercise, the undo after the
+// apply, the removal last).
+const SUCCESS_ORDER = [
+  'update_user_properties',
+  'update_gym_free_weights',
+  'upsert_gym_equipment',
+  'set_gym_equipment_image',
+  'apply_historical_equipment_backfill',
+  'undo_historical_equipment_backfill',
+  'create_program',
+  'update_program_metadata',
+  'add_workout',
+  'reorder_workout_exercises',
+  'update_program_exercise',
+  'add_program_exercise',
+  'activate_program',
+  'remove_program_exercise',
+];
+
+async function auditRows(userId: string) {
+  return db.mcpWriteAudit.findMany({
+    where: { userId },
+    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+  });
+}
+
+describe('MCP write audit log', () => {
+  it('writes exactly one OK row per successful call of every write tool', async () => {
+    expect([...SUCCESS_ORDER].sort()).toEqual(scopedTools.map(({ tool }) => tool).sort());
+    const { user, calls } = await seed('mcp-audit-ok@test.dev');
+    const client = await connect(user.id, 'token-audit-ok', GRANTABLE);
+
+    for (const tool of SUCCESS_ORDER) {
+      if (tool === 'undo_historical_equipment_backfill') {
+        const backfill = await db.mcpHistoricalEquipmentBackfillAudit.findFirstOrThrow({
+          where: { userId: user.id },
+        });
+        calls[tool] = { auditId: backfill.id };
+      }
+      const before = await db.mcpWriteAudit.count({ where: { userId: user.id } });
+      const response = await call(client, calls, tool);
+      expect(response.isError, `${tool}: ${textOf(response)}`).toBeFalsy();
+
+      const rows = await auditRows(user.id);
+      expect(rows, tool).toHaveLength(before + 1);
+      const row = rows[rows.length - 1]!;
+      expect(row, tool).toMatchObject({
+        tool,
+        tokenId: 'token-audit-ok',
+        scope: scopedTools.find((entry) => entry.tool === tool)!.scope,
+        outcome: 'OK',
+        errorCode: null,
+      });
+      expect(row.argsHash, tool).toMatch(/^[0-9a-f]{64}$/);
+      // The confirmation flag is not part of the summary.
+      expect(row.argsSummary, tool).not.toHaveProperty('confirmed');
+    }
+  });
+
+  it('writes exactly one REFUSED row per refused call of every write tool, and nothing else', async () => {
+    const { user, calls } = await seed('mcp-audit-refused@test.dev');
+
+    for (const { scope, tool } of scopedTools) {
+      const others = MCP_SCOPES.filter((candidate) => candidate !== scope);
+      const client = await connect(user.id, `token-${scope}`, others);
+      const before = await db.mcpWriteAudit.count({ where: { userId: user.id } });
+      const denied = await call(client, calls, tool);
+      expect(denied.isError, tool).toBe(true);
+
+      const rows = await auditRows(user.id);
+      expect(rows, tool).toHaveLength(before + 1);
+      expect(rows[rows.length - 1], tool).toMatchObject({
+        tool,
+        scope,
+        tokenId: `token-${scope}`,
+        outcome: 'REFUSED',
+        errorCode: 'missing_scope',
+      });
+    }
+    // The refusals changed nothing the tools write.
+    expect(await db.program.count({ where: { userId: user.id } })).toBe(1);
+    expect(await db.bodyweightEntry.count({ where: { userId: user.id } })).toBe(0);
+  });
+
+  it('records a failed call as one ERROR row with a short code and no message', async () => {
+    const { user } = await seed('mcp-audit-error@test.dev');
+    const client = await connect(user.id, 'token-audit-error', GRANTABLE);
+
+    const missing = await client.callTool({
+      name: 'remove_program_exercise',
+      arguments: { confirmed: true, programExerciseId: 'clx0000000000000000000000' },
+    });
+    expect(missing.isError).toBe(true);
+    expect(textOf(missing)).toContain('Program exercise not found');
+
+    const rows = await auditRows(user.id);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      tool: 'remove_program_exercise',
+      outcome: 'ERROR',
+      errorCode: 'not_found',
+    });
+    expect(JSON.stringify(rows[0])).not.toContain('not found.');
+  });
+
+  it('rolls the write back when its audit row cannot be written, and tells the client nothing more', async () => {
+    const { user, programId } = await seed('mcp-audit-rollback@test.dev');
+    const client = await connect(user.id, 'token-audit-rollback', GRANTABLE);
+
+    // The next transaction gets a client whose audit insert fails; every
+    // other statement of the write runs for real.
+    const realTransaction = db.$transaction.bind(db) as (
+      fn: (tx: Prisma.TransactionClient) => Promise<unknown>,
+    ) => Promise<unknown>;
+    vi.spyOn(db, '$transaction').mockImplementationOnce(((
+      fn: (tx: Prisma.TransactionClient) => Promise<unknown>,
+    ) =>
+      realTransaction((tx) =>
+        fn(
+          new Proxy(tx, {
+            get(target, property, receiver) {
+              if (property === 'mcpWriteAudit') {
+                return {
+                  create: () => Promise.reject(new Error('audit table is gone (secret detail)')),
+                };
+              }
+              return Reflect.get(target, property, receiver);
+            },
+          }),
+        ),
+      )) as never);
+
+    const response = await client.callTool({
+      name: 'update_program_metadata',
+      arguments: { confirmed: true, programId, values: { name: 'Never saved', phase: 'Base' } },
+    });
+    expect(response.isError).toBe(true);
+    expect(textOf(response)).toContain('Server error.');
+    expect(textOf(response)).not.toContain('secret detail');
+
+    // The write did not happen.
+    const program = await db.program.findUniqueOrThrow({ where: { id: programId } });
+    expect(program.name).toBe('Audit program');
+    // The failure itself is on record, separately.
+    const rows = await auditRows(user.id);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ outcome: 'ERROR', errorCode: 'audit_failed' });
+  });
+
+  it('keeps the refusal answer when the refusal row cannot be written', async () => {
+    const { user, programId } = await seed('mcp-audit-refusal-failure@test.dev');
+    const client = await connect(user.id, 'token-audit-refusal-failure', []);
+    vi.spyOn(db.mcpWriteAudit, 'create').mockRejectedValueOnce(new Error('db down'));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const denied = await client.callTool({
+      name: 'activate_program',
+      arguments: { confirmed: true, programId },
+    });
+    expect(denied.isError).toBe(true);
+    expect(textOf(denied)).toContain(
+      'read-only: activate_program requires the programs:write scope',
+    );
+    expect(textOf(denied)).not.toContain('db down');
+  });
+
+  it('records the first rate-limited refusal of a window, not every one', async () => {
+    const user = await db.user.create({
+      data: { email: 'mcp-audit-rate@test.dev', passwordHash: 'x' },
+    });
+    const client = await connect(user.id, 'token-audit-rate', GRANTABLE);
+    for (let i = 0; i < MCP_WRITE_RATE_LIMIT; i++) {
+      const ok = await client.callTool({
+        name: 'update_user_properties',
+        arguments: { confirmed: true, currentWeightKg: 80 },
+      });
+      expect(ok.isError).toBeFalsy();
+    }
+    for (let i = 0; i < 3; i++) {
+      const refused = await client.callTool({
+        name: 'update_user_properties',
+        arguments: { confirmed: true, currentWeightKg: 80 },
+      });
+      expect(textOf(refused)).toContain('Too many write calls');
+    }
+
+    const counts = await db.mcpWriteAudit.groupBy({
+      by: ['outcome', 'errorCode'],
+      where: { userId: user.id },
+      _count: { _all: true },
+    });
+    expect(
+      counts.map((group) => [group.outcome, group.errorCode, group._count._all]).sort(),
+    ).toEqual([
+      ['OK', null, MCP_WRITE_RATE_LIMIT],
+      ['REFUSED', 'rate_limited', 1],
+    ]);
+  });
+
+  it('caps the argument summary: long text cut, image bytes left out, tokens redacted', async () => {
+    const { user, equipment, programId } = await seed('mcp-audit-caps@test.dev');
+    const client = await connect(user.id, 'token-audit-caps', GRANTABLE);
+    const longDescription = `gmc_${'s'.repeat(40)} ${'word '.repeat(300)}`.trim();
+
+    const renamed = await client.callTool({
+      name: 'update_program_metadata',
+      arguments: {
+        confirmed: true,
+        programId,
+        values: { name: 'Capped', phase: 'Base', description: longDescription },
+      },
+    });
+    expect(renamed.isError).toBeFalsy();
+    const imageBase64 = PNG.toString('base64') + 'A'.repeat(4000);
+    await client.callTool({
+      name: 'set_gym_equipment_image',
+      arguments: { confirmed: true, equipmentId: equipment.id, imageBase64, mimeType: 'image/png' },
+    });
+
+    const rows = await auditRows(user.id);
+    expect(rows).toHaveLength(2);
+    const [metadata, image] = rows as [(typeof rows)[number], (typeof rows)[number]];
+
+    const values = (metadata.argsSummary as { values: { description: string; name: string } })
+      .values;
+    expect(values.name).toBe('Capped');
+    expect(values.description.length).toBeLessThan(MCP_WRITE_AUDIT_SUMMARY_MAX_STRING + 30);
+    expect(values.description).toContain('[redacted]');
+    expect(values.description).not.toContain('gmc_');
+    expect(JSON.stringify(metadata.argsSummary).length).toBeLessThanOrEqual(
+      MCP_WRITE_AUDIT_SUMMARY_MAX_CHARS,
+    );
+
+    expect(image.argsSummary).toMatchObject({
+      equipmentId: equipment.id,
+      imageBase64: `[omitted, ${imageBase64.length} chars]`,
+      mimeType: 'image/png',
+    });
+    expect(JSON.stringify(image.argsSummary)).not.toContain('AAAA');
+  });
+
+  it('hashes the arguments so two identical calls match and different ones do not', async () => {
+    const { user, programId } = await seed('mcp-audit-hash@test.dev');
+    const client = await connect(user.id, 'token-audit-hash', GRANTABLE);
+    const rename = (name: string) =>
+      client.callTool({
+        name: 'update_program_metadata',
+        arguments: { confirmed: true, programId, values: { name, phase: 'Base' } },
+      });
+    await rename('Same');
+    await rename('Same');
+    await rename('Other');
+    const [a, b, c] = await auditRows(user.id);
+    expect(a!.argsHash).toBe(b!.argsHash);
+    expect(a!.argsHash).not.toBe(c!.argsHash);
+  });
+});
+
+describe('list_mcp_audit', () => {
+  it('lists only the caller own rows, newest first, one page at a time, without a scope', async () => {
+    const { user, programId } = await seed('mcp-audit-list-a@test.dev');
+    const stranger = await seed('mcp-audit-list-b@test.dev');
+    const writer = await connect(user.id, 'token-list-a', GRANTABLE);
+    for (const name of ['One', 'Two', 'Three']) {
+      await writer.callTool({
+        name: 'update_program_metadata',
+        arguments: { confirmed: true, programId, values: { name, phase: 'Base' } },
+      });
+    }
+    const strangerWriter = await connect(stranger.user.id, 'token-list-b', GRANTABLE);
+    await strangerWriter.callTool({
+      name: 'update_program_metadata',
+      arguments: {
+        confirmed: true,
+        programId: stranger.programId,
+        values: { name: 'Stranger', phase: 'Base' },
+      },
+    });
+
+    // A read-only connection can read the log.
+    const reader = await connect(user.id, 'token-list-reader', []);
+    const first = await reader.callTool({ name: 'list_mcp_audit', arguments: { limit: 2 } });
+    expect(first.isError).toBeFalsy();
+    const page1 = first.structuredContent as {
+      entries: Array<{
+        id: string;
+        tool: string;
+        outcome: string;
+        connection: { tokenId: string };
+        argsSummary: { values: { name: string } };
+      }>;
+      nextCursor: string | null;
+    };
+    expect(page1.entries.map((entry) => entry.argsSummary.values.name)).toEqual(['Three', 'Two']);
+    expect(page1.entries[0]).toMatchObject({
+      tool: 'update_program_metadata',
+      outcome: 'ok',
+      connection: { tokenId: 'token-list-a' },
+    });
+    expect(page1.nextCursor).toBe(page1.entries[1]!.id);
+
+    const second = await reader.callTool({
+      name: 'list_mcp_audit',
+      arguments: { limit: 2, cursor: page1.nextCursor },
+    });
+    const page2 = second.structuredContent as typeof page1;
+    expect(page2.entries.map((entry) => entry.argsSummary.values.name)).toEqual(['One']);
+    expect(page2.nextCursor).toBeNull();
+
+    // Reading wrote nothing.
+    expect(await db.mcpWriteAudit.count({ where: { userId: user.id } })).toBe(3);
+
+    // The stranger sees only their own row, cannot page from the owner's
+    // cursor, and gets nothing for the owner's connection.
+    const strangerReader = await connect(stranger.user.id, 'token-list-b-reader', []);
+    const own = (await strangerReader.callTool({ name: 'list_mcp_audit', arguments: {} }))
+      .structuredContent as typeof page1;
+    expect(own.entries.map((entry) => entry.argsSummary.values.name)).toEqual(['Stranger']);
+    const foreignCursor = await strangerReader.callTool({
+      name: 'list_mcp_audit',
+      arguments: { cursor: page1.entries[0]!.id },
+    });
+    expect(foreignCursor.isError).toBe(true);
+    expect(textOf(foreignCursor)).toContain('Unknown cursor');
+    const foreignToken = (
+      await strangerReader.callTool({
+        name: 'list_mcp_audit',
+        arguments: { tokenId: 'token-list-a' },
+      })
+    ).structuredContent as typeof page1;
+    expect(foreignToken.entries).toEqual([]);
+  });
+});
+
+describe('MCP write audit retention', () => {
+  async function insertRows(userId: string, count: number, createdAt: (index: number) => Date) {
+    await db.mcpWriteAudit.createMany({
+      data: Array.from({ length: count }, (_, index) => ({
+        userId,
+        tokenId: 'token-retention',
+        tool: 'activate_program',
+        scope: 'programs:write',
+        outcome: 'OK' as const,
+        argsHash: String(index).padStart(64, '0'),
+        argsSummary: { index },
+        createdAt: createdAt(index),
+      })),
+    });
+  }
+
+  it('keeps the newest rows up to the cap and drops rows past the age limit, per user', async () => {
+    const owner = await db.user.create({
+      data: { email: 'mcp-audit-retention@test.dev', passwordHash: 'x' },
+    });
+    const other = await db.user.create({
+      data: { email: 'mcp-audit-retention-other@test.dev', passwordHash: 'x' },
+    });
+    const now = new Date('2026-12-09T12:00:00.000Z');
+    // 10 recent rows, one minute apart (index 0 is the newest), and 3 rows
+    // 200 days old.
+    await insertRows(owner.id, 10, (index) => new Date(now.getTime() - index * 60_000));
+    await insertRows(owner.id, 3, () => new Date(now.getTime() - 200 * 86_400_000));
+    await insertRows(other.id, 10, () => new Date(now.getTime() - 200 * 86_400_000));
+
+    const { deleted } = await pruneMcpWriteAudit(owner.id, {
+      now,
+      maxRows: 4,
+      maxAgeDays: 180,
+    });
+    expect(deleted).toBe(9);
+    const kept = await db.mcpWriteAudit.findMany({
+      where: { userId: owner.id },
+      orderBy: { createdAt: 'desc' },
+      select: { argsSummary: true },
+    });
+    expect(kept.map((row) => (row.argsSummary as { index: number }).index)).toEqual([0, 1, 2, 3]);
+    // Another user's rows are untouched, however old.
+    expect(await db.mcpWriteAudit.count({ where: { userId: other.id } })).toBe(10);
+  });
+
+  it('prunes on a write call, at most once per interval', async () => {
+    const { user, programId } = await seed('mcp-audit-prune-on-write@test.dev');
+    await insertRows(user.id, 2, () => new Date(Date.now() - 400 * 86_400_000));
+    const client = await connect(user.id, 'token-prune', GRANTABLE);
+    await client.callTool({
+      name: 'activate_program',
+      arguments: { confirmed: true, programId },
+    });
+    const rows = await auditRows(user.id);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ tool: 'activate_program', outcome: 'OK' });
+
+    // Within the interval, an expired row is left for the next prune.
+    await insertRows(user.id, 1, () => new Date(Date.now() - 400 * 86_400_000));
+    await client.callTool({
+      name: 'activate_program',
+      arguments: { confirmed: true, programId },
+    });
+    expect(await db.mcpWriteAudit.count({ where: { userId: user.id } })).toBe(3);
+  });
+
+  it('goes away with the account', async () => {
+    const { user, programId } = await seed('mcp-audit-cascade@test.dev');
+    const client = await connect(user.id, 'token-cascade', GRANTABLE);
+    await client.callTool({ name: 'activate_program', arguments: { confirmed: true, programId } });
+    expect(await db.mcpWriteAudit.count({ where: { userId: user.id } })).toBe(1);
+    await db.user.delete({ where: { id: user.id } });
+    expect(await db.mcpWriteAudit.count({ where: { userId: user.id } })).toBe(0);
+  });
+});
+
+describe('GET /api/mcp-tokens/[id]/audit', () => {
+  it('returns the recent calls of an owned connection, and 404 for a stranger', async () => {
+    const { user, programId } = await seed('mcp-audit-route-a@test.dev');
+    const stranger = await db.user.create({
+      data: { email: 'mcp-audit-route-b@test.dev', passwordHash: 'x' },
+    });
+    const token = await db.mcpAccessToken.create({
+      data: {
+        userId: user.id,
+        name: 'ChatGPT',
+        tokenHash: 'hash-route-a',
+        tokenPrefix: 'gmc_route...',
+        scopes: ['programs:write'],
+      },
+    });
+    const client = await connect(user.id, token.id, ['programs:write']);
+    await client.callTool({ name: 'activate_program', arguments: { confirmed: true, programId } });
+    const readOnly = await connect(user.id, token.id, []);
+    await readOnly.callTool({
+      name: 'activate_program',
+      arguments: { confirmed: true, programId },
+    });
+
+    const params = { params: Promise.resolve({ id: token.id }) };
+    mockUserId.mockResolvedValue(user.id);
+    const res = await getTokenAudit(new Request('http://t/api'), params);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      entries: Array<{ tool: string; outcome: string; errorCode: string | null }>;
+    };
+    expect(body.entries.map(({ tool, outcome, errorCode }) => [tool, outcome, errorCode])).toEqual([
+      ['activate_program', 'refused', 'missing_scope'],
+      ['activate_program', 'ok', null],
+    ]);
+    // Settings gets what was called and how it ended, not the argument digest.
+    expect(JSON.stringify(body)).not.toContain('argsHash');
+
+    mockUserId.mockResolvedValue(stranger.id);
+    const foreign = await getTokenAudit(new Request('http://t/api'), {
+      params: Promise.resolve({ id: token.id }),
+    });
+    expect(foreign.status).toBe(404);
+  });
+});

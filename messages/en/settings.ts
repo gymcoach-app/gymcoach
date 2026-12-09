@@ -282,5 +282,18 @@ export const settings = {
     revoke: 'Revoke connection',
     revoked: 'MCP connection revoked.',
     revokeError: 'Could not revoke the MCP connection.',
+    activity: {
+      show: 'Recent calls',
+      hide: 'Hide recent calls',
+      title: 'Recent write calls of this connection',
+      loading: 'Loading...',
+      empty: 'No write calls yet.',
+      error: 'Could not load the recent calls.',
+      outcome: {
+        ok: 'Done',
+        refused: 'Refused',
+        error: 'Failed',
+      },
+    },
   },
 };

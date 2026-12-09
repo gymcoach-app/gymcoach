@@ -290,5 +290,18 @@ export const settings = {
     revoke: 'Bağlantıyı iptal et',
     revoked: 'MCP bağlantısı iptal edildi.',
     revokeError: 'MCP bağlantısı iptal edilemedi.',
+    activity: {
+      show: 'Son çağrılar',
+      hide: 'Son çağrıları gizle',
+      title: 'Bu bağlantının son yazma çağrıları',
+      loading: 'Yükleniyor...',
+      empty: 'Henüz yazma çağrısı yok.',
+      error: 'Son çağrılar yüklenemedi.',
+      outcome: {
+        ok: 'Tamamlandı',
+        refused: 'Reddedildi',
+        error: 'Başarısız',
+      },
+    },
   },
 } satisfies MessageShape<typeof english>;

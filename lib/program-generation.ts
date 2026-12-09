@@ -1,4 +1,5 @@
 import { db } from '@/lib/db';
+import { inTransaction, type DbClient } from '@/lib/db-transaction';
 import { getLlmProvider, LlmError, type LlmErrorDetail } from '@/lib/llm';
 import { detailOfIssue } from '@/lib/llm/output-detail';
 import { PROGRAM_GEN_SYSTEM_PROMPT } from '@/lib/prompts/program-system-prompt';
@@ -117,12 +118,14 @@ export function generatedProgramFailureDetail(
 
 // Persists a (possibly user-edited) generated program in a single transaction.
 // New exercises are created on the fly; existing ones are reused by name.
-// Returns the new program id. The program is created inactive.
+// Returns the new program id. The program is created inactive. `client` is
+// a caller's open transaction when the build must commit with other writes.
 export async function buildProgramFromGenerated(
   userId: string,
   program: GeneratedProgram,
+  client: DbClient = db,
 ): Promise<string> {
-  return db.$transaction(async (tx) => {
+  return inTransaction(client, async (tx) => {
     const created = await tx.program.create({
       data: {
         userId,
@@ -151,8 +154,9 @@ export async function addWorkoutToProgram(
   userId: string,
   programId: string,
   workout: GeneratedWorkout,
+  client: DbClient = db,
 ): Promise<string> {
-  return db.$transaction(async (tx) => {
+  return inTransaction(client, async (tx) => {
     const program = await tx.program.findFirst({
       where: { id: programId, userId },
       select: { id: true },
