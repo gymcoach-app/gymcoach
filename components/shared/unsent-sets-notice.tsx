@@ -5,7 +5,11 @@ import { useTranslations } from 'next-intl';
 import { TriangleAlert } from 'lucide-react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { toast } from 'sonner';
-import { countRefusedLegacySets, discardRefusedLegacySets } from '@/lib/sync';
+import {
+  countRefusedLegacySets,
+  discardRefusedLegacySets,
+  keepRefusedLegacySets,
+} from '@/lib/sync';
 import { Button } from '@/components/ui/button';
 import {
   AlertDialog,
@@ -24,7 +28,8 @@ import {
 // this account LEGACY_REFUSAL_CAP times. Either their workout was deleted, or
 // they belong to another account of this device, which still sends them when
 // it signs in. The app cannot tell which, so it asks: keep them, or discard
-// them. Nothing is deleted without that answer.
+// them. Nothing is deleted without that answer, and keeping them quiets the
+// warning for a week.
 //
 // Only the number is shown, never the sets themselves: they may be someone
 // else's (issue #490).
@@ -49,6 +54,18 @@ export function UnsentSetsNotice({ userId }: { userId: string | null }) {
   );
 
   if (!userId || count === 0) return null;
+
+  // "Keep" quiets the warning for a while (KEEP_SNOOZE_MS) instead of leaving
+  // it in the header for good. Closing the dialog any other way (Escape, a
+  // click outside) decides nothing, and the warning stays.
+  async function handleKeep() {
+    if (!userId) return;
+    try {
+      await keepRefusedLegacySets(userId);
+    } catch {
+      // IndexedDB unavailable: nothing was changed, the warning simply stays.
+    }
+  }
 
   async function handleDiscard() {
     if (!userId) return;
@@ -81,7 +98,9 @@ export function UnsentSetsNotice({ userId }: { userId: string | null }) {
           <AlertDialogDescription>{t('unsentDescription', { count })}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel disabled={discarding}>{t('unsentKeep')}</AlertDialogCancel>
+          <AlertDialogCancel disabled={discarding} onClick={handleKeep}>
+            {t('unsentKeep')}
+          </AlertDialogCancel>
           <AlertDialogAction
             onClick={handleDiscard}
             disabled={discarding}
