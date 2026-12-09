@@ -88,8 +88,22 @@ export type SetUpdateInput = z.infer<typeof setUpdateSchema>;
 // offline never slips into a session that was closed in the meantime.
 const amendFlag = z.literal(true).optional();
 
+// Idempotency key of a set sent by the offline queue (issue #496): the local
+// id of the queued row (lib/indexeddb.ts `generateLocalId`). Optional, so a
+// client that sends none (history editor, older app versions) works as before.
+export const setClientKeySchema = z
+  .string()
+  .min(1)
+  .max(64)
+  .regex(/^[A-Za-z0-9_-]+$/, 'Invalid client key.');
+
 // POST /api/sessions/[id]/sets.
-export const setCreateSchema = setInputSchema.extend({ amend: amendFlag });
+export const setCreateSchema = setInputSchema.extend({
+  amend: amendFlag,
+  clientKey: setClientKeySchema.optional(),
+});
+
+export type SetCreateInput = z.infer<typeof setCreateSchema>;
 
 // PATCH /api/sets/[id] on a strength set. The set type is only applied to a
 // finished session; the live table sends none.

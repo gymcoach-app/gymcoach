@@ -1,7 +1,9 @@
 import { NextResponse } from 'next/server';
-import type { Exercise, Prisma, Set } from '@/lib/prisma-client';
+import type { Exercise, Session, Set } from '@/lib/prisma-client';
+import { Prisma } from '@/prisma/generated/client';
 import { db } from '@/lib/db';
-import { setCreateSchema, validateSetForCategory } from '@/lib/schemas/set';
+import { setCreateSchema, validateSetForCategory, type SetCreateInput } from '@/lib/schemas/set';
+import { isSameKeyedSet, storedSetFields } from '@/lib/set-idempotency';
 import { ApiError, handleApiError, parseJsonBody, requireApiUserId } from '@/lib/api';
 import { setAchievesGoal } from '@/lib/goals';
 import { effectiveWeight } from '@/lib/stats';
@@ -40,6 +42,15 @@ export async function POST(req: Request, props: Params) {
     }
     const data = await parseJsonBody(req, setCreateSchema);
     const amend = data.amend === true;
+    // A replay of a set already recorded under this key (issue #496) is
+    // answered before the checks below: the first request may have finished
+    // the work just before the session was closed, and its replay must still
+    // learn that the set is saved rather than be refused.
+    const clientKey = data.clientKey ?? null;
+    if (clientKey) {
+      const replay = await replayKeyedSet(userId, session, data, clientKey);
+      if (replay) return replay;
+    }
     if (session.finishedAt && !amend) {
       throw new ApiError(400, 'Session already finished.');
     }
@@ -63,24 +74,9 @@ export async function POST(req: Request, props: Params) {
     }
     const isCardio = exercise.category === 'CARDIO';
 
-    // Block of a repeated exercise (issue #429): stored only when the
-    // session's workout holds this exercise more than once, normalized into
-    // range, so a single-occurrence exercise always stores NULL as before.
-    const occurrences = session.workoutId
-      ? await db.programExercise.count({
-          // Ownership in the query scope itself (issue #317): the session is
-          // the user's, and so must the workout whose rows are counted.
-          where: {
-            workoutId: session.workoutId,
-            exerciseId: data.exerciseId,
-            workout: { program: { userId } },
-          },
-        })
-      : 0;
-    const block = occurrences > 1 ? effectiveSetBlock(data.block, occurrences) : null;
+    const block = await normalizedBlock(userId, session, data);
 
     const created = await (amend ? runSerializableSetTransaction : runLiveTransaction)(async (tx) => {
-      const canonicalWeight = isCardio ? 0 : data.weight;
       // Amending a finished session. The session read above is only a first
       // answer: the window the set is dated in is read again here, under the
       // session's row lock (shared with PATCH /api/sessions/[id]), so a move
@@ -147,26 +143,13 @@ export async function POST(req: Request, props: Params) {
         data: {
           ...(completedAt ? { completedAt } : {}),
           sessionId: params.id,
-          exerciseId: data.exerciseId,
+          // Normalized as lib/set-idempotency.ts describes (cardio sets store
+          // weight 0 / reps 1), the same values a replay is compared with.
+          ...storedSetFields(data, isCardio),
           ...equipmentSnapshot,
           setNumber,
-          // Cardio sets store weight = 0 / reps = 1 by convention (the columns
-          // are NOT NULL); the UI never shows them for CARDIO exercises.
-          weight: canonicalWeight,
-          reps: isCardio ? 1 : data.reps,
-          rir: isCardio ? null : (data.rir ?? null),
-          durationSec: isCardio ? data.durationSec : null,
-          distanceM: isCardio ? (data.distanceM ?? null) : null,
-          avgHr: isCardio ? (data.avgHr ?? null) : null,
-          maxHr: isCardio ? (data.maxHr ?? null) : null,
-          // Machine settings (issue #558, slice 3), cardio only.
-          speedKmh: isCardio ? (data.speedKmh ?? null) : null,
-          inclinePct: isCardio ? (data.inclinePct ?? null) : null,
-          resistanceLevel: isCardio ? (data.resistanceLevel ?? null) : null,
-          notes: data.notes ?? null,
-          isWarmup: data.isWarmup ?? false,
-          isDropSet: data.isDropSet ?? false,
           block: storedBlock,
+          clientKey,
         },
       });
       if (amend) {
@@ -175,7 +158,17 @@ export async function POST(req: Request, props: Params) {
         await rederiveGoalAchievement(tx, userId, data.exerciseId, true);
       }
       return row;
+    }).catch(async (createErr: unknown) => {
+      // Two requests with one key raced past the replay check above, and the
+      // unique index on (sessionId, clientKey) refused the second insert. The
+      // first one's set is committed by now: answer as a replay of it.
+      if (clientKey && isUniqueViolation(createErr)) {
+        const replay = await replayKeyedSet(userId, session, data, clientKey);
+        if (replay) return replay;
+      }
+      throw createErr;
     });
+    if (created instanceof Response) return created;
     if (amend) {
       return NextResponse.json(created, { status: 201 });
     }
@@ -193,6 +186,73 @@ export async function POST(req: Request, props: Params) {
   } catch (err) {
     return handleApiError(err);
   }
+}
+
+// Block of a repeated exercise (issue #429): stored only when the session's
+// workout holds this exercise more than once, normalized into range, so a
+// single-occurrence exercise always stores NULL as before.
+async function normalizedBlock(
+  userId: string,
+  session: Pick<Session, 'workoutId'>,
+  data: SetCreateInput,
+): Promise<number | null> {
+  const occurrences = session.workoutId
+    ? await db.programExercise.count({
+        // Ownership in the query scope itself (issue #317): the session is
+        // the user's, and so must the workout whose rows are counted.
+        where: {
+          workoutId: session.workoutId,
+          exerciseId: data.exerciseId,
+          workout: { program: { userId } },
+        },
+      })
+    : 0;
+  return occurrences > 1 ? effectiveSetBlock(data.block, occurrences) : null;
+}
+
+// The answer to a request whose client key already recorded a set in this
+// session (issue #496), or null when none did. The same set (see
+// lib/set-idempotency.ts) is answered with the stored row and 200, and
+// nothing is written, so a goal it stamped is not stamped again. A different
+// payload under that key is a 409 naming the stored set: the offline queue
+// then applies its newer values to that set (lib/sync.ts) instead of
+// recording a second one.
+async function replayKeyedSet(
+  userId: string,
+  session: Pick<Session, 'id' | 'workoutId'>,
+  data: SetCreateInput,
+  clientKey: string,
+): Promise<NextResponse | null> {
+  const existing = await db.set.findFirst({
+    where: { sessionId: session.id, clientKey, session: { userId } },
+  });
+  if (!existing) return null;
+  const conflict = () =>
+    NextResponse.json(
+      { error: 'Another set was already recorded with this client key.', existingId: existing.id },
+      { status: 409 },
+    );
+  if (existing.exerciseId !== data.exerciseId) return conflict();
+  const exercise = await db.exercise.findFirst({
+    where: { id: data.exerciseId, userId },
+    select: { category: true },
+  });
+  if (!exercise) return conflict();
+  const amend = data.amend === true;
+  const incoming = {
+    ...storedSetFields(data, exercise.category === 'CARDIO'),
+    block: amend ? null : await normalizedBlock(userId, session, data),
+  };
+  return isSameKeyedSet(existing, incoming, amend)
+    ? NextResponse.json(existing, { status: 200 })
+    : conflict();
+}
+
+// A unique index refused the insert. The only one on Set is
+// (sessionId, clientKey), so on a keyed request this is a replay that lost
+// the race.
+function isUniqueViolation(err: unknown): boolean {
+  return err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002';
 }
 
 // The set number of a set added to a finished session, 0 when none is left.

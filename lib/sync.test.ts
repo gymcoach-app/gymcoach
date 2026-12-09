@@ -12,6 +12,7 @@ vi.mock('@/lib/indexeddb', async (importOriginal) => {
 import { NO_ACCOUNT, recordSignedInAccount } from '@/lib/signed-in-account';
 import {
   CLAIM_TTL_MS,
+  KEEP_SNOOZE_MS,
   LEGACY_REFUSAL_CAP,
   bindAutoSync,
   countRefusedLegacySets,
@@ -20,6 +21,7 @@ import {
   discardRefusedLegacySets,
   drainDroppedEquipment,
   flushPendingSets,
+  keepRefusedLegacySets,
   onEquipmentDropped,
   pendingSetUpdateState,
 } from '@/lib/sync';
@@ -491,6 +493,12 @@ describe('per-account offline queue (#490)', () => {
                 rows.splice(0, rows.length, ...rows.filter((row) => !gone.includes(row)));
                 return gone.length;
               }),
+              // Changes each matching row in place, as a cursor does.
+              modify: vi.fn(async (change: (row: PendingSet) => void) => {
+                const hit = byStatus(statuses).filter(keep);
+                for (const row of hit) change(row);
+                return hit.length;
+              }),
             })),
           })),
         })),
@@ -512,6 +520,13 @@ describe('per-account offline queue (#490)', () => {
   function created(id: string) {
     return new Response(JSON.stringify({ id }), {
       status: 201,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  function jsonResponse(status: number, body: unknown) {
+    return new Response(JSON.stringify(body), {
+      status,
       headers: { 'Content-Type': 'application/json' },
     });
   }
@@ -706,8 +721,72 @@ describe('per-account offline queue (#490)', () => {
 
       expect(fetchMock).toHaveBeenCalledTimes(1);
       expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/sessions/session-a/sets');
-      expect(rows[0]).toMatchObject({ status: 'synced', serverId: 'srv-a1', claimedAt: NOW });
+      expect(rows[0]).toMatchObject({ status: 'synced', serverId: 'srv-a1' });
+      // The claim ended with the send, so its time is gone too (see the
+      // "releases" cases below).
+      expect(rows[0]?.claimedAt).toBeUndefined();
       expect(result).toMatchObject({ flushed: 1, failed: 0, pending: 0 });
+      // The take-over sends the row's key, so a send the dead tab got through
+      // is answered with the set already recorded.
+      const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body));
+      expect(body.clientKey).toBe('a1');
+    });
+
+    it.each([
+      ['synced', () => created('srv-a1'), 'synced'],
+      ['refused (fatal)', () => jsonResponse(400, { error: 'Invalid exercise.' }), 'failed'],
+      ['refused (transient)', () => jsonResponse(503, { error: 'Unavailable.' }), 'pending'],
+    ] as const)('releases its claim time when the row is %s (#496)', async (_label, answer, status) => {
+      const rows = queue().filter((row) => row.localId === 'a1');
+      mockGetDB.mockReturnValue(rowsDB(rows));
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async () => answer());
+
+      await flushPendingSets('user-a');
+
+      expect(rows[0]?.status).toBe(status);
+      expect(rows[0]?.claimedAt).toBeUndefined();
+    });
+
+    it('releases its claim time after a network error (#496)', async () => {
+      const rows = queue().filter((row) => row.localId === 'a1');
+      mockGetDB.mockReturnValue(rowsDB(rows));
+      vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('Failed to fetch'));
+
+      await flushPendingSets('user-a');
+
+      expect(rows[0]).toMatchObject({ status: 'pending', attempts: 1 });
+      expect(rows[0]?.claimedAt).toBeUndefined();
+    });
+
+    it('releases its claim time when a legacy row is put back on a 404 (#496)', async () => {
+      const rows = stuck(NOW - CLAIM_TTL_MS).map((row) => ({ ...row, userId: undefined }));
+      mockGetDB.mockReturnValue(rowsDB(rows));
+      vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse(404, { error: 'Session not found.' }));
+
+      await flushPendingSets('user-b');
+
+      expect(rows[0]?.status).toBe('pending');
+      expect(rows[0]?.claimedAt).toBeUndefined();
+    });
+
+    it('starts a fresh clock when a released row is claimed again by an older version', async () => {
+      // An older version claims by writing `syncing` alone. With the previous
+      // claim time cleared, that claim reads as "no claim time" and gets a
+      // full CLAIM_TTL_MS instead of being taken over at once.
+      const rows = queue().filter((row) => row.localId === 'a1');
+      mockGetDB.mockReturnValue(rowsDB(rows));
+      const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+        jsonResponse(503, { error: 'Unavailable.' }),
+      );
+      await flushPendingSets('user-a');
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      rows[0]!.status = 'syncing';
+      vi.spyOn(Date, 'now').mockReturnValue(NOW + CLAIM_TTL_MS);
+      await flushPendingSets('user-a');
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(rows[0]).toMatchObject({ status: 'syncing', claimedAt: NOW + CLAIM_TTL_MS });
     });
 
     it('starts the clock of a syncing row that has no claim time, then takes it over', async () => {
@@ -867,6 +946,165 @@ describe('per-account offline queue (#490)', () => {
         'b1',
       ]);
       expect(await countRefusedLegacySets('user-b')).toBe(0);
+    });
+
+    it('quiets the warning for KEEP_SNOOZE_MS when the account keeps the rows, then asks again', async () => {
+      const NOW = 1_800_000_000_000;
+      vi.spyOn(Date, 'now').mockReturnValue(NOW);
+      const refused = { 'user-b': LEGACY_REFUSAL_CAP, 'user-c': LEGACY_REFUSAL_CAP };
+      const rows: PendingSet[] = [
+        { ...legacyRows()[0]!, localId: 'refused', refusals: refused },
+        { ...legacyRows()[0]!, localId: 'below-cap', refusals: { 'user-b': 1 } },
+      ];
+      mockGetDB.mockReturnValue(rowsDB(rows));
+      const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => notFound());
+
+      expect(await keepRefusedLegacySets('user-b')).toBe(1);
+
+      expect(rows[0]?.keptUntil).toEqual({ 'user-b': NOW + KEEP_SNOOZE_MS });
+      expect(rows[1]?.keptUntil).toBeUndefined();
+      expect(await countRefusedLegacySets('user-b')).toBe(0);
+      // Only this account's choice: another account is still asked.
+      expect(await countRefusedLegacySets('user-c')).toBe(1);
+      // Kept, not deleted, and Discard has nothing to delete while it holds.
+      expect(await discardRefusedLegacySets('user-b')).toBe(0);
+      expect(rows).toHaveLength(2);
+
+      // Keeping does not send the row again: the server refused it enough.
+      // Only `below-cap` goes out (and is refused a second time, still
+      // below the cap).
+      await flushPendingSets('user-b');
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(rows[0]?.refusals).toEqual(refused);
+      expect(rows[1]?.refusals).toEqual({ 'user-b': 2 });
+
+      vi.spyOn(Date, 'now').mockReturnValue(NOW + KEEP_SNOOZE_MS - 1);
+      expect(await countRefusedLegacySets('user-b')).toBe(0);
+      vi.spyOn(Date, 'now').mockReturnValue(NOW + KEEP_SNOOZE_MS);
+      expect(await countRefusedLegacySets('user-b')).toBe(1);
+    });
+  });
+
+  describe('an account switch while a request is out (#496)', () => {
+    // Another tab signs in user-b while user-a's request is on the wire: the
+    // request leaves with user-a's cookie checked, and lands with user-b's.
+    function switchDuring(answer: () => Response) {
+      return vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+        recordSignedInAccount('user-b');
+        return answer();
+      });
+    }
+
+    it("does not count a legacy row's refusal against the account it was sent for", async () => {
+      const rows: PendingSet[] = [
+        { ...queue().find((row) => row.localId === 'legacy')!, refusals: { 'user-a': 2 } },
+      ];
+      mockGetDB.mockReturnValue(rowsDB(rows));
+      recordSignedInAccount('user-a');
+      switchDuring(() => jsonResponse(404, { error: 'Session not found.' }));
+
+      const result = await flushPendingSets('user-a');
+
+      expect(rows[0]).toMatchObject({ status: 'pending', attempts: 0, lastError: null });
+      expect(rows[0]?.refusals).toEqual({ 'user-a': 2 });
+      expect(rows[0]?.claimedAt).toBeUndefined();
+      expect(await countRefusedLegacySets('user-a')).toBe(0);
+      expect(result).toMatchObject({ flushed: 0, failed: 0 });
+    });
+
+    it("does not mark the account's own row failed, and sends nothing more", async () => {
+      const rows = queue()
+        .filter((row) => row.localId !== 'b1')
+        .map((row) => ({ ...row, userId: 'user-a' }));
+      mockGetDB.mockReturnValue(rowsDB(rows));
+      recordSignedInAccount('user-a');
+      const fetchMock = switchDuring(() => jsonResponse(404, { error: 'Session not found.' }));
+
+      await flushPendingSets('user-a');
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(rows[0]).toMatchObject({ status: 'pending', attempts: 0, lastError: null });
+      expect(rows[1]).toMatchObject({ status: 'pending', attempts: 0 });
+    });
+
+    it('still counts the refusal when the account did not change', async () => {
+      const rows: PendingSet[] = [queue().find((row) => row.localId === 'legacy')!];
+      mockGetDB.mockReturnValue(rowsDB(rows));
+      recordSignedInAccount('user-a');
+      vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse(404, { error: 'Session not found.' }));
+
+      await flushPendingSets('user-a');
+
+      expect(rows[0]?.refusals).toEqual({ 'user-a': 1 });
+    });
+  });
+
+  describe('idempotent sends (#496)', () => {
+    it('sends the local id as the idempotency key of the POST', async () => {
+      const rows = queue().filter((row) => row.localId === 'a1');
+      mockGetDB.mockReturnValue(rowsDB(rows));
+      const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(created('srv-a1'));
+
+      await flushPendingSets('user-a');
+
+      const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body));
+      expect(body.clientKey).toBe('a1');
+    });
+
+    it('applies a newer local edit to the set the server already holds under the key', async () => {
+      const rows = queue().filter((row) => row.localId === 'a1');
+      mockGetDB.mockReturnValue(rowsDB(rows));
+      const fetchMock = vi
+        .spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(
+          jsonResponse(409, { error: 'Another set was already recorded.', existingId: 'srv/old' }),
+        )
+        .mockResolvedValueOnce(jsonResponse(200, { id: 'srv/old', gymEquipmentId: null }));
+
+      const result = await flushPendingSets('user-a');
+
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(fetchMock.mock.calls[1]?.[0]).toBe('/api/sets/srv%2Fold');
+      expect(fetchMock.mock.calls[1]?.[1]).toMatchObject({ method: 'PATCH' });
+      expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({
+        weight: 82.5,
+        reps: 7,
+        rir: 2,
+      });
+      expect(rows[0]).toMatchObject({ status: 'synced', serverId: 'srv/old' });
+      // The set was not created by this send: its equipment is not reported
+      // as dropped.
+      expect(result).toMatchObject({ flushed: 1, failed: 0, droppedEquipment: [] });
+    });
+
+    it('keeps the id the server named when that PATCH is refused, so a retry patches it', async () => {
+      const rows = queue().filter((row) => row.localId === 'a1');
+      mockGetDB.mockReturnValue(rowsDB(rows));
+      vi.spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(jsonResponse(409, { error: 'Conflict.', existingId: 'srv-old' }))
+        .mockResolvedValueOnce(jsonResponse(503, { error: 'Unavailable.' }));
+
+      await flushPendingSets('user-a');
+
+      expect(rows[0]).toMatchObject({ status: 'pending', serverId: 'srv-old', attempts: 1 });
+    });
+
+    it('handles a 409 that names no set as a transient refusal', async () => {
+      const rows = queue().filter((row) => row.localId === 'a1');
+      mockGetDB.mockReturnValue(rowsDB(rows));
+      const fetchMock = vi
+        .spyOn(globalThis, 'fetch')
+        .mockResolvedValue(jsonResponse(409, { error: 'Conflict.' }));
+
+      await flushPendingSets('user-a');
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(rows[0]).toMatchObject({
+        status: 'pending',
+        serverId: null,
+        attempts: 1,
+        lastError: 'Conflict.',
+      });
     });
   });
 
