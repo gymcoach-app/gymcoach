@@ -626,7 +626,9 @@ describe('POST /api/coach/today with a cardio exercise', () => {
       [withExercise({ targetRpe: 9 }), 'targetRpe'],
       [withExercise({ targetSpeedKmh: 40 }), 'targetSpeedKmh'],
       [withExercise({ targetInclinePct: 30 }), 'targetInclinePct'],
-      [withExercise({ targetHrMinBpm: 120 }), 'targetHrMinBpm'],
+      // This path keeps no heart rate target (the model does not know the
+      // user's maximum heart rate).
+      [withExercise({ targetHrMinBpm: 120, targetHrMaxBpm: 140 }), 'targetHrMinBpm'],
       // 120 cardio minutes in a 20-minute session.
       [withExercise({ targetDurationMin: 120 }), 'targetDurationMin'],
       [withExercise({ targetDurationMin: 10, targetSets: 4 }), 'targetDurationMin'],
