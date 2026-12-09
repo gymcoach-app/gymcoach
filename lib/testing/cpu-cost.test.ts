@@ -143,11 +143,12 @@ describe('repeatedReferenceCost', () => {
   // and 900 cost 3.3 s of CPU time calm and timed out at load 30, issue
   // #593). Both are measured in the same rounds: measured one after the
   // other, the ratio went to 5.5 on CI and to 1.5 with 12 busy loops (see
-  // repeatedReferenceCosts). Measured together, 25 runs each with 12 busy
-  // loops (load 3 to 26): 2.7 to 3.6 at 60 passes, the fastest of three
-  // rounds, for 0.8 s of CPU time on average; fewer passes and more rounds
-  // for the same time spread wider (2.1 to 4.0 at 30 passes and seven
-  // rounds, up to 5.3 at 40 passes and five rounds).
+  // repeatedReferenceCosts). Measured together: 2.7 to 3.3 over 30 runs of
+  // this file on a calm machine, for 0.3 s of CPU time, and 2.4 to 3.4 over
+  // 119 of 120 runs with 12 busy loops (load up to 26), the last one 4.8, for
+  // 0.6 s. Fewer passes with more rounds, for the same time, spread wider:
+  // 2.1 to 4.0 at 30 passes and seven rounds, up to 5.3 at 40 and five
+  // (both before the reference batches were matched to the work).
   it('gives about three times the units for three times the work', () => {
     const [once, threeTimes] = repeatedReferenceCosts([
       () => {
