@@ -319,6 +319,41 @@ describe('a generated program saves cardio in cardio terms', () => {
       });
     });
 
+    // Issue #617: before, "Sled push " missed the catalog, the draft kept the
+    // cardio placeholders, and saving the reviewed draft failed with a 400.
+    it('matches a name with outer spaces or another case, and saves it on the catalog exercise', async () => {
+      const user = await seedSled('gen-catalog-trim@test.dev');
+      useModelAnswer(
+        answerWith([
+          {
+            ...sledAsCardio,
+            name: 'SLED PUSH ',
+            targetRepsMin: 8,
+            targetRepsMax: 10,
+            targetRIR: 2,
+            restSec: 90,
+          },
+        ]),
+      );
+      const draft = await generateProgramDraft(user.id, 'Conditioning with sled pushes');
+      expect(draft.program.workouts[0]!.exercises[0]).toMatchObject({
+        name: 'Sled push',
+        category: 'COMPOUND',
+        targetRepsMin: 8,
+      });
+      actAs(user.id);
+      const res = await buildProgram(jsonReq(draft.program));
+      expect(res.status).toBe(201);
+      const { id } = (await res.json()) as { id: string };
+      expect((await rowsOf(id)).get('Sled push')).toMatchObject({
+        ...NO_TARGET,
+        targetSets: 4,
+        targetRepsMin: 8,
+        exercise: { category: 'COMPOUND' },
+      });
+      expect(await db.exercise.count({ where: { userId: user.id } })).toBe(1);
+    });
+
     it('fails the generation when the model wrote no strength plan for it', async () => {
       const user = await seedSled('gen-catalog-refuse@test.dev');
       // Cardio terms only: no reps and no RIR to keep, and none is invented.
@@ -506,6 +541,104 @@ describe('POST /api/coach/today with a cardio exercise', () => {
       targetResistanceLevel: 5,
     });
     expect(rows.get('Bench')).toMatchObject({ ...NO_TARGET, targetSets: 3 });
+  });
+
+  // Issue #617: the rules the prompt states are held in code.
+  it('removes implausible cardio values and a bout longer than the session', async () => {
+    const user = await db.user.create({ data: { email: 'today-plausible@test.dev', passwordHash: 'x' } });
+    actAs(user.id);
+    const treadmill = {
+      name: 'Treadmill',
+      muscleGroup: 'OTHER',
+      category: 'CARDIO',
+      equipmentType: 'CARDIO',
+      targetSets: 1,
+    };
+    useModelAnswer(
+      JSON.stringify({
+        name: 'Run - 30 min',
+        exercises: [
+          { ...treadmill, targetDurationMin: 20, targetSpeedKmh: 40, targetInclinePct: 40, targetRpe: 10 },
+          { ...treadmill, name: 'Rowing machine', targetDurationMin: 300, targetRpe: 5 },
+        ],
+      }),
+    );
+    const res = await planToday(jsonReq({ minutes: 30 }));
+    expect(res.status).toBe(201);
+    const out = (await res.json()) as { programId: string; adjustments: unknown[] };
+    expect(out.adjustments).toEqual([
+      { exerciseIndex: 0, field: 'targetRpe', received: 10, used: null },
+      { exerciseIndex: 0, field: 'targetSpeedKmh', received: 40, used: null },
+      { exerciseIndex: 0, field: 'targetInclinePct', received: 40, used: null },
+      { exerciseIndex: 1, field: 'targetDurationMin', received: 300, used: null },
+      { exerciseIndex: 1, field: 'targetRpe', received: 5, used: null },
+    ]);
+    const rows = await rowsOf(out.programId);
+    expect(rows.get('Treadmill')).toMatchObject({ ...NO_TARGET, targetDurationSec: 1200 });
+    expect(rows.get('Rowing machine')).toMatchObject({ ...NO_TARGET, ...placeholders });
+  });
+
+  // Issue #617: one list decides both what is cardio and the spelling the
+  // save reuses, so case twins of the catalog cannot make them disagree.
+  it('classifies and spells a name against the same catalog exercise', async () => {
+    const user = await db.user.create({ data: { email: 'today-twins@test.dev', passwordHash: 'x' } });
+    // The focus lists the strength twin first; the catalog's own order may
+    // put either one first.
+    await db.exercise.create({
+      data: { userId: user.id, name: 'ROWER', muscleGroup: 'OTHER', category: 'CARDIO', equipmentType: 'CARDIO' },
+    });
+    await db.exercise.create({
+      data: {
+        userId: user.id,
+        name: 'Rower',
+        muscleGroup: 'BACK_WIDTH',
+        category: 'COMPOUND',
+        equipmentType: 'MACHINE',
+      },
+    });
+    actAs(user.id);
+    useModelAnswer(
+      JSON.stringify({
+        name: 'Pull - 30 min',
+        exercises: [
+          {
+            name: 'rower',
+            muscleGroup: 'BACK_WIDTH',
+            category: 'CARDIO',
+            equipmentType: 'CARDIO',
+            targetSets: 3,
+            targetRepsMin: 8,
+            targetRepsMax: 10,
+            targetRIR: 2,
+            restSec: 90,
+            targetDurationMin: 10,
+          },
+        ],
+      }),
+    );
+    const res = await planToday(jsonReq({ minutes: 30, focus: 'PULL' }));
+    expect(res.status).toBe(201);
+    const { programId } = (await res.json()) as { programId: string };
+    const [row] = [...(await rowsOf(programId)).values()];
+    // Saved on one of the two catalog exercises, never a third, and in the
+    // terms of the one it was saved on.
+    expect(await db.exercise.count({ where: { userId: user.id } })).toBe(2);
+    if (row!.exercise.category === 'CARDIO') {
+      expect(row).toMatchObject({
+        targetRepsMin: 1,
+        targetRepsMax: 1,
+        targetRIR: 0,
+        targetDurationSec: 600,
+        exercise: { name: 'ROWER' },
+      });
+    } else {
+      expect(row).toMatchObject({
+        ...NO_TARGET,
+        targetSets: 3,
+        targetRepsMin: 8,
+        exercise: { name: 'Rower' },
+      });
+    }
   });
 });
 
@@ -710,6 +843,45 @@ describe('POST /api/coach/[id]/apply with cardio targets', () => {
       ...placeholders,
       targetDurationSec: 1320,
     });
+  });
+
+  // Issue #617: nothing of such an adjustment applies to a cardio row, so it
+  // is not reported as applied, and its summary is not written as a note.
+  it('skips a cardio adjustment that only suggests strength values', async () => {
+    const { program, debrief } = await seed('apply-strength-only@test.dev');
+    const before = await rowsOf(program.id);
+    const out = await apply(debrief.id, [
+      {
+        exerciseName: 'Treadmill',
+        summary: 'More sets',
+        suggestedSets: 4,
+        suggestedRepsMin: 8,
+        suggestedRIR: 2,
+        suggestedRestSec: 120,
+      },
+      { exerciseName: 'Stationary bike', summary: 'Heavier', suggestedLoad: 40 },
+    ]);
+    expect(out.status).toBe(200);
+    expect(out.applied).toEqual([]);
+    const reason =
+      'Only sets, reps, RIR, rest or load were suggested, and they do not apply to a cardio exercise.';
+    expect(out.skipped).toEqual([
+      { exerciseName: 'Treadmill', reason },
+      { exerciseName: 'Stationary bike', reason },
+    ]);
+    expect(await rowsOf(program.id)).toEqual(before);
+  });
+
+  it('still applies a note of its own next to strength values on a cardio row', async () => {
+    const { program, debrief } = await seed('apply-strength-note@test.dev');
+    const out = await apply(debrief.id, [
+      { exerciseName: 'Treadmill', summary: 'x', suggestedSets: 4, note: 'Keep it conversational' },
+    ]);
+    expect(out.skipped).toEqual([]);
+    expect(out.applied?.map((a) => a.exerciseName)).toEqual(['Treadmill']);
+    const row = (await rowsOf(program.id)).get('Treadmill')!;
+    expect(row).toMatchObject({ ...placeholders, targetDurationSec: 1200 });
+    expect(row.notes).toMatch(/^\[Coach \d{4}-\d{2}-\d{2}\] Keep it conversational\nEasy$/);
   });
 
   it('applies the valid adjustments of a request next to one it skips', async () => {
