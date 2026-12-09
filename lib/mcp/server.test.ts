@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   createGymCoachMcpServer,
   GYMCOACH_MCP_INSTRUCTIONS,
+  GYMCOACH_MCP_PREVIEW_TOOLS,
   GYMCOACH_MCP_TOOL_NAMES,
 } from './server';
 import { MCP_MAX_TOOL_INPUT_ELEMENTS, MCP_SESSION_LIST_MAX_LIMIT } from './limits';
@@ -19,6 +20,7 @@ interface CapabilityGroup {
 interface CapabilityIndexResult {
   writeAccess: boolean;
   writeAccessNote: string;
+  preview: { tools: string[]; note: string };
   capabilities: { allTools: string[] } & Record<string, CapabilityGroup>;
 }
 
@@ -97,12 +99,34 @@ describe('GymCoach MCP server', () => {
         openWorldHint: false,
       });
     }
+    // Preview before writing (issue #331, step 4): on a previewable tool,
+    // confirmed is still the literal true but no longer required by the
+    // schema, because a dryRun call comes before the trainee's agreement. The
+    // handler refuses a write without it (tests/integration/mcp-write-preview
+    // and mcp-gym-inventory). Every other write tool still requires it.
     expect(byName.get('upsert_gym_equipment')?.inputSchema).toMatchObject({
-      required: expect.arrayContaining(['confirmed', 'gymId', 'name', 'equipmentType']),
+      required: expect.arrayContaining(['gymId', 'name', 'equipmentType']),
     });
-    expect(byName.get('update_gym_free_weights')?.inputSchema).toMatchObject({
-      required: expect.arrayContaining(['confirmed']),
-    });
+    const writeToolNames = tools.tools
+      .filter((tool) => tool.annotations?.readOnlyHint === false)
+      .map((tool) => tool.name);
+    expect(writeToolNames).toEqual(expect.arrayContaining([...GYMCOACH_MCP_PREVIEW_TOOLS]));
+    for (const name of writeToolNames) {
+      const schema = byName.get(name)?.inputSchema;
+      expect(schema?.properties?.confirmed, name).toMatchObject({ const: true });
+      if ((GYMCOACH_MCP_PREVIEW_TOOLS as readonly string[]).includes(name)) {
+        expect(schema?.required ?? [], name).not.toContain('confirmed');
+        expect(schema?.properties?.dryRun, name).toMatchObject({ type: 'boolean' });
+        expect(schema?.properties?.previewToken, name).toMatchObject({
+          type: 'string',
+          pattern: '^[0-9a-f]{64}$',
+        });
+        expect(byName.get(name)?.description, name).toMatch(/dryRun: true/);
+      } else {
+        expect(schema?.required, name).toContain('confirmed');
+        expect(Object.keys(schema?.properties ?? {}), name).not.toContain('dryRun');
+      }
+    }
     expect(byName.get('set_gym_equipment_image')?.inputSchema).toMatchObject({
       required: expect.arrayContaining(['confirmed', 'equipmentId']),
     });
@@ -144,7 +168,7 @@ describe('GymCoach MCP server', () => {
       openWorldHint: false,
     });
     expect(byName.get('reorder_workout_exercises')?.inputSchema).toMatchObject({
-      required: expect.arrayContaining(['confirmed', 'workoutId', 'programExerciseIds']),
+      required: expect.arrayContaining(['workoutId', 'programExerciseIds']),
       properties: { programExerciseIds: { type: 'array', maxItems: 200 } },
     });
     // Session reads (issue #331): read-only, a capped page size, no
@@ -222,6 +246,11 @@ describe('GymCoach MCP server', () => {
     // A write-enabled connection is told the confirmation rule, not the read-only refusal.
     expect(capabilityResult!.writeAccessNote).toMatch(/confirmed: true/);
     expect(capabilityResult!.writeAccessNote).not.toMatch(/read-only/);
+    // The index names the tools that take dryRun, and how to confirm after.
+    expect(capabilityResult!.writeAccessNote).toMatch(/dryRun: true/);
+    expect(capabilityResult!.preview.tools).toEqual([...GYMCOACH_MCP_PREVIEW_TOOLS]);
+    expect(capabilityResult!.preview.note).toMatch(/previewToken/);
+    expect(GYMCOACH_MCP_INSTRUCTIONS).toMatch(/dryRun: true/);
 
     // The index is only useful if it cannot drift: rebuild the tool list from
     // the groups a client actually receives (not from the exported constant)
