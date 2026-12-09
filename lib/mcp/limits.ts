@@ -1,5 +1,6 @@
 import { ApiError, readBodyBytesWithCap } from '@/lib/api';
 import { rateLimit } from '@/lib/rate-limit';
+import { McpWriteRefusal } from '@/lib/mcp/errors';
 
 // Request body cap for /mcp (issue #376). The largest legitimate call is
 // set_gym_equipment_image: its imageBase64 field accepts up to 7,100,000
@@ -69,6 +70,10 @@ export function consumeMcpWriteQuota(tokenId: string, now: number = Date.now()):
     now,
   );
   if (!ok) {
-    throw new Error(`Too many write calls for this GymCoach MCP token. Retry in ${retryAfterSec}s.`);
+    throw new McpWriteRefusal(
+      'rate_limited',
+      `Too many write calls for this GymCoach MCP token. Retry in ${retryAfterSec}s.`,
+      retryAfterSec * 1000,
+    );
   }
 }

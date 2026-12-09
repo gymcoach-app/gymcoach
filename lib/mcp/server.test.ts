@@ -8,6 +8,7 @@ import {
 } from './server';
 import { MCP_MAX_TOOL_INPUT_ELEMENTS, MCP_SESSION_LIST_MAX_LIMIT } from './limits';
 import { MCP_LEGACY_WRITE_SCOPES } from '@/lib/mcp/scopes';
+import { MCP_WRITE_AUDIT_LIST_MAX_LIMIT } from './write-audit';
 
 interface CapabilityGroup {
   tools?: string[];
@@ -163,6 +164,19 @@ describe('GymCoach MCP server', () => {
     });
     expect(byName.get('get_session')?.inputSchema).toMatchObject({ required: ['sessionId'] });
     expect(GYMCOACH_MCP_INSTRUCTIONS).toMatch(/list_sessions .* get_session/);
+    // Write audit log (issue #331): a read tool, no confirmation, capped page.
+    expect(byName.get('list_mcp_audit')?.annotations).toMatchObject({
+      readOnlyHint: true,
+      idempotentHint: true,
+      openWorldHint: false,
+    });
+    expect(Object.keys(byName.get('list_mcp_audit')?.inputSchema.properties ?? {})).not.toContain(
+      'confirmed',
+    );
+    expect(byName.get('list_mcp_audit')?.inputSchema.properties).toMatchObject({
+      limit: { minimum: 1, maximum: MCP_WRITE_AUDIT_LIST_MAX_LIMIT },
+    });
+    expect(GYMCOACH_MCP_INSTRUCTIONS).toContain('list_mcp_audit');
 
     const capabilityIndex = await client.callTool({ name: 'get_mcp_capability_index' });
     const capabilityContent = capabilityIndex.content as Array<{ type: string; text?: string }>;
@@ -189,6 +203,7 @@ describe('GymCoach MCP server', () => {
           write: ['apply_historical_equipment_backfill', 'undo_historical_equipment_backfill'],
         },
         sessions: { read: ['list_sessions', 'get_session'] },
+        writeAudit: { read: ['list_mcp_audit'] },
         programs: {
           read: ['list_programs', 'get_program'],
           write: [
@@ -218,7 +233,7 @@ describe('GymCoach MCP server', () => {
       ...(group.write ?? []).map((name) => ({ name, write: true })),
     ]);
     const groupedNames = grouped.map((entry) => entry.name);
-    expect(groupedNames).toHaveLength(26);
+    expect(groupedNames).toHaveLength(27);
     // No tool sits in two groups, and none is listed without a group.
     expect(new Set(groupedNames).size).toBe(groupedNames.length);
     expect([...allTools].sort()).toEqual([...groupedNames].sort());

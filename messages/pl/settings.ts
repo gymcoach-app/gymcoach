@@ -292,5 +292,18 @@ export const settings = {
     revoke: 'Unieważnij połączenie',
     revoked: 'Połączenie MCP unieważnione.',
     revokeError: 'Nie udało się unieważnić połączenia MCP.',
+    activity: {
+      show: 'Ostatnie wywołania',
+      hide: 'Ukryj ostatnie wywołania',
+      title: 'Ostatnie wywołania zapisu tego połączenia',
+      loading: 'Wczytywanie...',
+      empty: 'Brak wywołań zapisu.',
+      error: 'Nie udało się wczytać ostatnich wywołań.',
+      outcome: {
+        ok: 'Wykonano',
+        refused: 'Odrzucono',
+        error: 'Błąd',
+      },
+    },
   },
 } satisfies MessageShape<typeof english>;

@@ -66,7 +66,8 @@ model User {
   gyms              Gym[]              @relation("GymOwner")
   mcpAccessTokens   McpAccessToken[]
   mcpBackfillAudits McpHistoricalEquipmentBackfillAudit[]
-  activeGymId       String?
+  mcpWriteAudits    McpWriteAudit[]
+  activeGymId      String?
   activeGym         Gym?               @relation("ActiveGym", fields: [activeGymId], references: [id], onDelete: SetNull)
 }
 
@@ -111,6 +112,41 @@ model McpHistoricalEquipmentBackfillAudit {
   undoneAt          DateTime?
 
   @@index([userId, createdAt])
+}
+
+// MCP write audit log (issue #331): one append-only row per call of an MCP
+// write tool, refusals and failures included. The success row is written in
+// the same transaction as the write (lib/mcp/write-audit.ts), so a write that
+// cannot be audited does not happen. tokenId is a plain scalar like the
+// backfill audit's references: the row outlives a revoked token. Arguments
+// are kept only as a SHA-256 hash plus a size-capped summary, never raw.
+// Retention: the newest MCP_WRITE_AUDIT_MAX_ROWS rows per user, none older
+// than MCP_WRITE_AUDIT_MAX_AGE_DAYS. Separate from the backfill audit, which
+// holds undo data.
+model McpWriteAudit {
+  id          String          @id @default(cuid())
+  userId      String
+  user        User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenId     String
+  tool        String
+  scope       String
+  outcome     McpWriteOutcome
+  // Short machine code of a REFUSED or ERROR row (missing_scope, not_found...).
+  errorCode   String?
+  argsHash    String
+  argsSummary Json
+  createdAt   DateTime        @default(now())
+
+  @@index([userId, createdAt])
+  @@index([tokenId, createdAt])
+  // The instance-wide sweep of expired rows (users who stopped using MCP).
+  @@index([createdAt])
+}
+
+enum McpWriteOutcome {
+  OK
+  REFUSED
+  ERROR
 }
 
 enum Sex {

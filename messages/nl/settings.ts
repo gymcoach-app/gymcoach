@@ -293,5 +293,18 @@ export const settings = {
     revoke: 'Koppeling intrekken',
     revoked: 'MCP-koppeling ingetrokken.',
     revokeError: 'Kon de MCP-koppeling niet intrekken.',
+    activity: {
+      show: 'Recente aanroepen',
+      hide: 'Recente aanroepen verbergen',
+      title: 'Recente schrijfaanroepen van deze koppeling',
+      loading: 'Laden...',
+      empty: 'Nog geen schrijfaanroepen.',
+      error: 'Kon de recente aanroepen niet laden.',
+      outcome: {
+        ok: 'Uitgevoerd',
+        refused: 'Geweigerd',
+        error: 'Mislukt',
+      },
+    },
   },
 } satisfies MessageShape<typeof english>;
