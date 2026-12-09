@@ -20,7 +20,8 @@
 //   right before and after it. Use it when the test guards an absolute cost
 //   ("the whole property stays cheap") and no smaller size exists to compare
 //   with. `repeatedReferenceCost` does the same more tightly for work that
-//   can be run several times.
+//   can be run several times, and `repeatedReferenceCosts` for several
+//   pieces of work whose costs are compared with each other.
 //
 // A growth says nothing about code that is ten times slower at every size,
 // and a bound in reference units says nothing about the order of growth: a
@@ -252,11 +253,46 @@ export interface RepeatedCostOptions {
 // two on a busy machine; this one moved by a factor of 1.2 on a calm machine
 // and 1.7 with 16 busy loops for the git guard, which lets a limit sit
 // between the code as it is and the same code three times slower. `run` must
-// do the same work every time it is called.
+// do the same work every time it is called. To compare two costs with each
+// other, measure them together with `repeatedReferenceCosts`.
 export function repeatedReferenceCost(
   run: () => void,
   options: RepeatedCostOptions = {},
 ): ReferenceCost {
+  return repeatedReferenceCosts([run], options)[0]!;
+}
+
+// The costs of several pieces of work, measured as `repeatedReferenceCost`
+// measures one but in the same rounds and against the same reference: each
+// round runs every piece once, each followed by its batch of reference work,
+// and the next round goes the other way round. The reference of every cost
+// is the fastest call of the reference work in all the batches. Use it when
+// a test compares costs with each other. For one piece of work it is
+// `repeatedReferenceCost`.
+//
+// Measured one after the other, two costs can each be right and their ratio
+// still wrong (issue #593: "three times the work" measured 5.5 times the
+// units on CI, and 1.5 times once in 75 runs with 12 busy loops on the
+// six-core laptop). A busy machine does not slow all code alike: at load 13
+// to 18, a call of the reference work (strings, small allocations) cost three
+// times its calm price and a loop of additions over an array a little over
+// twice, and at load 30 four and three times. How busy the machine is for
+// this process also changes from one batch to the next. So each cost, if it
+// kept the fastest of its own reference batches, would divide by a different
+// moment: in one run at load 30 the longer work's last round fell in a calm
+// stretch that none of the shorter work's batches saw, and the ratio of the
+// two fastest references alone was 1.37. Running the costs in the same rounds
+// was not enough: over 150 runs with 24 busy loops on the 12 logical CPUs
+// (load 15 to 30), each cost against its own fastest reference put "three
+// times the work" at 1.66 to 4.09, and 5.73 once in 100 more. With one
+// reference for all the costs, the same 150 runs gave 2.17 to 4.17: the
+// ratio of two costs is then the ratio of the fastest runs of the work, and
+// the reference only sets the unit. What spread is left comes from the runs
+// of the work themselves, which no reference undoes.
+export function repeatedReferenceCosts(
+  runs: Array<() => void>,
+  options: RepeatedCostOptions = {},
+): ReferenceCost[] {
   const rounds = options.rounds ?? 3;
   const longestBatchMs = options.referenceBatchMs ?? REFERENCE_BATCH_MS;
   const unit = referenceWork;
@@ -264,17 +300,24 @@ export function repeatedReferenceCost(
     for (let call = 0; call < 60; call++) referenceWork();
     referenceCompiled = true;
   }
-  const first = batchMs(run, 1);
-  const batch = sizeBatch(unit, Math.max(2, Math.min(first, longestBatchMs)));
-  const work: number[] = [];
+  const batches = runs.map((run) => {
+    const first = batchMs(run, 1);
+    return sizeBatch(unit, Math.max(2, Math.min(first, longestBatchMs))).calls;
+  });
+  const work = runs.map((): number[] => []);
   const reference: number[] = [];
   for (let round = 0; round < rounds; round++) {
-    work.push(batchMs(run, 1));
-    reference.push(batchMs(unit, batch.calls) / batch.calls);
+    for (let step = 0; step < runs.length; step++) {
+      const at = round % 2 === 0 ? step : runs.length - 1 - step;
+      work[at]!.push(batchMs(runs[at]!, 1));
+      reference.push(batchMs(unit, batches[at]!) / batches[at]!);
+    }
   }
-  const workMs = Math.min(...work);
   const referenceMs = Math.min(...reference);
-  return { cpuMs: workMs, referenceMs, units: workMs / referenceMs };
+  return work.map((times) => {
+    const workMs = Math.min(...times);
+    return { cpuMs: workMs, referenceMs, units: workMs / referenceMs };
+  });
 }
 
 // One line saying what a cost test measured, to pass to `expect` as its
