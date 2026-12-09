@@ -47,10 +47,21 @@ export interface TodayWorkoutPlan {
   context: TodayContext;
   // True when a gym was chosen: the answer may then only name listed exercises.
   gymConstrained: boolean;
-  // The user's whole catalog by name (the context lists only a part of it):
-  // it decides what is cardio when the answer is repaired, as it does when
-  // the workout is saved (issue #558).
+  // The exercises the answer's names are matched against, in the order a
+  // case-insensitive match takes the first one: with a gym, the ones listed
+  // for it (the answer may name no other); without one, the user's whole
+  // catalog (the context lists only a part of it). ONE list decides both what
+  // is cardio when the answer is repaired and the spelling the save reuses,
+  // so the two cannot disagree on a catalog that holds case twins (issues
+  // #558, #617).
+  exercises: readonly CatalogExercise[];
   catalog: TodayCatalog;
+}
+
+interface CatalogExercise {
+  name: string;
+  category: string;
+  equipmentType: string | null;
 }
 
 // Loads what the model needs and shapes it (issue #539). Throws ApiError 404
@@ -184,7 +195,13 @@ export async function buildTodayWorkoutPlan(
     lastTopSets: lastTopSets(loadSets, now),
   });
 
-  return { context, gymConstrained: inventory !== null, catalog: todayCatalog(catalog) };
+  const matched: readonly CatalogExercise[] = inventory ? context.availableExercises : catalog;
+  return {
+    context,
+    gymConstrained: inventory !== null,
+    exercises: matched,
+    catalog: todayCatalog(matched),
+  };
 }
 
 // soreness is stored as JSON: keep only a plain { group: number } map.
@@ -203,7 +220,7 @@ export function validateTodayWorkout(
   text: string,
   plan: TodayWorkoutPlan,
 ): { workout: TodayWorkout; adjustments: TodayAdjustment[] } {
-  const parsed = parseTodayWorkout(text, plan.catalog);
+  const parsed = parseTodayWorkout(text, plan.catalog, plan.context.request.minutes);
   if (!parsed.ok) {
     throw new LlmError(
       502,
@@ -214,12 +231,12 @@ export function validateTodayWorkout(
   }
   if (!plan.gymConstrained) {
     return {
-      workout: withCatalogSpelling(parsed.workout, plan.context.availableExercises),
+      workout: withCatalogSpelling(parsed.workout, plan.exercises),
       adjustments: parsed.adjustments,
     };
   }
 
-  const checked = restrictToAllowedExercises(parsed.workout, plan.context.availableExercises);
+  const checked = restrictToAllowedExercises(parsed.workout, plan.exercises);
   if (!checked.ok) {
     throw new LlmError(
       502,

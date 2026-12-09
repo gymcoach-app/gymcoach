@@ -7,13 +7,21 @@ import {
   TODAY_MINUTES_MIN,
   TODAY_MINUTES_OPTIONS,
   TODAY_DEFAULT_MINUTES,
+  TODAY_CARDIO_RPE_MAX,
+  TODAY_CARDIO_RPE_MIN,
   parseTodayWorkout,
   restrictToAllowedExercises,
+  todayCardioLimits,
   todayCatalog,
   todayWorkoutRequestSchema,
   withCatalogSpelling,
   type TodayWorkout,
 } from './today-workout';
+import {
+  GENERATED_INCLINE_PCT_MAX,
+  GENERATED_INCLINE_PCT_MIN,
+  GENERATED_SPEED_KMH_CAP,
+} from './cardio-target';
 
 function exercise(overrides: Record<string, unknown> = {}) {
   return {
@@ -342,6 +350,88 @@ describe('parseTodayWorkout', () => {
         targetRepsMin: 1,
         targetRIR: 0,
         targetDurationMin: 10,
+      });
+    });
+  });
+
+  // Issue #617: this path saves without a review, so the cardio is held in
+  // code to what the prompt asks of it once the session length is known.
+  describe('with the session length', () => {
+    const rower = (patch: Record<string, unknown>) => ({
+      name: 'Rowing machine',
+      muscleGroup: 'OTHER',
+      category: 'CARDIO',
+      equipmentType: 'CARDIO',
+      targetSets: 1,
+      targetDurationMin: 10,
+      ...patch,
+    });
+
+    it('removes an effort, a speed or an incline the prompt does not allow', () => {
+      const parsed = parseTodayWorkout(
+        answer({
+          exercises: [
+            exercise(),
+            rower({ targetRpe: TODAY_CARDIO_RPE_MAX + 4, targetSpeedKmh: 40, targetInclinePct: 40 }),
+          ],
+        }),
+        undefined,
+        30,
+      );
+      expect(parsed.ok).toBe(true);
+      if (!parsed.ok) return;
+      expect(parsed.workout.exercises[1]).toMatchObject({
+        targetDurationMin: 10,
+        targetRpe: null,
+        targetSpeedKmh: null,
+        targetInclinePct: null,
+      });
+      expect(parsed.adjustments).toEqual([
+        { exerciseIndex: 1, field: 'targetRpe', received: 10, used: null },
+        { exerciseIndex: 1, field: 'targetSpeedKmh', received: 40, used: null },
+        { exerciseIndex: 1, field: 'targetInclinePct', received: 40, used: null },
+      ]);
+    });
+
+    it('keeps an effort, speed and incline within the rules', () => {
+      const patch = {
+        targetRpe: TODAY_CARDIO_RPE_MIN,
+        targetSpeedKmh: GENERATED_SPEED_KMH_CAP,
+        targetInclinePct: GENERATED_INCLINE_PCT_MAX,
+      };
+      const parsed = parseTodayWorkout(answer({ exercises: [rower(patch)] }), undefined, 30);
+      expect(parsed.ok).toBe(true);
+      if (!parsed.ok) return;
+      expect(parsed.workout.exercises[0]).toMatchObject(patch);
+      expect(parsed.adjustments).toEqual([]);
+    });
+
+    it('removes a cardio bout that does not fit in the session, with what goes with it', () => {
+      const parsed = parseTodayWorkout(
+        answer({ exercises: [rower({ targetDurationMin: 300, targetRpe: 5 })] }),
+        undefined,
+        30,
+      );
+      expect(parsed.ok).toBe(true);
+      if (!parsed.ok) return;
+      expect(parsed.workout.exercises[0]).toMatchObject({
+        targetDurationMin: null,
+        targetRpe: null,
+      });
+      expect(parsed.adjustments).toEqual([
+        { exerciseIndex: 0, field: 'targetDurationMin', received: 300, used: null },
+        { exerciseIndex: 0, field: 'targetRpe', received: 5, used: null },
+      ]);
+    });
+
+    it('builds its limits from the session length', () => {
+      expect(todayCardioLimits(45)).toEqual({
+        rpeMin: 3,
+        rpeMax: 6,
+        speedKmhMax: GENERATED_SPEED_KMH_CAP,
+        inclinePctMin: GENERATED_INCLINE_PCT_MIN,
+        inclinePctMax: GENERATED_INCLINE_PCT_MAX,
+        totalDurationMin: 45,
       });
     });
   });

@@ -122,6 +122,18 @@ export const CARDIO_DISTANCE_KM_MIN = 0.001;
 export const GENERATED_DURATION_MIN_CAP = 300;
 export const GENERATED_DISTANCE_KM_CAP = 200;
 
+// Machine settings plausible for a session saved WITHOUT a review ("Plan
+// today for me", issue #617), whose prompt asks for easy to moderate cardio.
+// The stored bounds (lib/cardio-machine.ts) cover every console: 100 km/h and
+// a 40% incline trainer. A generated session that nobody reads before it is
+// saved keeps a speed only up to 30 km/h (above any treadmill belt, an easy
+// pace on a bike) and an incline from -5% to 15% (the range of a common
+// treadmill); a value outside is removed and reported, never moved to the cap
+// (program-generation-normalize.ts, cardioLimits).
+export const GENERATED_SPEED_KMH_CAP = 30;
+export const GENERATED_INCLINE_PCT_MIN = -5;
+export const GENERATED_INCLINE_PCT_MAX = 15;
+
 export const cardioDurationMinSchema = z
   .number()
   .min(CARDIO_DURATION_MIN_MIN)
