@@ -77,3 +77,29 @@ export function consumeMcpWriteQuota(tokenId: string, now: number = Date.now()):
     );
   }
 }
+
+// Dry runs (dryRun: true on a write tool, issue #331) per token: their own
+// budget, so previewing never spends the write budget, and a lighter one: 120
+// per minute, twice the write limit, since an agent may preview a change a few
+// times while the trainee adjusts it. Still bounded, because a dry run does the
+// database work of the write it previews before rolling it back.
+export const MCP_DRY_RUN_RATE_LIMIT = 120;
+export const MCP_DRY_RUN_RATE_WINDOW_MS = 60_000;
+
+// Consumes one dry run from the token's window, or throws the refusal the
+// tool returns to the client.
+export function consumeMcpDryRunQuota(tokenId: string, now: number = Date.now()): void {
+  const { ok, retryAfterSec } = rateLimit(
+    `mcp-dry-run:${tokenId}`,
+    MCP_DRY_RUN_RATE_LIMIT,
+    MCP_DRY_RUN_RATE_WINDOW_MS,
+    now,
+  );
+  if (!ok) {
+    throw new McpWriteRefusal(
+      'rate_limited',
+      `Too many dry runs for this GymCoach MCP token. Retry in ${retryAfterSec}s.`,
+      retryAfterSec * 1000,
+    );
+  }
+}

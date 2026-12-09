@@ -28,7 +28,9 @@ The public URL must use HTTPS. A local or LAN URL is not suitable for ChatGPT.
   created. Each write tool requires the scope of its domain, and a token
   without any scope is read-only. See [Token scopes](#token-scopes).
 - Every write tool requires an explicit `confirmed: true` argument and is
-  annotated as changing saved data.
+  annotated as changing saved data. The program and gym inventory tools can
+  first be called with `dryRun: true` to show the exact change without saving
+  it. See [Preview before writing](#preview-before-writing).
 - Each token may make at most 60 write calls per minute (all write tools
   together; reads are not limited). A call past the limit returns a tool error
   with the seconds to wait. The limiter is in memory, per server process.
@@ -99,6 +101,63 @@ there. A token the previous version creates during such a rollback has the
 flag but no scope: once you upgrade again it is read-only, and stays so until
 you recreate it.
 
+## Preview before writing
+
+`confirmed: true` is asserted by the model, not by the trainee. So that the
+trainee can approve the actual change rather than the model's account of it,
+these write tools accept `dryRun: true`:
+
+`update_gym_free_weights`, `upsert_gym_equipment`, `create_program`,
+`update_program_metadata`, `add_workout`, `add_program_exercise`,
+`update_program_exercise`, `remove_program_exercise`,
+`reorder_workout_exercises`, `activate_program`.
+
+- **A dry run saves nothing.** It runs the real write, with the same code and
+  checks, inside a database transaction that is always rolled back, and
+  returns what that write changed: `changes`, one entry per row, `create` and
+  `delete` with the row's values, `update` with the `before` and `after` of
+  each changed field only, plus counts in `summary`. A row the write would
+  create has a placeholder ID (`new:workout:1`), used wherever another row of
+  the preview refers to it; the real ID comes from the confirmed call. A write
+  that would fail (an unknown ID, an invalid list) fails the dry run the same
+  way.
+- **No confirmation is needed for a dry run, but the scope of the write is.**
+  A token without the scope cannot probe through a dry run, and such a refused
+  dry run is audited like a refused write (see below).
+- **Dry runs have their own rate limit**: 120 per token per minute, separate
+  from the 60 write calls, so previewing never spends the write budget.
+- **A dry run returns a `previewToken`**: a SHA-256 of the tool, the user,
+  the arguments and the state the write reads. To apply the previewed change,
+  call the same tool with the same arguments, `confirmed: true` and that
+  `previewToken`. The write re-reads that state in its own transaction first
+  and, if it no longer hashes to the token (the data changed since the
+  preview, or the arguments differ), refuses with a `Preview conflict` error
+  and saves nothing; preview again. Without `previewToken` a confirmed call
+  writes as before.
+- **A dry run that runs is not audited**: the audit log records changes made
+  through MCP and attempts to make them, and a dry run is neither. It reads
+  nothing a read tool cannot. A dry run refused for a missing scope is
+  audited, as a `refused` (`missing_scope`) row whose summary shows
+  `dryRun: true`, throttled like any missing-scope refusal, so a token probing
+  the write tools leaves a trace. A dry run over its own limit is not
+  audited. Its confirmed write is audited as usual (a stale preview as an
+  `error` row with code `conflict`), and its summary keeps the
+  `previewToken`, so the log shows that it was previewed.
+- What a preview reads is narrow: the rows the write can change, for the
+  owner only. An unrelated change elsewhere (another workout, another gym
+  item) does not void a preview. A write confirmed with a `previewToken` runs
+  in a `REPEATABLE READ` transaction, so the check and the write read one
+  snapshot: a change committed after the check to a row the write then
+  updates or deletes ends in the same `Preview conflict`, never overwritten.
+  What remains open is write skew: a row the write only reads (the equipment
+  type of an exercise linked to a gym item) may change after the check, and
+  the write then applies to the state the trainee previewed.
+- Not covered yet: `update_user_properties`, `set_gym_equipment_image`, and
+  the historical equipment backfill, which has its own
+  `preview_historical_equipment_backfill`.
+- `get_mcp_capability_index` lists the tools that accept `dryRun` under
+  `preview`.
+
 ## Write audit log
 
 Each call of a write tool leaves one audit row, whatever its outcome (repeated
@@ -131,6 +190,12 @@ token value.
   turn every refused call into a database insert.
 - A call whose arguments fail the tool's input schema is answered by the MCP
   layer before any GymCoach code runs, and is not audited.
+- A dry run (`dryRun: true`) is not audited unless it is refused for a
+  missing scope, see [Preview before writing](#preview-before-writing). A
+  write call to a tool that accepts `dryRun` sent without `confirmed: true`
+  passes the input schema, so it is a write call like any other: it spends
+  one unit of the write limit and is refused by the tool and audited as an
+  `error` (`rejected`), saving nothing.
 - Retention: per user, the newest 5000 rows and nothing older than 180 days.
   A user's rows are pruned after any of their write calls that records a row
   (successful, refused or failed), at most once a minute per user. Rows past

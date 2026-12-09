@@ -28,6 +28,19 @@ import { McpWriteOutcome, Prisma } from '@/prisma/generated/client';
 // MCP_WRITE_AUDIT_REFUSAL_WINDOW_MS. Otherwise a flooding or looping token
 // would turn each refused call into an insert, which the limit exists to
 // prevent. A throttled refusal is not even hashed.
+//
+// Dry runs (dryRun: true, lib/mcp/write-preview.ts) that run are not
+// audited: this log records changes made through MCP and attempts to make
+// them, and a dry run is neither (its transaction always rolls back, and it
+// reads nothing a read tool cannot). Auditing previews would also let an
+// agent that previews in a loop push real writes out of the per-user row cap.
+// A dry run refused for a missing scope is recorded, though, as REFUSED with
+// its dryRun: true in the summary (recordRefusedMcpDryRun), throttled like
+// any missing-scope refusal: a narrow or read-only token probing the write
+// tools leaves the same trace as one calling them. A dry run over its own
+// limit is not recorded; the dry-run budget is not the write budget. The
+// confirmed write that follows a preview is audited as usual; a stale preview
+// ends as ERROR with code conflict.
 
 // Retention, applied per user: the newest rows only, and none older than this.
 export const MCP_WRITE_AUDIT_MAX_ROWS = 5000;
@@ -80,7 +93,9 @@ export interface McpArgumentsDigest {
   argsSummary: Prisma.InputJsonValue;
 }
 
-function canonicalJson(value: unknown): string {
+// JSON with object keys sorted at every level, so two equal values always
+// serialize (and hash) the same. Also used by the write preview token.
+export function canonicalJson(value: unknown): string {
   return JSON.stringify(value, (_key, current: unknown) =>
     current && typeof current === 'object' && !Array.isArray(current)
       ? Object.fromEntries(
@@ -368,6 +383,29 @@ export interface AuditedWrite<T> {
   authorize: () => void;
   // The write itself, on the audit's transaction.
   run: (tx: Prisma.TransactionClient) => Promise<T>;
+  // Isolation of that transaction; the database default when omitted. A
+  // write confirmed with a preview token runs at REPEATABLE READ, so its
+  // check and its write read one snapshot (lib/mcp/write-preview.ts).
+  isolationLevel?: Prisma.TransactionIsolationLevel;
+}
+
+// Records a dry run refused for a missing scope (see the top of the file).
+// Any other error is not recorded. Never throws.
+export async function recordRefusedMcpDryRun(
+  write: Pick<AuditedWrite<unknown>, 'principal' | 'tool' | 'scope' | 'args'>,
+  err: unknown,
+): Promise<void> {
+  if (!(err instanceof McpWriteRefusal) || err.code !== 'missing_scope') return;
+  let digest: McpArgumentsDigest | undefined;
+  await recordFailure(
+    {
+      principal: write.principal,
+      tool: write.tool,
+      scope: write.scope,
+      digest: () => (digest ??= digestMcpArguments(write.args)),
+    },
+    err,
+  );
 }
 
 // Runs one MCP write tool call with its audit row (see the top of the file
@@ -389,19 +427,22 @@ export async function runAuditedMcpWrite<T>(write: AuditedWrite<T>): Promise<T> 
 
   let output: T;
   try {
-    output = await db.$transaction(async (tx) => {
-      const result = await write.run(tx);
-      try {
-        await tx.mcpWriteAudit.create({ data: auditRow(context, McpWriteOutcome.OK, null) });
-      } catch (auditErr) {
-        console.error(
-          '[mcp] write audit row failed, rolling the write back:',
-          auditErr instanceof Error ? auditErr.name : 'unknown',
-        );
-        throw new McpAuditWriteError();
-      }
-      return result;
-    });
+    output = await db.$transaction(
+      async (tx) => {
+        const result = await write.run(tx);
+        try {
+          await tx.mcpWriteAudit.create({ data: auditRow(context, McpWriteOutcome.OK, null) });
+        } catch (auditErr) {
+          console.error(
+            '[mcp] write audit row failed, rolling the write back:',
+            auditErr instanceof Error ? auditErr.name : 'unknown',
+          );
+          throw new McpAuditWriteError();
+        }
+        return result;
+      },
+      write.isolationLevel ? { isolationLevel: write.isolationLevel } : undefined,
+    );
   } catch (err) {
     await recordFailure(context, err);
     throw err;
