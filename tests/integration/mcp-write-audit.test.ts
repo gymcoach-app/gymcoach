@@ -559,9 +559,16 @@ describe('MCP write audit retention', () => {
   });
 
   it('goes away with the account', async () => {
-    const { user, programId } = await seed('mcp-audit-cascade@test.dev');
+    // A user with nothing else to delete (sets block a user delete on their
+    // own), whose one call fails: an ERROR row is still a row of the account.
+    const user = await db.user.create({
+      data: { email: 'mcp-audit-cascade@test.dev', passwordHash: 'x' },
+    });
     const client = await connect(user.id, 'token-cascade', GRANTABLE);
-    await client.callTool({ name: 'activate_program', arguments: { confirmed: true, programId } });
+    await client.callTool({
+      name: 'activate_program',
+      arguments: { confirmed: true, programId: 'clx0000000000000000000000' },
+    });
     expect(await db.mcpWriteAudit.count({ where: { userId: user.id } })).toBe(1);
     await db.user.delete({ where: { id: user.id } });
     expect(await db.mcpWriteAudit.count({ where: { userId: user.id } })).toBe(0);
