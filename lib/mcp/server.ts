@@ -57,6 +57,7 @@ import {
 } from '@/lib/mcp/write-audit';
 import type { DbClient } from '@/lib/db-transaction';
 import {
+  consumeMcpDryRunQuota,
   consumeMcpWriteQuota,
   MCP_MAX_TOOL_INPUT_ELEMENTS,
   MCP_SESSION_LIST_DEFAULT_LIMIT,
@@ -64,6 +65,23 @@ import {
   MCP_SESSION_MAX_SETS,
 } from '@/lib/mcp/limits';
 import { getOwnedSession, listOwnedSessions } from '@/lib/mcp/session-reads';
+import {
+  assertPreviewStillValid,
+  captureCatalogByNames,
+  captureGymEquipmentUpsert,
+  captureGymFreeWeights,
+  captureProgramActivation,
+  captureProgramExercise,
+  captureProgramRow,
+  captureProgramTree,
+  captureWorkoutExercises,
+  computeMcpPreviewToken,
+  MCP_PREVIEW_NEW_ID_PREFIX,
+  MCP_PREVIEW_TOKEN_PATTERN,
+  runMcpDryRun,
+  type PreviewableWrite,
+  type PreviewSnapshot,
+} from '@/lib/mcp/write-preview';
 import { updateUserProperties } from '@/lib/user-properties';
 import { MCP_SCOPES, type McpScope } from '@/lib/mcp/scopes';
 
@@ -75,7 +93,7 @@ For MCP tool discovery, inspect the complete tool list once before guessing name
 
 Before changing gym inventory, read the saved gym first, explain the proposed additions or corrections, and require explicit confirmation. Do not guess machine identity, exercise links or selectable weights from ambiguous information.
 
-Write tools (programs, gym inventory, equipment history, profile properties) change saved data. Explain the proposed change before calling a write tool. Update bodyweight only through update_user_properties: it appends a history entry and syncs the current value the rest of the app reads. Newly created programs are inactive so the trainee can review them. Activate a program only when the trainee explicitly asks. To add a session (for example a cardio day) to the program the trainee already follows, call add_workout on that program rather than creating a new program. Never delete, remove or undo saved data (a program exercise, an equipment image, a historical equipment backfill) without explicit confirmation. Every write tool call, refused and failed ones included, is recorded in an audit log the trainee can see in Settings; list_mcp_audit reads it.`;
+Write tools (programs, gym inventory, equipment history, profile properties) change saved data. Explain the proposed change before calling a write tool. Update bodyweight only through update_user_properties: it appends a history entry and syncs the current value the rest of the app reads. Newly created programs are inactive so the trainee can review them. Activate a program only when the trainee explicitly asks. To add a session (for example a cardio day) to the program the trainee already follows, call add_workout on that program rather than creating a new program. Never delete, remove or undo saved data (a program exercise, an equipment image, a historical equipment backfill) without explicit confirmation. Program tools and the gym free-weight and equipment tools accept dryRun: true: call it first, show the trainee the exact changes it returns (nothing is saved), and once they agree repeat the call with the same arguments, confirmed: true and the returned previewToken. A preview conflict means the data changed since the preview: preview again instead of retrying blindly. Every write tool call, refused and failed ones included, is recorded in an audit log the trainee can see in Settings; list_mcp_audit reads it.`;
 
 interface ServerOptions {
   principal: McpPrincipal;
@@ -266,6 +284,115 @@ function auditedWrite<T>(
   });
 }
 
+// Write tools that accept dryRun: true (issue #331, step 4). The capability
+// index lists them, and the unit test pins this list to the tools whose
+// schema has the dryRun argument. Not covered yet: update_user_properties,
+// set_gym_equipment_image (image bytes) and the historical backfill, which has
+// its own preview_historical_equipment_backfill.
+export const GYMCOACH_MCP_PREVIEW_TOOLS = [
+  'update_gym_free_weights',
+  'upsert_gym_equipment',
+  'create_program',
+  'update_program_metadata',
+  'add_workout',
+  'add_program_exercise',
+  'update_program_exercise',
+  'remove_program_exercise',
+  'reorder_workout_exercises',
+  'activate_program',
+] as const satisfies readonly McpWriteToolName[];
+type McpPreviewToolName = (typeof GYMCOACH_MCP_PREVIEW_TOOLS)[number];
+
+// The arguments a previewable write tool takes on top of its own. confirmed
+// stays the literal true, but is only required when the call writes: a dry
+// run comes before the trainee's agreement.
+const previewControls = {
+  confirmed: explicitConfirmation
+    .optional()
+    .describe(
+      'Set to true only after the trainee explicitly confirmed this saved-data change. Required unless dryRun is true.',
+    ),
+  dryRun: z
+    .boolean()
+    .optional()
+    .describe(
+      'Set to true to preview: returns exactly what the call would change (rows to create or delete, before and after of every updated field) and a previewToken, and saves nothing. Needs no confirmation, but the same scope as the write.',
+    ),
+  previewToken: z
+    .string()
+    .regex(MCP_PREVIEW_TOKEN_PATTERN)
+    .optional()
+    .describe(
+      'previewToken of the dry run the trainee approved, sent with confirmed: true and the same arguments. The write is then refused with a conflict, saving nothing, if the data changed since that preview.',
+    ),
+};
+
+interface PreviewControlArgs {
+  confirmed?: true;
+  dryRun?: boolean;
+  previewToken?: string;
+}
+
+// A dry run checks the same scope as the write (a token without it cannot
+// probe), then spends the lighter dry-run budget, never the write budget. A
+// dry run is not audited, refusals included: see lib/mcp/write-audit.ts.
+function requireDryRun(principal: McpPrincipal, tool: McpPreviewToolName) {
+  const scope = scopeForWriteTool(tool);
+  if (!principal.scopes.includes(scope)) {
+    throw new McpWriteRefusal(
+      'missing_scope',
+      `This GymCoach MCP token lacks the ${scope} scope, which ${tool} requires, also for a dry run. Create a connection with that permission in Settings.`,
+    );
+  }
+  consumeMcpDryRunQuota(principal.tokenId);
+}
+
+// Every previewable write tool runs through this. dryRun: true runs the write
+// in a transaction that is rolled back and returns its diff. Otherwise the
+// call is an audited write that needs confirmed: true and, when a previewToken
+// is sent, first re-reads the previewed state in the same transaction and
+// refuses with a conflict if it changed.
+async function previewableWrite<Args extends PreviewControlArgs, T>(
+  principal: McpPrincipal,
+  tool: McpPreviewToolName,
+  args: Args,
+  plan: (input: Omit<Args, keyof PreviewControlArgs>) => PreviewableWrite<T> & {
+    respond: (written: T) => ReturnType<typeof result>;
+  },
+) {
+  const { confirmed, dryRun, previewToken, ...input } = args;
+  const write = plan(input);
+  const token = (before: PreviewSnapshot) =>
+    computeMcpPreviewToken({ tool, userId: principal.userId, args: input, before });
+
+  if (dryRun === true) {
+    requireDryRun(principal, tool);
+    const preview = await runMcpDryRun(write, token);
+    return result({
+      dryRun: true,
+      saved: false,
+      tool,
+      ...preview,
+      next:
+        preview.changes.length === 0
+          ? `This call would change nothing. Nothing was saved.`
+          : `Nothing was saved. Show these changes to the trainee. Once they agree, call ${tool} again with the same arguments, confirmed: true and this previewToken. Rows to create have placeholder ids (${MCP_PREVIEW_NEW_ID_PREFIX}...): the real ids come from the confirmed call.`,
+    });
+  }
+
+  return auditedWrite(principal, tool, args, async (tx) => {
+    if (confirmed !== true) {
+      throw new Error(
+        `${tool} changes saved data: send confirmed: true once the trainee agreed to the change, or dryRun: true to preview it first.`,
+      );
+    }
+    if (previewToken !== undefined) {
+      await assertPreviewStillValid(tx, write, tool, previewToken, token);
+    }
+    return write.respond(await write.run(tx));
+  });
+}
+
 function writeAccessNote(scopes: readonly McpScope[]): string {
   const usable = usableScopes(scopes);
   if (usable.length === 0) {
@@ -273,7 +400,7 @@ function writeAccessNote(scopes: readonly McpScope[]): string {
   }
   const missing = GYMCOACH_MCP_GRANTABLE_SCOPES.filter((scope) => !usable.includes(scope));
   const confirmation =
-    'Each write tool still requires confirmed: true after the trainee agreed to the change.';
+    'Each write tool still requires confirmed: true after the trainee agreed to the change. The tools listed under "preview" also take dryRun: true, which shows the exact changes and saves nothing.';
   return missing.length === 0
     ? `This connection can call the tools listed under "write". ${confirmation}`
     : `This connection can call only the write tools of its granted scopes (${usable.join(', ')}); see "scopes". Tools of ${missing.join(', ')} are refused: do not plan around them. ${confirmation}`;
@@ -353,6 +480,10 @@ export function createGymCoachMcpServer({ principal, baseUrl }: ServerOptions): 
           })),
         },
         capabilities: MCP_CAPABILITY_INDEX,
+        preview: {
+          tools: GYMCOACH_MCP_PREVIEW_TOOLS,
+          note: 'Call one of these with dryRun: true (same arguments, no confirmation) to get the exact changes it would make and a previewToken; nothing is saved. Then call it again with confirmed: true and that previewToken: if the data changed since the preview, the write is refused with a conflict and saves nothing. A dry run needs the scope of the write and has its own, larger rate limit.',
+        },
       }),
     ),
   );
@@ -430,9 +561,9 @@ export function createGymCoachMcpServer({ principal, baseUrl }: ServerOptions): 
     {
       title: 'Update gym free-weight inventory',
       description:
-        'Replaces any supplied dumbbell, plate or bar lists in kg after the trainee confirms the inventory change. Omitted lists remain unchanged. The result includes the previous lists.',
+        'Replaces any supplied dumbbell, plate or bar lists in kg after the trainee confirms the inventory change. Omitted lists remain unchanged. The result includes the previous lists. dryRun: true previews the change without saving it.',
       inputSchema: {
-        confirmed: explicitConfirmation,
+        ...previewControls,
         gymId: gymIdSchema.optional(),
         dumbbellWeights: gymWeightListSchema.optional(),
         plateWeights: gymWeightListSchema.optional(),
@@ -446,16 +577,11 @@ export function createGymCoachMcpServer({ principal, baseUrl }: ServerOptions): 
       },
     },
     guardToolHandler(async (args) =>
-      auditedWrite(principal, 'update_gym_free_weights', args, async (tx) => {
-        const { gymId, confirmed: _confirmed, ...patch } = args;
-        const { gym, previous } = await updateOwnedGymFreeWeights(
-          principal.userId,
-          gymId,
-          patch,
-          tx,
-        );
-        return result({ ok: true, gym, previous });
-      }),
+      previewableWrite(principal, 'update_gym_free_weights', args, ({ gymId, ...patch }) => ({
+        capture: (tx) => captureGymFreeWeights(tx, principal.userId, gymId),
+        run: (tx) => updateOwnedGymFreeWeights(principal.userId, gymId, patch, tx),
+        respond: ({ gym, previous }) => result({ ok: true, gym, previous }),
+      })),
     ),
   );
 
@@ -464,9 +590,9 @@ export function createGymCoachMcpServer({ principal, baseUrl }: ServerOptions): 
     {
       title: 'Add or update physical gym equipment',
       description:
-        'Creates or updates a physical machine, station or accessory in a gym. Link exercise IDs to make those exercises available and apply machine/cable weight options. Without equipmentId, an item with the same name in the gym is overwritten; supplied fields and exercise links replace the saved ones. The result includes the previous values of the equipment item and its exercise links only, not the per-exercise gym configuration (availability and weight options) that the upsert also rewrites.',
+        'Creates or updates a physical machine, station or accessory in a gym. Link exercise IDs to make those exercises available and apply machine/cable weight options. Without equipmentId, an item with the same name in the gym is overwritten; supplied fields and exercise links replace the saved ones. The result includes the previous values of the equipment item and its exercise links only, not the per-exercise gym configuration (availability and weight options) that the upsert also rewrites. dryRun: true previews every row the call would change, gym exercise configurations included, without saving it.',
       inputSchema: {
-        confirmed: explicitConfirmation,
+        ...previewControls,
         gymId: gymIdSchema,
         equipmentId: equipmentIdSchema.optional(),
         name: z.string().trim().min(1).max(120),
@@ -487,17 +613,21 @@ export function createGymCoachMcpServer({ principal, baseUrl }: ServerOptions): 
       },
     },
     guardToolHandler(async (args) =>
-      auditedWrite(principal, 'upsert_gym_equipment', args, async (tx) => {
-        const { gymId, confirmed: _confirmed, ...input } = args;
-        const previous = await findOwnedGymEquipmentUpsertTarget(
-          principal.userId,
-          gymId,
-          input,
-          tx,
-        );
-        const saved = await upsertOwnedGymEquipment(principal.userId, gymId, input, tx);
-        return result({ ok: true, ...saved, previous });
-      }),
+      previewableWrite(principal, 'upsert_gym_equipment', args, ({ gymId, ...input }) => ({
+        run: async (tx) => {
+          const previous = await findOwnedGymEquipmentUpsertTarget(
+            principal.userId,
+            gymId,
+            input,
+            tx,
+          );
+          const saved = await upsertOwnedGymEquipment(principal.userId, gymId, input, tx);
+          return { ...saved, previous };
+        },
+        capture: (tx, written) =>
+          captureGymEquipmentUpsert(tx, principal.userId, gymId, input, written?.equipment.id),
+        respond: (written) => result({ ok: true, ...written }),
+      })),
     ),
   );
 
@@ -871,8 +1001,8 @@ export function createGymCoachMcpServer({ principal, baseUrl }: ServerOptions): 
     {
       title: 'Create training program',
       description:
-        'Creates a complete inactive GymCoach program. Explain the draft and obtain user confirmation before calling.',
-      inputSchema: { confirmed: explicitConfirmation, program: generatedProgramSchema },
+        'Creates a complete inactive GymCoach program. Explain the draft and obtain user confirmation before calling. dryRun: true previews the program, its workouts and exercises and any exercise it would add to the trainee catalog, without saving it.',
+      inputSchema: { ...previewControls, program: generatedProgramSchema },
       annotations: {
         readOnlyHint: false,
         destructiveHint: false,
@@ -881,10 +1011,18 @@ export function createGymCoachMcpServer({ principal, baseUrl }: ServerOptions): 
       },
     },
     guardToolHandler(async (args) =>
-      auditedWrite(principal, 'create_program', args, async (tx) => {
-        const id = await buildProgramFromGenerated(principal.userId, args.program, tx);
-        return result({ ok: true, programId: id, active: false });
-      }),
+      previewableWrite(principal, 'create_program', args, ({ program }) => ({
+        run: (tx) => buildProgramFromGenerated(principal.userId, program, tx),
+        // Before the write there is no program yet; after it, the new one.
+        capture: async (tx, programId?: string) => {
+          const snapshot = await captureProgramTree(tx, principal.userId, programId);
+          const names = program.workouts.flatMap((workout) =>
+            workout.exercises.map((ex) => ex.name),
+          );
+          return captureCatalogByNames(tx, principal.userId, names, snapshot);
+        },
+        respond: (programId) => result({ ok: true, programId, active: false }),
+      })),
     ),
   );
 
@@ -892,9 +1030,10 @@ export function createGymCoachMcpServer({ principal, baseUrl }: ServerOptions): 
     'update_program_metadata',
     {
       title: 'Update program details',
-      description: 'Updates a program name, phase and description after user confirmation.',
+      description:
+        'Updates a program name, phase and description after user confirmation. dryRun: true previews the change without saving it.',
       inputSchema: {
-        confirmed: explicitConfirmation,
+        ...previewControls,
         programId: z.string().cuid(),
         values: programInputSchema,
       },
@@ -906,19 +1045,21 @@ export function createGymCoachMcpServer({ principal, baseUrl }: ServerOptions): 
       },
     },
     guardToolHandler(async (args) =>
-      auditedWrite(principal, 'update_program_metadata', args, async (tx) => {
-        const { programId, values } = args;
-        await getOwnedProgram(principal.userId, programId, tx);
-        const program = await tx.program.update({
-          where: { id: programId },
-          data: {
-            name: values.name,
-            phase: values.phase,
-            description: values.description ?? null,
-          },
-        });
-        return result({ ok: true, program });
-      }),
+      previewableWrite(principal, 'update_program_metadata', args, ({ programId, values }) => ({
+        capture: (tx) => captureProgramRow(tx, principal.userId, programId),
+        run: async (tx) => {
+          await getOwnedProgram(principal.userId, programId, tx);
+          return tx.program.update({
+            where: { id: programId },
+            data: {
+              name: values.name,
+              phase: values.phase,
+              description: values.description ?? null,
+            },
+          });
+        },
+        respond: (program) => result({ ok: true, program }),
+      })),
     ),
   );
 
@@ -927,9 +1068,9 @@ export function createGymCoachMcpServer({ principal, baseUrl }: ServerOptions): 
     {
       title: 'Add workout to program',
       description:
-        'Appends a workout (a training session with its exercises, cardio included) to an existing program after user confirmation. Omit programId to target the active program.',
+        'Appends a workout (a training session with its exercises, cardio included) to an existing program after user confirmation. Omit programId to target the active program. dryRun: true previews the workout, its exercises and any exercise it would add to the trainee catalog, without saving it.',
       inputSchema: {
-        confirmed: explicitConfirmation,
+        ...previewControls,
         programId: z.string().cuid().optional().describe('Omit to add to the active program.'),
         workout: generatedWorkoutSchema,
       },
@@ -941,15 +1082,33 @@ export function createGymCoachMcpServer({ principal, baseUrl }: ServerOptions): 
       },
     },
     guardToolHandler(async (args) =>
-      auditedWrite(principal, 'add_workout', args, async (tx) => {
-        const id = await getOwnedProgram(principal.userId, args.programId, tx);
-        const workoutId = await addWorkoutToProgram(principal.userId, id, args.workout, tx);
-        const workout = await tx.workout.findUnique({
-          where: { id: workoutId },
-          include: { exercises: { orderBy: { order: 'asc' }, include: { exercise: true } } },
-        });
-        return result({ ok: true, programId: id, workout });
-      }),
+      previewableWrite(principal, 'add_workout', args, ({ programId, workout: input }) => ({
+        capture: async (tx) => {
+          // The program the call targets (the active one when programId is
+          // omitted); none captures nothing, and the write refuses it.
+          const target =
+            programId ??
+            (
+              await tx.program.findFirst({
+                where: { userId: principal.userId, isActive: true },
+                select: { id: true },
+              })
+            )?.id;
+          const snapshot = await captureProgramTree(tx, principal.userId, target);
+          const names = input.exercises.map((ex) => ex.name);
+          return captureCatalogByNames(tx, principal.userId, names, snapshot);
+        },
+        run: async (tx) => {
+          const id = await getOwnedProgram(principal.userId, programId, tx);
+          const workoutId = await addWorkoutToProgram(principal.userId, id, input, tx);
+          const workout = await tx.workout.findUnique({
+            where: { id: workoutId },
+            include: { exercises: { orderBy: { order: 'asc' }, include: { exercise: true } } },
+          });
+          return { programId: id, workout };
+        },
+        respond: (written) => result({ ok: true, ...written }),
+      })),
     ),
   );
 
@@ -958,9 +1117,9 @@ export function createGymCoachMcpServer({ principal, baseUrl }: ServerOptions): 
     {
       title: 'Add program exercise',
       description:
-        'Adds an exercise to an existing workout after user confirmation. A cardio target (duration and, next to it, distance, RPE, heart rate range, speed, incline, resistance) is saved only for an exercise that is cardio in the trainee catalog; sent for a strength exercise, the call is refused and nothing is saved.',
+        'Adds an exercise to an existing workout after user confirmation. A cardio target (duration and, next to it, distance, RPE, heart rate range, speed, incline, resistance) is saved only for an exercise that is cardio in the trainee catalog; sent for a strength exercise, the call is refused and nothing is saved. dryRun: true previews the new row and any exercise it would add to the trainee catalog, without saving it.',
       inputSchema: {
-        confirmed: explicitConfirmation,
+        ...previewControls,
         workoutId: z.string().cuid(),
         exercise: generatedExerciseSchema,
       },
@@ -972,43 +1131,54 @@ export function createGymCoachMcpServer({ principal, baseUrl }: ServerOptions): 
       },
     },
     guardToolHandler(async (args) =>
-      auditedWrite(principal, 'add_program_exercise', args, async (tx) => {
-        const { workoutId, exercise: input } = args;
-        const workout = await tx.workout.findFirst({
-          where: { id: workoutId, program: { userId: principal.userId } },
-          select: { id: true },
-        });
-        if (!workout) throw new Error('Workout not found.');
+      previewableWrite(
+        principal,
+        'add_program_exercise',
+        args,
+        ({ workoutId, exercise: input }) => ({
+          capture: async (tx) => {
+            const snapshot = await captureWorkoutExercises(tx, principal.userId, workoutId);
+            return captureCatalogByNames(tx, principal.userId, [input.name], snapshot);
+          },
+          run: async (tx) => {
+            const workout = await tx.workout.findFirst({
+              where: { id: workoutId, program: { userId: principal.userId } },
+              select: { id: true },
+            });
+            if (!workout) throw new Error('Workout not found.');
 
-        // One transaction (the audited write's): a refused row (duplicate, or
-        // a cardio target on a strength exercise) also rolls back an exercise
-        // it just created.
-        const exercise = await upsertGeneratedExercise(tx, principal.userId, input);
-        // Same rule as the REST routes (issues #379, #426): one row per
-        // exercise in a workout, because the live runner shares one set pool
-        // per exercise.
-        const duplicate = await tx.programExercise.findFirst({
-          where: { workoutId, exerciseId: exercise.id },
-          select: { id: true },
-        });
-        if (duplicate) throw new Error('That exercise is already in this workout.');
-        const last = await tx.programExercise.findFirst({
-          where: { workoutId },
-          orderBy: { order: 'desc' },
-          select: { order: true },
-        });
-        // Same write and cardio rule as create_program and add_workout (issue
-        // #616): the trainee's catalog decides what is cardio. A cardio target
-        // is saved on a cardio exercise and refused on a strength one.
-        const created = await createGeneratedProgramExercise(
-          tx,
-          workoutId,
-          exercise,
-          input,
-          (last?.order ?? 0) + 1,
-        );
-        return result({ ok: true, programExercise: created });
-      }),
+            // One transaction (the audited write's): a refused row (duplicate, or
+            // a cardio target on a strength exercise) also rolls back an exercise
+            // it just created.
+            const exercise = await upsertGeneratedExercise(tx, principal.userId, input);
+            // Same rule as the REST routes (issues #379, #426): one row per
+            // exercise in a workout, because the live runner shares one set pool
+            // per exercise.
+            const duplicate = await tx.programExercise.findFirst({
+              where: { workoutId, exerciseId: exercise.id },
+              select: { id: true },
+            });
+            if (duplicate) throw new Error('That exercise is already in this workout.');
+            const last = await tx.programExercise.findFirst({
+              where: { workoutId },
+              orderBy: { order: 'desc' },
+              select: { order: true },
+            });
+            // Same write and cardio rule as create_program and add_workout (issue
+            // #616): the trainee's catalog decides what is cardio. A cardio target
+            // is saved on a cardio exercise and refused on a strength one.
+            const created = await createGeneratedProgramExercise(
+              tx,
+              workoutId,
+              exercise,
+              input,
+              (last?.order ?? 0) + 1,
+            );
+            return created;
+          },
+          respond: (programExercise) => result({ ok: true, programExercise }),
+        }),
+      ),
     ),
   );
 
@@ -1017,10 +1187,10 @@ export function createGymCoachMcpServer({ principal, baseUrl }: ServerOptions): 
     {
       title: 'Update program exercise',
       description:
-        'Changes targets and autoregulation for an existing program exercise after user confirmation.',
+        'Changes targets and autoregulation for an existing program exercise after user confirmation. dryRun: true previews the before and after of every changed field without saving it.',
       inputSchema: {
         programExerciseId: z.string().cuid(),
-        confirmed: explicitConfirmation,
+        ...previewControls,
         targetSets: z.number().int().min(1).max(20).optional(),
         targetRepsMin: z.number().int().min(1).max(50).optional(),
         targetRepsMax: z.number().int().min(1).max(50).optional(),
@@ -1041,25 +1211,32 @@ export function createGymCoachMcpServer({ principal, baseUrl }: ServerOptions): 
       },
     },
     guardToolHandler(async (args) =>
-      auditedWrite(principal, 'update_program_exercise', args, async (tx) => {
-        const { programExerciseId, confirmed: _confirmed, ...patch } = args;
-        const current = await tx.programExercise.findFirst({
-          where: { id: programExerciseId, workout: { program: { userId: principal.userId } } },
-        });
-        if (!current) throw new Error('Program exercise not found.');
+      previewableWrite(
+        principal,
+        'update_program_exercise',
+        args,
+        ({ programExerciseId, ...patch }) => ({
+          capture: (tx) => captureProgramExercise(tx, principal.userId, programExerciseId),
+          run: async (tx) => {
+            const current = await tx.programExercise.findFirst({
+              where: { id: programExerciseId, workout: { program: { userId: principal.userId } } },
+            });
+            if (!current) throw new Error('Program exercise not found.');
 
-        const min = patch.targetRepsMin ?? current.targetRepsMin;
-        const max = patch.targetRepsMax ?? current.targetRepsMax;
-        if (max < min)
-          throw new Error('targetRepsMax must be greater than or equal to targetRepsMin.');
+            const min = patch.targetRepsMin ?? current.targetRepsMin;
+            const max = patch.targetRepsMax ?? current.targetRepsMax;
+            if (max < min)
+              throw new Error('targetRepsMax must be greater than or equal to targetRepsMin.');
 
-        const updated = await tx.programExercise.update({
-          where: { id: programExerciseId },
-          data: patch,
-          include: { exercise: true },
-        });
-        return result({ ok: true, programExercise: updated });
-      }),
+            return tx.programExercise.update({
+              where: { id: programExerciseId },
+              data: patch,
+              include: { exercise: true },
+            });
+          },
+          respond: (programExercise) => result({ ok: true, programExercise }),
+        }),
+      ),
     ),
   );
 
@@ -1067,8 +1244,9 @@ export function createGymCoachMcpServer({ principal, baseUrl }: ServerOptions): 
     'remove_program_exercise',
     {
       title: 'Remove program exercise',
-      description: 'Removes one exercise from a program. Requires explicit user confirmation.',
-      inputSchema: { confirmed: explicitConfirmation, programExerciseId: z.string().cuid() },
+      description:
+        'Removes one exercise from a program. Requires explicit user confirmation. dryRun: true previews the row that would be deleted without deleting it.',
+      inputSchema: { ...previewControls, programExerciseId: z.string().cuid() },
       annotations: {
         readOnlyHint: false,
         destructiveHint: true,
@@ -1077,16 +1255,19 @@ export function createGymCoachMcpServer({ principal, baseUrl }: ServerOptions): 
       },
     },
     guardToolHandler(async (args) =>
-      auditedWrite(principal, 'remove_program_exercise', args, async (tx) => {
-        const { programExerciseId } = args;
-        const current = await tx.programExercise.findFirst({
-          where: { id: programExerciseId, workout: { program: { userId: principal.userId } } },
-          include: { exercise: { select: { name: true } } },
-        });
-        if (!current) throw new Error('Program exercise not found.');
-        await tx.programExercise.delete({ where: { id: programExerciseId } });
-        return result({ ok: true, removedExercise: current.exercise.name });
-      }),
+      previewableWrite(principal, 'remove_program_exercise', args, ({ programExerciseId }) => ({
+        capture: (tx) => captureProgramExercise(tx, principal.userId, programExerciseId),
+        run: async (tx) => {
+          const current = await tx.programExercise.findFirst({
+            where: { id: programExerciseId, workout: { program: { userId: principal.userId } } },
+            include: { exercise: { select: { name: true } } },
+          });
+          if (!current) throw new Error('Program exercise not found.');
+          await tx.programExercise.delete({ where: { id: programExerciseId } });
+          return current.exercise.name;
+        },
+        respond: (removedExercise) => result({ ok: true, removedExercise }),
+      })),
     ),
   );
 
@@ -1095,9 +1276,9 @@ export function createGymCoachMcpServer({ principal, baseUrl }: ServerOptions): 
     {
       title: 'Reorder workout exercises',
       description:
-        "Saves a new order for the exercises of one workout after user confirmation. Pass the workout's complete list of program exercise IDs (from get_program), top to bottom: moving one exercise and reordering several are both a full list. Only the positions change; targets, notes, autoregulation and superset membership are kept. A list that is not exactly the workout's exercises (missing, extra or repeated IDs) is refused and nothing is saved. A list that splits a superset is refused too: move a superset's members together, next to each other.",
+        "Saves a new order for the exercises of one workout after user confirmation. Pass the workout's complete list of program exercise IDs (from get_program), top to bottom: moving one exercise and reordering several are both a full list. Only the positions change; targets, notes, autoregulation and superset membership are kept. A list that is not exactly the workout's exercises (missing, extra or repeated IDs) is refused and nothing is saved. A list that splits a superset is refused too: move a superset's members together, next to each other. dryRun: true previews the positions that would change without saving them.",
       inputSchema: {
-        confirmed: explicitConfirmation,
+        ...previewControls,
         workoutId: z.string().cuid(),
         programExerciseIds: workoutOrderInputSchema.shape.programExerciseIds.describe(
           'Every program exercise ID of the workout exactly once, in the new order.',
@@ -1111,32 +1292,41 @@ export function createGymCoachMcpServer({ principal, baseUrl }: ServerOptions): 
       },
     },
     guardToolHandler(async (args) =>
-      auditedWrite(principal, 'reorder_workout_exercises', args, async (tx) => {
-        const { workoutId, programExerciseIds } = args;
-        const workout = await tx.workout.findFirst({
-          where: { id: workoutId, program: { userId: principal.userId } },
-          select: { id: true },
-        });
-        if (!workout) throw new Error('Workout not found.');
+      previewableWrite(
+        principal,
+        'reorder_workout_exercises',
+        args,
+        ({ workoutId, programExerciseIds }) => ({
+          capture: (tx) => captureWorkoutExercises(tx, principal.userId, workoutId),
+          run: async (tx) => {
+            const workout = await tx.workout.findFirst({
+              where: { id: workoutId, program: { userId: principal.userId } },
+              select: { id: true },
+            });
+            if (!workout) throw new Error('Workout not found.');
 
-        // Same validation and writes as PUT /api/workouts/[id]/order.
-        await saveWorkoutOrder(principal.userId, workoutId, programExerciseIds, tx);
+            // Same validation and writes as PUT /api/workouts/[id]/order.
+            await saveWorkoutOrder(principal.userId, workoutId, programExerciseIds, tx);
 
-        const rows = await tx.programExercise.findMany({
-          where: { workoutId, workout: { program: { userId: principal.userId } } },
-          orderBy: { order: 'asc' },
-          select: { id: true, order: true, exercise: { select: { name: true } } },
-        });
-        return result({
-          ok: true,
-          workoutId,
-          exercises: rows.map((row) => ({
-            programExerciseId: row.id,
-            name: row.exercise.name,
-            position: row.order,
-          })),
-        });
-      }),
+            const rows = await tx.programExercise.findMany({
+              where: { workoutId, workout: { program: { userId: principal.userId } } },
+              orderBy: { order: 'asc' },
+              select: { id: true, order: true, exercise: { select: { name: true } } },
+            });
+            return rows;
+          },
+          respond: (rows) =>
+            result({
+              ok: true,
+              workoutId,
+              exercises: rows.map((row) => ({
+                programExerciseId: row.id,
+                name: row.exercise.name,
+                position: row.order,
+              })),
+            }),
+        }),
+      ),
     ),
   );
 
@@ -1144,8 +1334,9 @@ export function createGymCoachMcpServer({ principal, baseUrl }: ServerOptions): 
     'activate_program',
     {
       title: 'Activate training program',
-      description: 'Makes a saved program active. Call only after explicit user confirmation.',
-      inputSchema: { confirmed: explicitConfirmation, programId: z.string().cuid() },
+      description:
+        'Makes a saved program active (and the previously active one inactive). Call only after explicit user confirmation. dryRun: true previews which programs would change without saving it.',
+      inputSchema: { ...previewControls, programId: z.string().cuid() },
       annotations: {
         readOnlyHint: false,
         destructiveHint: false,
@@ -1154,16 +1345,18 @@ export function createGymCoachMcpServer({ principal, baseUrl }: ServerOptions): 
       },
     },
     guardToolHandler(async (args) =>
-      auditedWrite(principal, 'activate_program', args, async (tx) => {
-        const { programId } = args;
-        await getOwnedProgram(principal.userId, programId, tx);
-        await tx.program.updateMany({
-          where: { userId: principal.userId, isActive: true, id: { not: programId } },
-          data: { isActive: false },
-        });
-        await tx.program.update({ where: { id: programId }, data: { isActive: true } });
-        return result({ ok: true, programId, active: true });
-      }),
+      previewableWrite(principal, 'activate_program', args, ({ programId }) => ({
+        capture: (tx) => captureProgramActivation(tx, principal.userId),
+        run: async (tx) => {
+          await getOwnedProgram(principal.userId, programId, tx);
+          await tx.program.updateMany({
+            where: { userId: principal.userId, isActive: true, id: { not: programId } },
+            data: { isActive: false },
+          });
+          await tx.program.update({ where: { id: programId }, data: { isActive: true } });
+        },
+        respond: () => result({ ok: true, programId, active: true }),
+      })),
     ),
   );
 

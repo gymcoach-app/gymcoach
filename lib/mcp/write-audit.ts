@@ -28,6 +28,14 @@ import { McpWriteOutcome, Prisma } from '@/prisma/generated/client';
 // MCP_WRITE_AUDIT_REFUSAL_WINDOW_MS. Otherwise a flooding or looping token
 // would turn each refused call into an insert, which the limit exists to
 // prevent. A throttled refusal is not even hashed.
+//
+// Dry runs (dryRun: true, lib/mcp/write-preview.ts) are not audited at all,
+// refusals included: this log records changes made through MCP and attempts
+// to make them, and a dry run is neither (its transaction always rolls back,
+// and it reads nothing a read tool cannot). Auditing previews would also let
+// an agent that previews in a loop push real writes out of the per-user row
+// cap. The confirmed write that follows a preview is audited as usual; a
+// stale preview ends as ERROR with code conflict.
 
 // Retention, applied per user: the newest rows only, and none older than this.
 export const MCP_WRITE_AUDIT_MAX_ROWS = 5000;
@@ -80,7 +88,9 @@ export interface McpArgumentsDigest {
   argsSummary: Prisma.InputJsonValue;
 }
 
-function canonicalJson(value: unknown): string {
+// JSON with object keys sorted at every level, so two equal values always
+// serialize (and hash) the same. Also used by the write preview token.
+export function canonicalJson(value: unknown): string {
   return JSON.stringify(value, (_key, current: unknown) =>
     current && typeof current === 'object' && !Array.isArray(current)
       ? Object.fromEntries(
