@@ -6,15 +6,22 @@ vi.mock('@/lib/auth', () => ({ getCurrentUserId: vi.fn() }));
 const mockUserId = vi.mocked(getCurrentUserId);
 
 import { POST as planToday } from '@/app/api/coach/today/route';
+import { POST as startToday } from '@/app/api/coach/today/start/route';
 import { POST as startSession } from '@/app/api/sessions/route';
-import { GENERATED_SESSIONS_PROGRAM_NAME } from '@/lib/program-generation';
+import {
+  GENERATED_SESSIONS_KEEP,
+  GENERATED_SESSIONS_PROGRAM_NAME,
+} from '@/lib/generated-sessions';
 import { TODAY_WORKOUT_SYSTEM_PROMPT } from '@/lib/prompts/program-system-prompt';
 
-// POST /api/coach/today (issue #539): one generated session, saved as an
-// ordinary workout. Ownership of the gym, the gym's exercise rule, and the
-// "nothing is written on a refused answer" rule are proven here against a real
-// database. The happy paths run on the demo provider; the hostile answers come
-// from the real OpenRouter provider with only its HTTP call replaced.
+// POST /api/coach/today (issue #539): one generated session, drafted and
+// returned without saving (issue #611); POST /api/coach/today/start saves the
+// draft as an ordinary workout of the generated sessions program and starts
+// it. Ownership of the gym, the gym's exercise rule, the "nothing is written
+// on a refused answer" rule, the idempotent Start and the pruning of old
+// generated workouts are proven here against a real database. The happy paths
+// run on the demo provider; the hostile answers come from the real OpenRouter
+// provider with only its HTTP call replaced.
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
 const ENV_KEYS = ['LLM_PROVIDER', 'OPENROUTER_API_KEY', 'OPENROUTER_MODEL'] as const;
@@ -77,6 +84,45 @@ function req(body: unknown): Request {
   });
 }
 
+function startReq(body: unknown): Request {
+  return new Request('http://test.local/api/coach/today/start', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
+
+interface Draft {
+  draftId: string;
+  workout: { name: string; exercises: Array<{ name: string } & Record<string, unknown>> };
+  adjustments: unknown[];
+}
+
+// Drafts a session; fails the test unless the draft step answered 200.
+async function draft(body: Record<string, unknown>): Promise<Draft> {
+  const res = await planToday(req(body));
+  expect(res.status).toBe(200);
+  return (await res.json()) as Draft;
+}
+
+// Starts a draft as the card does: its id, the gym it was planned for and the
+// workout as received.
+function start(planned: Draft, gymId: string | null = null) {
+  return startToday(
+    startReq({ draftId: planned.draftId, gymId, workout: planned.workout }),
+  );
+}
+
+// Drafts and starts; returns the Start answer's body.
+async function planAndStart(
+  body: Record<string, unknown>,
+): Promise<{ sessionId: string; programId: string; workoutId: string; replayed: boolean }> {
+  const planned = await draft(body);
+  const res = await start(planned, (body.gymId as string | undefined) ?? null);
+  expect(res.status).toBe(201);
+  return res.json();
+}
+
 async function seed() {
   const [owner, stranger] = await Promise.all([
     db.user.create({ data: { email: 'today-owner@test.dev', passwordHash: 'x' } }),
@@ -124,8 +170,14 @@ async function seed() {
   const strangerGym = await db.gym.create({
     data: { userId: stranger.id, name: 'Stranger gym', dumbbellWeights: [10] },
   });
+  // The stranger's own generated sessions program, marked as such.
   const strangerProgram = await db.program.create({
-    data: { userId: stranger.id, name: GENERATED_SESSIONS_PROGRAM_NAME, phase: 'General' },
+    data: {
+      userId: stranger.id,
+      name: GENERATED_SESSIONS_PROGRAM_NAME,
+      phase: 'General',
+      kind: 'GENERATED_SESSIONS',
+    },
   });
   return {
     owner,
@@ -179,16 +231,42 @@ async function writeCounts() {
 describe('POST /api/coach/today on the demo provider (issue #539)', () => {
   beforeEach(useDemoProvider);
 
-  it('saves one workout in the "Generated sessions" program and it starts like any workout', async () => {
+  it('drafts one session and writes nothing', async () => {
+    const { owner } = await seed();
+    actAs(owner.id);
+    const before = await writeCounts();
+
+    const res = await planToday(req({ minutes: 45 }));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.draftId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(body.workout.name).toEqual(expect.any(String));
+    expect(body.workout.exercises.length).toBeGreaterThanOrEqual(3);
+    expect(body.adjustments).toEqual([]);
+    // No id of a saved row: nothing was saved.
+    expect(body.workoutId).toBeUndefined();
+    expect(body.programId).toBeUndefined();
+    expect(await writeCounts()).toEqual(before);
+  });
+
+  it('gives each draft its own id', async () => {
+    const { owner } = await seed();
+    actAs(owner.id);
+    const first = await draft({ minutes: 45 });
+    const second = await draft({ minutes: 45 });
+    expect(second.draftId).not.toBe(first.draftId);
+  });
+
+  it('saves the draft in the "Generated sessions" program on Start and starts it', async () => {
     const { owner } = await seed();
     actAs(owner.id);
     const exercisesBefore = await db.exercise.count();
 
-    const res = await planToday(req({ minutes: 45 }));
+    const planned = await draft({ minutes: 45 });
+    const res = await start(planned);
     expect(res.status).toBe(201);
     const body = await res.json();
-    expect(body.workoutId).toEqual(expect.any(String));
-    expect(body.exerciseCount).toBeGreaterThanOrEqual(3);
+    expect(body.replayed).toBe(false);
 
     const program = await db.program.findUniqueOrThrow({
       where: { id: body.programId },
@@ -196,35 +274,98 @@ describe('POST /api/coach/today on the demo provider (issue #539)', () => {
     });
     expect(program.userId).toBe(owner.id);
     expect(program.name).toBe(GENERATED_SESSIONS_PROGRAM_NAME);
+    expect(program.kind).toBe('GENERATED_SESSIONS');
     expect(program.isActive).toBe(false);
     expect(program.workouts).toHaveLength(1);
     const workout = program.workouts[0]!;
     expect(workout.id).toBe(body.workoutId);
-    expect(workout.name).toBe(body.name);
-    expect(workout.exercises).toHaveLength(body.exerciseCount);
+    expect(workout.name).toBe(planned.workout.name);
+    expect(workout.draftId).toBe(planned.draftId);
+    expect(workout.exercises).toHaveLength(planned.workout.exercises.length);
     for (const row of workout.exercises) expect(row.exercise.userId).toBe(owner.id);
     // The draft reuses the catalog: no exercise was created.
     expect(await db.exercise.count()).toBe(exercisesBefore);
 
-    const started = await startSession(
+    // Started in the same step, like any workout.
+    const session = await db.session.findUniqueOrThrow({ where: { id: body.sessionId } });
+    expect(session).toMatchObject({
+      userId: owner.id,
+      workoutId: body.workoutId,
+      programId: body.programId,
+      freestyle: false,
+      finishedAt: null,
+    });
+    // The normal start resumes it rather than opening a second one.
+    const resumed = await startSession(
       new Request('http://test.local/api/sessions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ workoutId: body.workoutId }),
       }),
     );
-    expect(started.status).toBe(201);
-    const session = await started.json();
-    expect(session.workoutId).toBe(body.workoutId);
-    expect(session.programId).toBe(body.programId);
-    expect(session.freestyle).toBe(false);
+    expect(resumed.status).toBe(200);
+    expect((await resumed.json()).id).toBe(body.sessionId);
+  });
+
+  it('saves nothing new when the same draft is started again', async () => {
+    const { owner } = await seed();
+    actAs(owner.id);
+    const planned = await draft({ minutes: 45 });
+    const first = await start(planned);
+    expect(first.status).toBe(201);
+    const firstBody = await first.json();
+    const after = await writeCounts();
+
+    // A lost response, a double click: the same draft id comes back.
+    const retried = await start(planned);
+    expect(retried.status).toBe(200);
+    expect(await retried.json()).toEqual({ ...firstBody, replayed: true });
+    expect(await writeCounts()).toEqual(after);
+
+    // Even after that session was finished: the same session is returned.
+    await db.session.update({ where: { id: firstBody.sessionId }, data: { finishedAt: new Date() } });
+    const late = await start(planned);
+    expect(late.status).toBe(200);
+    expect((await late.json()).sessionId).toBe(firstBody.sessionId);
+    expect(await writeCounts()).toEqual(after);
+  });
+
+  it('saves one workout when the same draft is started twice at once', async () => {
+    const { owner } = await seed();
+    actAs(owner.id);
+    const planned = await draft({ minutes: 45 });
+    const before = await writeCounts();
+    const answers = await Promise.all([start(planned), start(planned), start(planned)]);
+    expect(answers.map((r) => r.status).sort()).toEqual([200, 200, 201]);
+    const bodies = await Promise.all(answers.map((r) => r.json()));
+    expect(new Set(bodies.map((b) => b.sessionId)).size).toBe(1);
+    expect(new Set(bodies.map((b) => b.workoutId)).size).toBe(1);
+    const after = await writeCounts();
+    expect(after.workouts).toBe(before.workouts + 1);
+    expect(after.sessions).toBe(before.sessions + 1);
+  });
+
+  it('starts a new session on the saved workout when the first one was deleted', async () => {
+    const { owner } = await seed();
+    actAs(owner.id);
+    const planned = await draft({ minutes: 45 });
+    const first = await (await start(planned)).json();
+    await db.session.delete({ where: { id: first.sessionId } });
+    const before = await writeCounts();
+
+    const retried = await start(planned);
+    expect(retried.status).toBe(200);
+    const body = await retried.json();
+    expect(body.workoutId).toBe(first.workoutId);
+    expect(body.sessionId).not.toBe(first.sessionId);
+    expect(await writeCounts()).toEqual({ ...before, sessions: before.sessions + 1 });
   });
 
   it('appends the next generated session to the same program', async () => {
     const { owner, strangerProgram } = await seed();
     actAs(owner.id);
-    const first = await (await planToday(req({ minutes: 20 }))).json();
-    const second = await (await planToday(req({ minutes: 20, focus: 'PULL' }))).json();
+    const first = await planAndStart({ minutes: 20 });
+    const second = await planAndStart({ minutes: 20, focus: 'PULL' });
     expect(second.programId).toBe(first.programId);
     expect(second.workoutId).not.toBe(first.workoutId);
 
@@ -235,17 +376,126 @@ describe('POST /api/coach/today on the demo provider (issue #539)', () => {
     expect(workouts.map((w) => w.id)).toEqual([first.workoutId, second.workoutId]);
     expect(workouts.map((w) => w.order)).toEqual([1, 2]);
     expect(await db.program.count({ where: { userId: owner.id } })).toBe(1);
-    // The other user's program of the same name is not the one written to.
+    // The other user's generated program is not the one written to.
     expect(first.programId).not.toBe(strangerProgram.id);
     expect(await db.workout.count({ where: { programId: strangerProgram.id } })).toBe(0);
+  });
+
+  it("never writes to a user's own program that is named like the generated one", async () => {
+    const { owner } = await seed();
+    // The lifter's own program, active, under the same name: an ordinary
+    // program (kind STANDARD), not the generated one.
+    const own = await db.program.create({
+      data: {
+        userId: owner.id,
+        name: GENERATED_SESSIONS_PROGRAM_NAME,
+        phase: 'Strength',
+        isActive: true,
+        workouts: { create: { name: 'My day', order: 1 } },
+      },
+    });
+    actAs(owner.id);
+    const started = await planAndStart({ minutes: 20 });
+    expect(started.programId).not.toBe(own.id);
+    expect(await db.workout.count({ where: { programId: own.id } })).toBe(1);
+    const generated = await db.program.findUniqueOrThrow({ where: { id: started.programId } });
+    expect(generated.kind).toBe('GENERATED_SESSIONS');
+    expect(generated.isActive).toBe(false);
+    expect((await db.program.findUniqueOrThrow({ where: { id: own.id } })).kind).toBe('STANDARD');
+  });
+
+  it('keeps using the generated program after the user renamed it', async () => {
+    const { owner } = await seed();
+    actAs(owner.id);
+    const first = await planAndStart({ minutes: 20 });
+    await db.program.update({ where: { id: first.programId }, data: { name: 'My AI days' } });
+    const second = await planAndStart({ minutes: 20 });
+    expect(second.programId).toBe(first.programId);
+    expect(await db.program.count({ where: { userId: owner.id } })).toBe(1);
+  });
+
+  it(`keeps the newest ${GENERATED_SESSIONS_KEEP} generated workouts and never a logged set`, async () => {
+    const { owner, bench } = await seed();
+    const program = await db.program.create({
+      data: {
+        userId: owner.id,
+        name: GENERATED_SESSIONS_PROGRAM_NAME,
+        phase: 'General',
+        kind: 'GENERATED_SESSIONS',
+      },
+    });
+    // Order 1: added by hand (no draft id). Order 2: trained and finished,
+    // with logged sets. Order 3: a session still in progress. Then enough
+    // never-started generated workouts to reach the cap exactly.
+    const handMade = await db.workout.create({
+      data: { programId: program.id, name: 'Hand made', order: 1 },
+    });
+    const trained = await db.workout.create({
+      data: { programId: program.id, name: 'Trained', order: 2, draftId: crypto.randomUUID() },
+    });
+    const trainedSession = await db.session.create({
+      data: {
+        userId: owner.id,
+        workoutId: trained.id,
+        programId: program.id,
+        finishedAt: new Date(),
+        sets: { create: { exerciseId: bench.id, setNumber: 1, weight: 60, reps: 8 } },
+      },
+    });
+    const open = await db.workout.create({
+      data: { programId: program.id, name: 'Open', order: 3, draftId: crypto.randomUUID() },
+    });
+    await db.session.create({
+      data: { userId: owner.id, workoutId: open.id, programId: program.id },
+    });
+    const unstarted: string[] = [];
+    for (let order = 4; order <= GENERATED_SESSIONS_KEEP + 2; order++) {
+      const w = await db.workout.create({
+        data: { programId: program.id, name: `Old ${order}`, order, draftId: crypto.randomUUID() },
+      });
+      unstarted.push(w.id);
+    }
+    // Generated workouts so far: orders 2 to KEEP + 2, so KEEP + 1 of them.
+    actAs(owner.id);
+    const started = await planAndStart({ minutes: 20 });
+    expect(started.programId).toBe(program.id);
+
+    const left = await db.workout.findMany({
+      where: { programId: program.id },
+      orderBy: { order: 'asc' },
+      select: { id: true },
+    });
+    const ids = left.map((w) => w.id);
+    // The two oldest generated ones (Trained, Open) fall outside the newest
+    // KEEP: the finished one goes, the one in progress stays.
+    expect(ids).not.toContain(trained.id);
+    expect(ids).toContain(open.id);
+    // Never a workout added by hand.
+    expect(ids).toContain(handMade.id);
+    expect(ids).toContain(started.workoutId);
+    for (const id of unstarted) expect(ids).toContain(id);
+    expect(ids).toHaveLength(GENERATED_SESSIONS_KEEP + 2);
+
+    // The finished session keeps its sets and its program.
+    const kept = await db.session.findUniqueOrThrow({
+      where: { id: trainedSession.id },
+      include: { sets: true },
+    });
+    expect(kept.workoutId).toBeNull();
+    expect(kept.programId).toBe(program.id);
+    expect(kept.sets).toHaveLength(1);
   });
 
   it('uses only exercises available at the chosen gym', async () => {
     const { owner, hotel } = await seed();
     actAs(owner.id);
-    const res = await planToday(req({ minutes: 90, gymId: hotel.id }));
+    const planned = await draft({ minutes: 90, gymId: hotel.id });
+    for (const exercise of planned.workout.exercises) expect(HOTEL_ALLOWED).toContain(exercise.name);
+    const res = await start(planned, hotel.id);
     expect(res.status).toBe(201);
     const body = await res.json();
+    const session = await db.session.findUniqueOrThrow({ where: { id: body.sessionId } });
+    expect(session.gymId).toBe(hotel.id);
     const rows = await db.programExercise.findMany({
       where: { workoutId: body.workoutId },
       include: { exercise: true },
@@ -266,6 +516,107 @@ describe('POST /api/coach/today on the demo provider (issue #539)', () => {
     expect(res.status).toBe(404);
     expect(await res.json()).toEqual({ error: 'Gym not found.' });
     expect(await writeCounts()).toEqual(before);
+  });
+
+  it("refuses to start a draft on another user's gym with 404 and writes nothing", async () => {
+    const { owner, strangerGym } = await seed();
+    actAs(owner.id);
+    const planned = await draft({ minutes: 45 });
+    const before = await writeCounts();
+    const res = await start(planned, strangerGym.id);
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ error: 'Gym not found.' });
+    expect(await writeCounts()).toEqual(before);
+  });
+
+  it('refuses to start a draft holding an exercise the gym cannot offer', async () => {
+    const { owner, hotel } = await seed();
+    actAs(owner.id);
+    // Planned without a gym, then sent with the hotel gym: the bench is
+    // checked again and refused.
+    const planned = await draft({ minutes: 45 });
+    const tampered = {
+      ...planned,
+      workout: {
+        ...planned.workout,
+        exercises: [{ ...planned.workout.exercises[0]!, name: 'Barbell bench press' }],
+      },
+    };
+    const before = await writeCounts();
+    const res = await start(tampered, hotel.id);
+    expect(res.status).toBe(422);
+    expect((await res.json()).code).toBe('not_in_gym');
+    expect(await writeCounts()).toEqual(before);
+  });
+
+  it('refuses an invalid Start body with 400 and writes nothing', async () => {
+    const { owner } = await seed();
+    actAs(owner.id);
+    const planned = await draft({ minutes: 45 });
+    const exercise = planned.workout.exercises[0]!;
+    const before = await writeCounts();
+    for (const body of [
+      {},
+      { workout: planned.workout },
+      { draftId: 'not-a-uuid', workout: planned.workout },
+      { draftId: planned.draftId },
+      { draftId: planned.draftId, workout: { ...planned.workout, exercises: [] } },
+      {
+        draftId: planned.draftId,
+        workout: { ...planned.workout, exercises: [{ ...exercise, targetSets: 0 }] },
+      },
+      {
+        draftId: planned.draftId,
+        workout: { ...planned.workout, exercises: Array.from({ length: 13 }, () => exercise) },
+      },
+    ]) {
+      expect((await startToday(startReq(body))).status, JSON.stringify(body).slice(0, 80)).toBe(400);
+    }
+    expect(await writeCounts()).toEqual(before);
+  });
+
+  it('refuses to start a cardio target on a strength exercise of the catalog', async () => {
+    const { owner } = await seed();
+    actAs(owner.id);
+    const before = await writeCounts();
+    const res = await startToday(
+      startReq({
+        draftId: crypto.randomUUID(),
+        workout: {
+          name: 'Tampered',
+          exercises: [
+            // A well-formed cardio row: only the catalog says it is strength.
+            modelExercise('Barbell bench press', {
+              equipmentType: 'BARBELL',
+              category: 'CARDIO',
+              targetSets: 1,
+              targetRepsMin: 1,
+              targetRepsMax: 1,
+              targetRIR: 0,
+              targetDurationMin: 20,
+            }),
+          ],
+        },
+      }),
+    );
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toContain('is not a cardio exercise in your catalog');
+    expect(await writeCounts()).toEqual(before);
+  });
+
+  it('rejects an unauthenticated Start with 401', async () => {
+    await seed();
+    mockUserId.mockResolvedValue(null);
+    expect((await startToday(startReq({}))).status).toBe(401);
+  });
+
+  it('rate-limits Start per user and minute', async () => {
+    const { owner } = await seed();
+    actAs(owner.id);
+    for (let i = 0; i < 20; i++) {
+      expect((await startToday(startReq({}))).status).toBe(400);
+    }
+    expect((await startToday(startReq({}))).status).toBe(429);
   });
 
   it('refuses an unknown gym with 404', async () => {
@@ -413,7 +764,7 @@ describe('POST /api/coach/today with a model answer (issue #539)', () => {
     useModelAnswer(modelAnswer([modelExercise('Dumbbell press')]));
 
     const res = await planToday(req({ minutes: 30, gymId: hotel.id, focus: 'PUSH' }));
-    expect(res.status).toBe(201);
+    expect(res.status).toBe(200);
     expect(providerCalls).toBe(1);
 
     const sent = JSON.parse(providerBodies[0]!) as {
@@ -469,7 +820,7 @@ describe('POST /api/coach/today with a model answer (issue #539)', () => {
     });
     actAs(owner.id);
     useModelAnswer(modelAnswer([modelExercise('Dumbbell press')]));
-    expect((await planToday(req({ minutes: 30 }))).status).toBe(201);
+    expect((await planToday(req({ minutes: 30 }))).status).toBe(200);
     const sent = JSON.parse(providerBodies[0]!) as { messages: Array<{ role: string; content: string }> };
     const user = sent.messages.find((m) => m.role === 'user')!;
     const context = JSON.parse(user.content.slice(user.content.indexOf('{')));
@@ -514,7 +865,7 @@ describe('POST /api/coach/today with a model answer (issue #539)', () => {
 
   // The bounded repair of program generation (issues #601, #605): values
   // slightly out of range are moved toward less load, saved, and reported.
-  it('repairs out-of-range values toward less load, saves the session and reports them', async () => {
+  it('repairs out-of-range values toward less load, reports them and saves them on Start', async () => {
     const { owner } = await seed();
     actAs(owner.id);
     useModelAnswer(
@@ -523,15 +874,20 @@ describe('POST /api/coach/today with a model answer (issue #539)', () => {
         modelExercise('Dumbbell curl', { targetRepsMin: 15, targetRepsMax: 10 }),
       ]),
     );
-    const res = await planToday(req({ minutes: 45 }));
-    expect(res.status).toBe(201);
-    const body = await res.json();
-    expect(body.adjustments).toEqual([
+    const before = await writeCounts();
+    const planned = await draft({ minutes: 45 });
+    expect(planned.adjustments).toEqual([
       { exerciseIndex: 0, field: 'targetSets', received: 25, used: 20 },
       { exerciseIndex: 0, field: 'restSec', received: 0, used: 15 },
       { exerciseIndex: 1, field: 'targetRepsMin', received: 15, used: 10 },
       { exerciseIndex: 1, field: 'targetRepsMax', received: 10, used: 15 },
     ]);
+    // The draft holds the repaired values; nothing is saved before Start.
+    expect(planned.workout.exercises[0]).toMatchObject({ targetSets: 20, restSec: 15 });
+    expect(await writeCounts()).toEqual(before);
+    const res = await start(planned);
+    expect(res.status).toBe(201);
+    const body = await res.json();
     const rows = await db.programExercise.findMany({
       where: { workoutId: body.workoutId },
       orderBy: { order: 'asc' },
@@ -617,9 +973,7 @@ describe('POST /api/coach/today with a model answer (issue #539)', () => {
         { userId: stranger.id, programId: strangerProgram.id, isActive: true, dayOfWeek: 3 },
       ),
     );
-    const res = await planToday(req({ minutes: 45 }));
-    expect(res.status).toBe(201);
-    const body = await res.json();
+    const body = await planAndStart({ minutes: 45 });
     expect(body.programId).not.toBe(strangerProgram.id);
 
     const program = await db.program.findUniqueOrThrow({ where: { id: body.programId } });
@@ -645,10 +999,9 @@ describe('POST /api/coach/today with a model answer (issue #539)', () => {
     actAs(owner.id);
     const exercisesBefore = await db.exercise.count();
     useModelAnswer(modelAnswer([modelExercise('DUMBBELL press')]));
-    const res = await planToday(req({ minutes: 45, gymId: hotel.id }));
-    expect(res.status).toBe(201);
+    const started = await planAndStart({ minutes: 45, gymId: hotel.id });
     const rows = await db.programExercise.findMany({
-      where: { workoutId: (await res.json()).workoutId },
+      where: { workoutId: started.workoutId },
     });
     expect(rows.map((row) => row.exerciseId)).toEqual([dbPress.id]);
     expect(await db.exercise.count()).toBe(exercisesBefore);

@@ -28,7 +28,7 @@ export const session = {
   planToday: {
     title: 'Pianifica la mia sessione di oggi',
     description:
-      'Il coach compone una sessione in base ai muscoli recuperati, al tempo che hai e all’attrezzatura della palestra selezionata. Viene salvata nel tuo programma «Generated sessions».',
+      'Il coach prepara una sessione in base ai muscoli recuperati, al tempo che hai e all’attrezzatura della palestra selezionata. Controllala e poi iniziala: viene salvata nel tuo programma di sessioni generate.',
     minutes: 'Tempo disponibile',
     minutesOption: '{minutes} min',
     focus: 'Focus',
@@ -40,12 +40,24 @@ export const session = {
       PUSH: 'Spinta',
       PULL: 'Trazione',
     },
-    action: 'Pianifica e inizia',
+    action: 'Pianifica la mia sessione',
     planning: 'Pianificazione della sessione...',
     error: 'Impossibile pianificare la sessione. Riprova.',
     noAvailableExercise:
       'Nessun esercizio del tuo catalogo è disponibile in questa palestra. Scegli un’altra palestra o controlla la sua attrezzatura nelle impostazioni.',
     rateLimited: 'Troppe richieste. Attendi un momento.',
+    previewDescription: 'Nulla viene salvato finché non inizi questa sessione.',
+    start: 'Inizia questa sessione',
+    regenerate: 'Rigenera',
+    exerciseSets: '{sets} x {min}-{max} rip.',
+    exerciseCardio: '{minutes} min',
+    adjustedTitle:
+      '{count, plural, one {# valore corretto} other {# valori corretti}} per rientrare negli intervalli consentiti',
+    adjustedDescription:
+      'L’IA ha restituito valori che GymCoach non accetta. Ognuno è stato portato al valore consentito più vicino, mai verso una prescrizione più pesante.',
+    adjustedItem: '{exercise} - {field}: {received} → {used}',
+    notInGym:
+      'Un esercizio di questa sessione non è più disponibile in questa palestra. Rigenera la sessione.',
   },
   trainingGym: 'Palestra per questa sessione',
   trainingGymDescription:

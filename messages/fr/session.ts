@@ -28,7 +28,7 @@ export const session = {
   planToday: {
     title: 'Planifier ma séance du jour',
     description:
-      'Le coach compose une séance à partir des muscles récupérés, du temps dont vous disposez et du matériel de la salle sélectionnée. Elle est enregistrée dans votre programme « Generated sessions ».',
+      'Le coach prépare une séance à partir des muscles récupérés, du temps dont vous disposez et du matériel de la salle sélectionnée. Vérifiez-la, puis démarrez-la : elle est enregistrée dans votre programme de séances générées.',
     minutes: 'Temps disponible',
     minutesOption: '{minutes} min',
     focus: 'Zone ciblée',
@@ -40,12 +40,24 @@ export const session = {
       PUSH: 'Poussée',
       PULL: 'Tirage',
     },
-    action: 'Planifier et démarrer',
+    action: 'Planifier ma séance',
     planning: 'Préparation de votre séance...',
     error: 'Impossible de planifier une séance. Veuillez réessayer.',
     noAvailableExercise:
       'Aucun exercice de votre catalogue n’est disponible dans cette salle. Choisissez une autre salle ou vérifiez son matériel dans les réglages.',
     rateLimited: 'Trop de demandes. Veuillez patienter un instant.',
+    previewDescription: 'Rien n’est enregistré avant que vous ne démarriez cette séance.',
+    start: 'Démarrer cette séance',
+    regenerate: 'Régénérer',
+    exerciseSets: '{sets} x {min}-{max} reps',
+    exerciseCardio: '{minutes} min',
+    adjustedTitle:
+      '{count, plural, one {# valeur ajustée} other {# valeurs ajustées}} pour respecter les plages autorisées',
+    adjustedDescription:
+      'L’IA a renvoyé des valeurs que GymCoach n’accepte pas. Chacune a été ramenée à la valeur autorisée la plus proche, jamais vers une prescription plus lourde.',
+    adjustedItem: '{exercise} - {field}: {received} → {used}',
+    notInGym:
+      'Un exercice de cette séance n’est plus disponible dans cette salle. Régénérez la séance.',
   },
   trainingGym: 'Salle pour cette séance',
   trainingGymDescription:

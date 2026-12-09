@@ -24,7 +24,7 @@ export const session = {
   planToday: {
     title: 'Plan today for me',
     description:
-      'The coach builds one session from the muscles that are recovered, the time you have and the equipment of the selected gym. It is saved in your "Generated sessions" program.',
+      'The coach drafts one session from the muscles that are recovered, the time you have and the equipment of the selected gym. Review it, then start it: it is saved in your generated sessions program.',
     minutes: 'Time available',
     minutesOption: '{minutes} min',
     focus: 'Focus',
@@ -36,12 +36,24 @@ export const session = {
       PUSH: 'Push',
       PULL: 'Pull',
     },
-    action: 'Plan and start',
+    action: 'Plan my session',
     planning: 'Planning your session...',
     error: 'Could not plan a session. Please try again.',
     noAvailableExercise:
       'No exercise of your catalog is available at this gym. Choose another gym or review its equipment in the settings.',
     rateLimited: 'Too many requests. Please wait a moment.',
+    previewDescription: 'Nothing is saved until you start this session.',
+    start: 'Start this session',
+    regenerate: 'Regenerate',
+    exerciseSets: '{sets} x {min}-{max} reps',
+    exerciseCardio: '{minutes} min',
+    adjustedTitle:
+      '{count, plural, one {# value adjusted} other {# values adjusted}} to fit the allowed ranges',
+    adjustedDescription:
+      'The AI returned values GymCoach does not accept. Each one was moved to the nearest allowed value, never to a heavier prescription.',
+    adjustedItem: '{exercise} - {field}: {received} → {used}',
+    notInGym:
+      'An exercise of this session is no longer available at this gym. Regenerate the session.',
   },
   trainingGym: 'Gym for this session',
   trainingGymDescription:

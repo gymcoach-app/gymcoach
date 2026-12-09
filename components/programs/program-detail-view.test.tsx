@@ -26,6 +26,7 @@ function program(name: string): ProgramFull {
     endDate: null,
     createdAt: now,
     updatedAt: now,
+    kind: 'STANDARD',
     workouts: [],
   };
 }

@@ -8,6 +8,7 @@ import { formatEffort } from '@/lib/effort';
 import { cardioDistanceUnit } from '@/lib/cardio';
 import { getExerciseDisplayName } from '@/i18n/exercise-names';
 import { getTrainingDisplayName } from '@/i18n/training-names';
+import { programDisplayName } from '@/lib/generated-sessions';
 import { PrintSheet, type PrintSheetLabels } from '@/components/programs/print-sheet';
 import { PrintSheetToolbar } from '@/components/programs/print-sheet-toolbar';
 
@@ -82,7 +83,9 @@ export default async function ProgramPrintPage(props: Props) {
     cardio: t('cardio'),
     empty: t('empty'),
   };
-  const programName = getTrainingDisplayName(program.name, locale);
+  const programName = programDisplayName(program, common('generatedSessionsProgram'), (name) =>
+    getTrainingDisplayName(name, locale),
+  );
 
   return (
     <main className="mx-auto flex max-w-[210mm] flex-col gap-4 px-4 py-6 print:max-w-none print:gap-0 print:p-0">

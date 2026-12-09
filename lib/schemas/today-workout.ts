@@ -73,6 +73,19 @@ export const todayWorkoutSchema = z.object({
 
 export type TodayWorkout = z.infer<typeof todayWorkoutSchema>;
 
+// Request body of POST /api/coach/today/start (issue #611): the draft the
+// lifter saw, sent back to be saved and started. `draftId` is the id the draft
+// step issued, the idempotency key of this step. The workout is checked with
+// the same strict schema as the model's answer (and, by the route, against
+// the gym again), so the client cannot save what a draft could not hold.
+export const todayStartRequestSchema = z.object({
+  draftId: z.string().uuid(),
+  gymId: todayWorkoutRequestSchema.shape.gymId,
+  workout: todayWorkoutSchema,
+});
+
+export type TodayStartRequest = z.infer<typeof todayStartRequestSchema>;
+
 // A prescription value moved into range before validation.
 export interface TodayAdjustment {
   exerciseIndex: number;

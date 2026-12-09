@@ -2,13 +2,12 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { useLocale, useTranslations } from 'next-intl';
+import { useTranslations } from 'next-intl';
 import { Loader2, Sparkles, Trash2, Wand2 } from 'lucide-react';
 import { toast } from 'sonner';
 import type { GeneratedProgram } from '@/lib/schemas/program-generation';
 import {
   isGeneratedCardio,
-  type NormalizedExerciseField,
   type ProgramAdjustment,
 } from '@/lib/schemas/program-generation-normalize';
 import {
@@ -17,8 +16,6 @@ import {
   readCardioPrescription,
   type CardioPrescription,
 } from '@/lib/schemas/cardio-target';
-import { distanceUnitLabel } from '@/lib/cardio-target';
-import { speedUnitLabel } from '@/lib/cardio-machine';
 import { CardioPrescriptionFields } from '@/components/shared/cardio-prescription-fields';
 import { PROGRAM_GOAL_MAX_LENGTH, PROGRAM_GOAL_MIN_LENGTH } from '@/lib/schemas/program-goal';
 import { aiErrorMessage, type AiErrorFields } from '@/lib/ai-error-message';
@@ -37,6 +34,7 @@ import {
 } from '@/components/ui/select';
 import { muscleGroupMessageKeys } from '@/i18n/enum-keys';
 import { useEffortScale } from '@/components/shared/effort-scale-provider';
+import { useAdjustmentFieldLabels } from '@/components/programs/use-adjustment-field-labels';
 import { EffortInput } from '@/components/shared/effort-input';
 
 type Draft = GeneratedProgram;
@@ -52,7 +50,6 @@ export function ProgramGenerator() {
   const t = useTranslations('programs');
   const common = useTranslations('common');
   const exerciseT = useTranslations('exercises');
-  const locale = useLocale();
   const router = useRouter();
   // The effort target is shown and typed on the user's scale and kept in the
   // draft as the stored RIR (issue #390).
@@ -64,25 +61,7 @@ export function ProgramGenerator() {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [adjustments, setAdjustments] = useState<ShownAdjustment[]>([]);
 
-  const fieldLabel: Record<NormalizedExerciseField, string> = {
-    targetSets: t('exercise.sets'),
-    targetRepsMin: t('exercise.repsMin'),
-    targetRepsMax: t('exercise.repsMax'),
-    targetRIR: t('print.rir'),
-    restSec: t('exercise.rest'),
-    fatigueRate: t('exercise.fatigueRate'),
-    loadAdjustmentPct: t('exercise.loadAdjustment'),
-    // Cardio values (issue #558) are listed as the model wrote them, in
-    // kilometers and km/h, under the labels of the program editor.
-    targetDurationMin: t('exercise.cardioDuration'),
-    targetDistanceKm: t('exercise.cardioDistance', { unit: distanceUnitLabel('km', locale) }),
-    targetRpe: t('exercise.cardioRpe'),
-    targetHrMinBpm: t('exercise.cardioHrMin'),
-    targetHrMaxBpm: t('exercise.cardioHrMax'),
-    targetSpeedKmh: t('exercise.cardioSpeed', { unit: speedUnitLabel('km', locale) }),
-    targetInclinePct: t('exercise.cardioIncline'),
-    targetResistanceLevel: t('exercise.cardioResistance'),
-  };
+  const fieldLabel = useAdjustmentFieldLabels();
 
   async function generate() {
     setGenerating(true);

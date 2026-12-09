@@ -8,6 +8,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { ReadinessCheckin } from '@/components/session/readiness-checkin';
 import { WorkoutStartList } from '@/components/session/workout-start-list';
 import { getTrainingDisplayName } from '@/i18n/training-names';
+import { programDisplayName } from '@/lib/generated-sessions';
 
 const DAY_KEYS = [
   'monday',
@@ -59,7 +60,11 @@ export default async function NewSessionPage() {
           {activeProgram ? (
             <p className="text-sm text-muted-foreground">
               {t('activeProgram', {
-                name: getTrainingDisplayName(activeProgram.name, locale),
+                name: programDisplayName(
+                  activeProgram,
+                  common('generatedSessionsProgram'),
+                  (name) => getTrainingDisplayName(name, locale),
+                ),
               })}
             </p>
           ) : null}

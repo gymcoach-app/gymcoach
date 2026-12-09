@@ -1,10 +1,11 @@
 import { test, expect } from '@playwright/test';
 
-// Plan today for me (issue #539): from the session start page, a lifter in a
-// gym with dumbbells and no barbell asks for a session, lands in the normal
-// session runner, and finds the workout saved in a "Generated sessions"
-// program with nothing the gym cannot offer. The E2E server runs
-// LLM_PROVIDER=demo, whose draft is built from the context the route sends.
+// Plan today for me (issues #539, #611): from the session start page, a lifter
+// in a gym with dumbbells and no barbell asks for a session, sees the draft
+// (nothing saved yet), starts it, lands in the normal session runner, and
+// finds the workout saved in the generated sessions program with nothing the
+// gym cannot offer. The E2E server runs LLM_PROVIDER=demo, whose draft is
+// built from the context the route sends.
 
 test('plan today: generate a session for the selected gym and start it', async ({ page }) => {
   const registerRes = await page.request.post('/api/auth/register', {
@@ -30,25 +31,45 @@ test('plan today: generate a session for the selected gym and start it', async (
   const planned = page.waitForResponse(
     (res) => res.url().endsWith('/api/coach/today') && res.request().method() === 'POST',
   );
-  await page.getByRole('button', { name: 'Plan and start' }).click();
+  await page.getByRole('button', { name: 'Plan my session' }).click();
   const planRes = await planned;
-  expect(planRes.status()).toBe(201);
-  const plan = (await planRes.json()) as { workoutId: string; programId: string };
+  expect(planRes.status()).toBe(200);
+  const draft = (await planRes.json()) as { draftId: string; workout: { name: string } };
+
+  // The draft is shown first, and nothing is saved before Start.
+  await expect(page.getByRole('heading', { name: draft.workout.name })).toBeVisible();
+  await expect(page.getByText('Nothing is saved until you start this session.')).toBeVisible();
+  expect(await (await page.request.get('/api/programs')).json()).toHaveLength(0);
+
+  const started = page.waitForResponse(
+    (res) => res.url().endsWith('/api/coach/today/start') && res.request().method() === 'POST',
+  );
+  await page.getByRole('button', { name: 'Start this session' }).click();
+  const startRes = await started;
+  expect(startRes.status()).toBe(201);
+  const plan = (await startRes.json()) as {
+    sessionId: string;
+    workoutId: string;
+    programId: string;
+  };
 
   // It starts like any workout: the session runner opens on its first exercise.
-  await page.waitForURL((url) => /^\/session\/(?!new$)[^/]+$/.test(url.pathname));
+  await page.waitForURL((url) => url.pathname === `/session/${plan.sessionId}`);
   await expect(page.getByText(/Exercise 1\/\d+ · /)).toBeVisible();
 
-  // Saved as an ordinary, inactive program holding the one workout.
+  // Saved in the marked, inactive generated sessions program, holding the one
+  // workout.
   const programs = (await (await page.request.get('/api/programs')).json()) as Array<{
     id: string;
     name: string;
+    kind: string;
     isActive: boolean;
   }>;
   expect(programs).toHaveLength(1);
   expect(programs[0]).toMatchObject({
     id: plan.programId,
     name: 'Generated sessions',
+    kind: 'GENERATED_SESSIONS',
     isActive: false,
   });
   const program = (await (await page.request.get(`/api/programs/${plan.programId}`)).json()) as {

@@ -17,6 +17,7 @@ const mockUserId = vi.mocked(getCurrentUserId);
 
 import { POST as buildProgram } from '@/app/api/programs/build/route';
 import { POST as planToday } from '@/app/api/coach/today/route';
+import { POST as startToday } from '@/app/api/coach/today/start/route';
 import { POST as applyAdjustments } from '@/app/api/coach/[id]/apply/route';
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
@@ -70,6 +71,20 @@ function jsonReq(body: unknown): Request {
 }
 
 const idParams = (id: string) => ({ params: Promise.resolve({ id }) });
+
+// "Plan today" drafts, then saves on Start (issue #611): the draft is sent
+// back as the card sends it, and the saved session is returned with the
+// draft's adjustments.
+async function planAndStart(body: { minutes: number }) {
+  const planned = await planToday(jsonReq(body));
+  if (planned.status !== 200) return { status: planned.status, programId: '', adjustments: [] };
+  const draft = (await planned.json()) as { draftId: string; workout: unknown; adjustments: unknown[] };
+  const started = await startToday(
+    jsonReq({ draftId: draft.draftId, gymId: null, workout: draft.workout }),
+  );
+  const out = (await started.json()) as { programId: string };
+  return { status: started.status, programId: out.programId, adjustments: draft.adjustments };
+}
 
 const CARDIO_COLUMNS = {
   targetDurationSec: true,
@@ -364,7 +379,7 @@ describe('a generated program saves cardio in cardio terms', () => {
       // The model names it without the catalog's capital and calls it cardio.
       const sled = { ...sledAsCardio, name: 'sled push' };
       useModelAnswer(JSON.stringify({ name: 'Sleds - 20 min', exercises: [sled] }));
-      const refused = await planToday(jsonReq({ minutes: 20 }));
+      const refused = await planAndStart({ minutes: 20 });
       expect(refused.status).toBe(502);
       expect(await db.program.count({ where: { userId: user.id } })).toBe(0);
 
@@ -375,9 +390,8 @@ describe('a generated program saves cardio in cardio terms', () => {
           exercises: [{ ...sled, targetRepsMin: 8, targetRepsMax: 10, targetRIR: 2, restSec: 90 }],
         }),
       );
-      const res = await planToday(jsonReq({ minutes: 20 }));
-      expect(res.status).toBe(201);
-      const out = (await res.json()) as { programId: string; adjustments: unknown[] };
+      const out = await planAndStart({ minutes: 20 });
+      expect(out.status).toBe(201);
       expect(out.adjustments).toEqual([
         { exerciseIndex: 0, field: 'targetDurationMin', received: 1, used: null },
         { exerciseIndex: 0, field: 'targetRpe', received: 8, used: null },
@@ -486,9 +500,8 @@ describe('POST /api/coach/today with a cardio exercise', () => {
         ],
       }),
     );
-    const res = await planToday(jsonReq({ minutes: 30 }));
-    expect(res.status).toBe(201);
-    const out = (await res.json()) as { programId: string; adjustments: unknown[] };
+    const out = await planAndStart({ minutes: 30 });
+    expect(out.status).toBe(201);
     // Out of range is removed, never moved to a bound; and this path keeps
     // no heart rate target, even a valid one.
     expect(out.adjustments).toEqual([

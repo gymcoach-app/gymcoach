@@ -2,6 +2,8 @@ import { common as english } from '../en/common';
 import type { MessageShape } from '@/i18n/message-types';
 
 export const common = {
+  generatedSessionsProgram: 'Sessões geradas',
+  generatedSession: 'Sessão gerada',
   metadata: {
     description: 'Registro de treino de força e coach pessoal com IA.',
   },
