@@ -136,11 +136,19 @@ describe('McpPreviewConflict', () => {
 });
 
 describe('isPreviewWriteConflict', () => {
-  const known = (code: string) =>
-    new Prisma.PrismaClientKnownRequestError('failed', { code, clientVersion: 'test' });
+  const known = (code: string, meta?: Record<string, unknown>) =>
+    new Prisma.PrismaClientKnownRequestError('failed', { code, clientVersion: 'test', meta });
 
-  it('recognizes the serialization failure of a REPEATABLE READ write (P2034) only', () => {
+  it('recognizes the serialization failure of a REPEATABLE READ write (P2034, or P2010 from a raw query) only', () => {
     expect(isPreviewWriteConflict(known('P2034'))).toBe(true);
+    // The same failure of a raw query: P2010 with the driver adapter's kind.
+    const rawFailure = (kind: string, originalCode: string) =>
+      known('P2010', {
+        driverAdapterError: { name: 'DriverAdapterError', cause: { kind, originalCode } },
+      });
+    expect(isPreviewWriteConflict(rawFailure('TransactionWriteConflict', '40001'))).toBe(true);
+    expect(isPreviewWriteConflict(rawFailure('UniqueConstraintViolation', '23505'))).toBe(false);
+    expect(isPreviewWriteConflict(known('P2010'))).toBe(false);
     expect(isPreviewWriteConflict(known('P2002'))).toBe(false);
     expect(isPreviewWriteConflict(known('P2025'))).toBe(false);
     expect(isPreviewWriteConflict(new Error('P2034'))).toBe(false);

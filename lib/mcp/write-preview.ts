@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { ApiError } from '@/lib/api';
 import { db } from '@/lib/db';
 import { canonicalJson } from '@/lib/mcp/write-audit';
+import { isTransactionWriteConflict } from '@/lib/tx-conflict';
 import { Prisma } from '@/prisma/generated/client';
 
 // Preview before writing (issue #331, step 4). A write tool called with
@@ -262,9 +263,11 @@ export async function runMcpDryRun<T>(
 
 // The confirming call's REPEATABLE READ transaction could not update or
 // delete a row because another transaction changed it after the snapshot
-// (Postgres 40001, or a deadlock, 40P01): Prisma reports both as P2034.
+// (Postgres 40001, or a deadlock, 40P01). Prisma reports it as P2034 from a
+// model query and as P2010 from a raw one, such as the gym-row rewrite of an
+// equipment creation (lib/gym-equipment.ts); lib/tx-conflict.ts reads both.
 export function isPreviewWriteConflict(err: unknown): boolean {
-  return err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2034';
+  return err instanceof Prisma.PrismaClientKnownRequestError && isTransactionWriteConflict(err);
 }
 
 // Inside the confirming call's transaction, before the write: refuses with a
@@ -445,12 +448,19 @@ export async function captureGymFreeWeights(
 // linked before or after. Also the equipment type of each of those exercises:
 // the write reads it to decide whether a config gets the item's weight options
 // or has them cleared, so a catalog edit in between changes what it writes.
+//
+// The after image (a dry run, once the write ran) must read the same set of
+// exercises as the before image, or a row only the before image holds shows
+// as deleted. A relink drops links, so the item's links after the write no
+// longer name every exercise linked before: `written` carries the ids the
+// write saw linked before it ran (previousExerciseIds) and the id of the item
+// it saved, which may be new.
 export async function captureGymEquipmentUpsert(
   tx: Prisma.TransactionClient,
   userId: string,
   gymId: string,
   target: { equipmentId?: string; name: string; exerciseIds?: readonly string[] },
-  savedEquipmentId?: string,
+  written?: { equipmentId: string; previousExerciseIds?: readonly string[] },
   snapshot: PreviewSnapshot = {},
 ): Promise<PreviewSnapshot> {
   addPreviewRows(snapshot, 'gymEquipment', []);
@@ -464,7 +474,7 @@ export async function captureGymEquipmentUpsert(
       ? { id: target.equipmentId }
       : { name: { equals: target.name, mode: 'insensitive' } },
   ];
-  if (savedEquipmentId) match.push({ id: savedEquipmentId });
+  if (written) match.push({ id: written.equipmentId });
   const items = await tx.gymEquipment.findMany({
     where: { gymId: gym.id, OR: match },
     orderBy: { id: 'asc' },
@@ -487,7 +497,11 @@ export async function captureGymEquipmentUpsert(
       })
     : [];
   const exerciseIds = [
-    ...new Set([...links.map((link) => link.exerciseId), ...(target.exerciseIds ?? [])]),
+    ...new Set([
+      ...links.map((link) => link.exerciseId),
+      ...(target.exerciseIds ?? []),
+      ...(written?.previousExerciseIds ?? []),
+    ]),
   ];
   const configs = exerciseIds.length
     ? await tx.gymExerciseConfig.findMany({

@@ -526,6 +526,111 @@ describe('MCP write preview (dryRun)', () => {
     expect(confirmed.isError, textOf(confirmed)).toBeFalsy();
   });
 
+  it('previews a relink and type change of an existing item as exactly what the write saves', async () => {
+    const { user, gym, equipment, cableRow } = await seed('mcp-preview-relink@test.dev');
+    const client = await connect(user.id, 'token-preview-relink', GRANTABLE);
+    // The item is linked to cableRow, whose config the gym already holds; the
+    // call relinks it to a machine exercise only, and changes its type.
+    const cableConfig = await db.gymExerciseConfig.create({
+      data: { gymId: gym.id, exerciseId: cableRow.id, isAvailable: true, weightOptions: [10, 20] },
+    });
+    const legPress = await db.exercise.create({
+      data: {
+        userId: user.id,
+        name: 'Preview machine press',
+        muscleGroup: 'QUADS',
+        category: 'COMPOUND',
+        equipmentType: 'MACHINE',
+      },
+    });
+    const args = {
+      gymId: gym.id,
+      equipmentId: equipment.id,
+      name: 'Preview cable stack',
+      equipmentType: 'MACHINE',
+      exerciseIds: [legPress.id],
+    };
+
+    const before = await userState(user.id);
+    const response = await dryRun(client, 'upsert_gym_equipment', args);
+    expect(response.isError, textOf(response)).toBeFalsy();
+    const preview = response.structuredContent as unknown as PreviewResult;
+    expect(await userState(user.id)).toBe(before);
+
+    // The dropped exercise and its config stay: only the link goes.
+    expect(preview.changes.map((change) => [change.entity, change.action, change.id])).toEqual([
+      ['gymEquipment', 'update', equipment.id],
+      ['gymEquipmentExercise', 'create', `${equipment.id}|${legPress.id}`],
+      ['gymEquipmentExercise', 'delete', `${equipment.id}|${cableRow.id}`],
+      ['gymExerciseConfig', 'create', expect.stringMatching(/^new:gymExerciseConfig:1$/)],
+    ]);
+    expect(preview.changes[0]).toMatchObject({
+      action: 'update',
+      fields: { equipmentType: { before: 'CABLE', after: 'MACHINE' } },
+    });
+    expect(preview.changes[3]).toMatchObject({
+      values: {
+        gymId: gym.id,
+        exerciseId: legPress.id,
+        isAvailable: true,
+        weightOptions: [10, 20, 30],
+      },
+    });
+
+    const confirmed = await client.callTool({
+      name: 'upsert_gym_equipment',
+      arguments: { ...args, confirmed: true, previewToken: preview.previewToken },
+    });
+    expect(confirmed.isError, textOf(confirmed)).toBeFalsy();
+    expect(await db.exercise.findUnique({ where: { id: cableRow.id } })).toEqual(cableRow);
+    expect(await db.gymExerciseConfig.findUnique({ where: { id: cableConfig.id } })).toEqual(
+      cableConfig,
+    );
+    expect(
+      await db.gymEquipmentExercise.findMany({
+        where: { equipmentId: equipment.id },
+        select: { exerciseId: true },
+      }),
+    ).toEqual([{ exerciseId: legPress.id }]);
+    expect(
+      await db.gymExerciseConfig.findUniqueOrThrow({
+        where: { gymId_exerciseId: { gymId: gym.id, exerciseId: legPress.id } },
+      }),
+    ).toMatchObject({ isAvailable: true, weightOptions: [10, 20, 30] });
+    expect(await db.gymEquipment.findUniqueOrThrow({ where: { id: equipment.id } })).toMatchObject({
+      equipmentType: 'MACHINE',
+    });
+  });
+
+  it('reports a failing write from a dry run as the error it would be, leaving no row and no audit row', async () => {
+    const { user, workout } = await seed('mcp-preview-failing@test.dev');
+    const client = await connect(user.id, 'token-preview-failing', GRANTABLE);
+    const failing: Array<[Record<string, unknown>, string]> = [
+      // Back Squat is already in the workout.
+      [{ workoutId: workout.id, exercise: squat }, 'already in this workout'],
+      // A new exercise is created first, then refused for the cardio target:
+      // the created exercise must not survive either.
+      [
+        {
+          workoutId: workout.id,
+          exercise: { ...squat, name: 'Preview front squat', targetDurationMin: 10 },
+        },
+        'is not a cardio exercise in your catalog',
+      ],
+    ];
+    for (const [args, message] of failing) {
+      const before = await userState(user.id);
+      const response = await dryRun(client, 'add_program_exercise', args);
+      expect(response.isError, message).toBe(true);
+      expect(textOf(response), message).toContain(message);
+      expect(await userState(user.id), message).toBe(before);
+    }
+    expect(await db.mcpWriteAudit.count({ where: { userId: user.id } })).toBe(0);
+    expect(
+      await db.exercise.count({ where: { userId: user.id, name: 'Preview front squat' } }),
+    ).toBe(0);
+  });
+
   it('refuses add_workout without programId when the active program changed since the preview', async () => {
     const { user, programId } = await seed('mcp-preview-stale-active-program@test.dev');
     await db.program.update({ where: { id: programId }, data: { isActive: true } });

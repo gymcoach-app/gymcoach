@@ -2,6 +2,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '@/lib/db';
+import { MAX_GYM_EQUIPMENT_PER_GYM, upsertOwnedGymEquipment } from '@/lib/gym-equipment';
 import { createGymCoachMcpServer } from '@/lib/mcp/server';
 import { resetMcpWriteAuditThrottles } from '@/lib/mcp/write-audit';
 import { buildProgramFromGenerated } from '@/lib/program-generation';
@@ -42,7 +43,7 @@ afterEach(async () => {
 
 async function connect(userId: string, tokenId: string) {
   const server = createGymCoachMcpServer({
-    principal: { tokenId, userId, scopes: ['programs:write'] },
+    principal: { tokenId, userId, scopes: ['programs:write', 'equipment:write'] },
     baseUrl: 'https://gymcoach.example',
   });
   const client = new Client({ name: 'write-preview-race-test', version: '1.0.0' });
@@ -147,5 +148,49 @@ describe('MCP write preview: change committed between the token check and the wr
     expect(await db.programExercise.findUniqueOrThrow({ where: { id: row.id } })).toMatchObject({
       targetSets: 5,
     });
+  });
+
+  it('refuses an equipment creation when another one committed after its snapshot, so the per-gym cap holds', async () => {
+    const { user } = await seed('mcp-preview-race-cap@test.dev');
+    const gym = await db.gym.create({ data: { userId: user.id, name: 'Race gym' } });
+    // One slot left under the cap.
+    await db.gymEquipment.createMany({
+      data: Array.from({ length: MAX_GYM_EQUIPMENT_PER_GYM - 1 }, (_, i) => ({
+        gymId: gym.id,
+        name: `Filler ${i}`,
+        equipmentType: 'OTHER' as const,
+        weightOptions: [],
+      })),
+    });
+    const client = await connect(user.id, 'token-preview-race-cap');
+    const args = { gymId: gym.id, name: 'Race leg press', equipmentType: 'MACHINE' };
+    const preview = await client.callTool({
+      name: 'upsert_gym_equipment',
+      arguments: { ...args, dryRun: true },
+    });
+    expect(preview.isError, textOf(preview)).toBeFalsy();
+    const { previewToken } = preview.structuredContent as { previewToken: string };
+
+    // The check passes on a snapshot with one free slot; the app then takes
+    // that slot, through the same write, on another connection.
+    afterCheck.run = async () => {
+      afterCheck.run = undefined;
+      await upsertOwnedGymEquipment(user.id, gym.id, {
+        name: 'Race cable stack',
+        equipmentType: 'CABLE',
+      });
+    };
+    const confirmed = await client.callTool({
+      name: 'upsert_gym_equipment',
+      arguments: { ...args, confirmed: true, previewToken },
+    });
+    expect(confirmed.isError).toBe(true);
+    expect(textOf(confirmed)).toContain('Preview conflict');
+    expect(await db.gymEquipment.count({ where: { gymId: gym.id } })).toBe(
+      MAX_GYM_EQUIPMENT_PER_GYM,
+    );
+    expect(await db.gymEquipment.count({ where: { gymId: gym.id, name: 'Race leg press' } })).toBe(
+      0,
+    );
   });
 });

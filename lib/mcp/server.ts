@@ -653,7 +653,16 @@ export function createGymCoachMcpServer({ principal, baseUrl }: ServerOptions): 
           return { ...saved, previous };
         },
         capture: (tx, written) =>
-          captureGymEquipmentUpsert(tx, principal.userId, gymId, input, written?.equipment.id),
+          captureGymEquipmentUpsert(
+            tx,
+            principal.userId,
+            gymId,
+            input,
+            written && {
+              equipmentId: written.equipment.id,
+              previousExerciseIds: written.previous?.exerciseIds,
+            },
+          ),
         respond: (written) => result({ ok: true, ...written }),
       })),
     ),
