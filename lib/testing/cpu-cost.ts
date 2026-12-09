@@ -269,7 +269,7 @@ export function repeatedReferenceCost(
 //
 // Measured one after the other, two costs can each be right and their ratio
 // still wrong (issue #593: "three times the work" measured 5.5 times the
-// units on CI, and 1.5 times once in 65 runs with 12 busy loops on the
+// units on CI, and 1.5 times once in 75 runs with 12 busy loops on the
 // six-core laptop). A busy machine does not slow all code alike: at load 13
 // to 18, a call of the reference work (strings, small allocations) cost three
 // times its calm price and a loop of additions over an array a little over
