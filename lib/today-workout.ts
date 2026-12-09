@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { ApiError } from '@/lib/api';
 import { db } from '@/lib/db';
-import { buildGymInventory, isAvailableAtGym } from '@/lib/exercise-filters';
+import type { Prisma } from '@/lib/prisma-client';
+import { buildGymInventory, gymAvailability } from '@/lib/exercise-filters';
 import { getLlmProvider, LlmError } from '@/lib/llm';
 import { detailOfIssue } from '@/lib/llm/output-detail';
 import { computeMuscleRecovery, recoveryWindowStart } from '@/lib/muscle-recovery';
@@ -27,8 +28,10 @@ import {
 import {
   buildTodayContext,
   lastTopSets,
+  todayAvailability,
   todayUserMessage,
   type TodayContext,
+  type TodayExerciseRow,
 } from '@/lib/today-workout-context';
 
 // How far back the last loads are read.
@@ -111,10 +114,15 @@ async function loadTodayExercises(userId: string, gymId: string | null) {
   // With a gym, only what the app's own "what my gym has" rule keeps
   // (lib/exercise-filters.ts): linked to an item of the gym, loaded there,
   // free weights the gym holds, bodyweight, or a type a saved gym cannot rule
-  // out; never an exercise switched off for that gym.
+  // out; never an exercise switched off for that gym. Each one carries what
+  // the gym says of it (confirmed, bodyweight or unknown, issue #611), for
+  // the model and the demo draft to prefer the sure ones.
   const inventory = gym ? buildGymInventory(gym) : null;
-  const exercises = inventory
-    ? catalog.filter((exercise) => isAvailableAtGym(exercise, inventory))
+  const exercises: TodayExerciseRow[] = inventory
+    ? catalog.flatMap((exercise) => {
+        const availability = todayAvailability(gymAvailability(exercise, inventory));
+        return availability ? [{ ...exercise, availability }] : [];
+      })
     : catalog;
   return { gym, inventory, catalog, exercises };
 }
@@ -371,6 +379,7 @@ export async function startTodayWorkout(
     }
     if (!loaded) throw new ApiError(404, 'Gym not found.');
     const workout = checkStartedWorkout(request, loaded);
+    await requireStartBudget(tx, userId, new Date());
 
     const { programId, workoutId } = await addWorkoutToGeneratedSessions(
       tx,
@@ -384,6 +393,38 @@ export async function startTodayWorkout(
     });
     return { sessionId: session.id, programId, workoutId, replayed: false };
   });
+}
+
+// The most sessions the generated sessions program may start in 24 hours
+// (issue #611, review of #627). The draft id is a UUID the client sends back,
+// so a script could skip the draft step (and its AI cap of 20 a day) and
+// Start any valid workout; a workout with a session in progress is never
+// pruned, so those would pile up. A lifter starts at most one session per
+// draft, and drafts are capped at 20 a day: the same cap never stops one.
+export const TODAY_STARTS_PER_DAY = 20;
+
+// ApiError 429 when the user's generated sessions program already started
+// TODAY_STARTS_PER_DAY sessions in the last 24 hours. Counted in the
+// database, under the generated-sessions lock, so it holds across restarts
+// and concurrent Starts. Deleting those sessions frees the budget, but then
+// nothing keeps their workouts from being pruned, so the program stays
+// bounded either way. Only a first Start is counted against it: a replay
+// saves nothing.
+async function requireStartBudget(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  now: Date,
+): Promise<void> {
+  const started = await tx.session.count({
+    where: {
+      userId,
+      program: { kind: 'GENERATED_SESSIONS' },
+      startedAt: { gte: new Date(now.getTime() - 24 * MS_PER_HOUR) },
+    },
+  });
+  if (started >= TODAY_STARTS_PER_DAY) {
+    throw new ApiError(429, 'Too many generated sessions started today. Please try again later.');
+  }
 }
 
 // The workout a first Start saves, checked as the draft step checks the

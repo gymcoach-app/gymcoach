@@ -6,6 +6,7 @@ import {
   TODAY_MAX_LISTED_EXERCISES,
   buildTodayContext,
   lastTopSets,
+  todayAvailability,
   todayUserMessage,
   type TodayContextInput,
   type TodayExerciseRow,
@@ -159,6 +160,60 @@ describe('buildTodayContext', () => {
 
   it('is deterministic', () => {
     expect(buildTodayContext(input())).toEqual(buildTodayContext(input()));
+  });
+
+  // Issue #611: with a gym, each exercise says what the gym says of it, and
+  // within one muscle group the sure ones are listed first.
+  describe('availability at the gym', () => {
+    const gym = { name: 'Hotel gym', hasDumbbells: true, hasBarbell: false, equipment: [] };
+    const PEC_DECK: TodayExerciseRow = {
+      id: 'ex_pec',
+      name: 'A pec deck',
+      muscleGroup: 'CHEST',
+      category: 'ISOLATION',
+      equipmentType: 'MACHINE',
+      availability: 'unknown',
+    };
+    const PUSH_UP: TodayExerciseRow = {
+      id: 'ex_push',
+      name: 'Push-up',
+      muscleGroup: 'CHEST',
+      category: 'COMPOUND',
+      equipmentType: 'BODYWEIGHT',
+      availability: 'bodyweight',
+    };
+    const DB_PRESS: TodayExerciseRow = {
+      id: 'ex_db',
+      name: 'Dumbbell bench press',
+      muscleGroup: 'CHEST',
+      category: 'COMPOUND',
+      equipmentType: 'DUMBBELL',
+      availability: 'confirmed',
+    };
+
+    it('carries it and lists confirmed, then bodyweight, then unknown', () => {
+      const context = buildTodayContext(input({ gym, exercises: [PEC_DECK, PUSH_UP, DB_PRESS] }));
+      expect(context.availableExercises.map((e) => [e.name, e.availability])).toEqual([
+        ['Dumbbell bench press', 'confirmed'],
+        ['Push-up', 'bodyweight'],
+        ['A pec deck', 'unknown'],
+      ]);
+    });
+
+    it('sends none without a gym', () => {
+      const context = buildTodayContext(input({ exercises: [PEC_DECK, PUSH_UP, DB_PRESS] }));
+      for (const exercise of context.availableExercises) {
+        expect(exercise).not.toHaveProperty('availability');
+      }
+    });
+
+    it('maps the gym rule and never lists what the gym does not offer', () => {
+      expect(todayAvailability('available')).toBe('confirmed');
+      expect(todayAvailability('no-equipment')).toBe('bodyweight');
+      expect(todayAvailability('unknown')).toBe('unknown');
+      expect(todayAvailability('missing')).toBeNull();
+      expect(todayAvailability('excluded')).toBeNull();
+    });
   });
 });
 

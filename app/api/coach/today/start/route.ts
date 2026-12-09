@@ -18,7 +18,9 @@ import { startTodayWorkout, TodayWorkoutError } from '@/lib/today-workout';
 // answered before the gym is checked, so a retry still finds its session
 // after the gym was deleted or emptied.
 // No AI call is made, but each first Start writes a workout: limited per user
-// and minute so a script cannot fill the database.
+// and minute here, and to TODAY_STARTS_PER_DAY first Starts in 24 hours,
+// counted in the database (429), so a script that skips the draft step
+// cannot fill the database (lib/today-workout.ts, requireStartBudget).
 const START_PER_MINUTE = 20;
 
 export async function POST(req: Request) {

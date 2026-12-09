@@ -8,6 +8,7 @@ import type {
   MuscleGroup,
   TrainingGoal,
 } from '@/lib/prisma-client';
+import type { GymAvailability } from '@/lib/exercise-filters';
 import { type MuscleRecoveryMap, rankByRecovery } from '@/lib/muscle-recovery';
 import { TODAY_FOCUS_MUSCLES, type TodayFocus } from '@/lib/schemas/today-workout';
 
@@ -26,6 +27,48 @@ export interface TodayExerciseRow {
   muscleGroup: MuscleGroup;
   category: ExerciseCategory;
   equipmentType: EquipmentType;
+  // With a gym, what the gym says of the exercise (todayAvailability).
+  availability?: TodayExerciseAvailability;
+}
+
+// What the chosen gym says of an exercise it offers (issue #611), from the
+// app's own rule (gymAvailability, lib/exercise-filters.ts):
+// - confirmed: linked to an item of the gym, loaded there, or free weights
+//   the gym holds;
+// - bodyweight: needs nothing from the gym;
+// - unknown: a machine, cable, cardio or other exercise a saved gym cannot
+//   rule out (a gym saved from the settings lists no machines), so it may
+//   not be there.
+// The prompt and the demo draft prefer confirmed and bodyweight exercises.
+export type TodayExerciseAvailability = 'confirmed' | 'bodyweight' | 'unknown';
+
+// Null for an exercise the gym does not offer: it is never listed.
+export function todayAvailability(
+  availability: GymAvailability,
+): TodayExerciseAvailability | null {
+  switch (availability) {
+    case 'available':
+      return 'confirmed';
+    case 'no-equipment':
+      return 'bodyweight';
+    case 'unknown':
+      return 'unknown';
+    case 'excluded':
+    case 'missing':
+      return null;
+  }
+}
+
+// Listing order among exercises of one muscle group: the sure ones first, so
+// a capped list keeps them.
+const AVAILABILITY_RANK: Record<TodayExerciseAvailability, number> = {
+  confirmed: 0,
+  bodyweight: 1,
+  unknown: 2,
+};
+
+function availabilityRank(availability: TodayExerciseAvailability | undefined): number {
+  return availability === undefined ? 0 : AVAILABILITY_RANK[availability];
 }
 
 // A working strength set of the lookback window, any order.
@@ -99,6 +142,8 @@ export interface TodayContextExercise {
   muscleGroup: MuscleGroup;
   category: ExerciseCategory;
   equipmentType: EquipmentType;
+  // Only when a gym was chosen.
+  availability?: TodayExerciseAvailability;
   lastTopSet?: LastTopSet;
 }
 
@@ -112,8 +157,9 @@ export interface TodayContext {
 }
 
 // Orders the exercises (focus first, then the most recovered muscle group,
-// then by name) and caps the list. No ids leave the server: the model names
-// exercises, and the route matches the names back.
+// then, with a gym, the sure ones before the unknown, then by name) and caps
+// the list. No ids leave the server: the model names exercises, and the
+// route matches the names back.
 export function buildTodayContext(input: TodayContextInput): TodayContext {
   const rank = new Map(rankByRecovery(input.recovery).map((group, index) => [group, index]));
   const focusGroups = new Set<MuscleGroup>(input.focus ? TODAY_FOCUS_MUSCLES[input.focus] : []);
@@ -123,6 +169,7 @@ export function buildTodayContext(input: TodayContextInput): TodayContext {
     (a, b) =>
       inFocus(a.muscleGroup) - inFocus(b.muscleGroup) ||
       (rank.get(a.muscleGroup) ?? 0) - (rank.get(b.muscleGroup) ?? 0) ||
+      availabilityRank(a.availability) - availabilityRank(b.availability) ||
       a.name.localeCompare(b.name, 'en'),
   );
 
@@ -141,6 +188,7 @@ export function buildTodayContext(input: TodayContextInput): TodayContext {
         muscleGroup: exercise.muscleGroup,
         category: exercise.category,
         equipmentType: exercise.equipmentType,
+        ...(input.gym && exercise.availability ? { availability: exercise.availability } : {}),
         ...(last ? { lastTopSet: last } : {}),
       };
     }),
