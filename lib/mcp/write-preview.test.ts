@@ -4,11 +4,13 @@ import {
   addPreviewRows,
   computeMcpPreviewToken,
   diffPreviewSnapshots,
+  isPreviewWriteConflict,
   McpPreviewConflict,
   withPlaceholderIds,
   type PreviewSnapshot,
 } from './write-preview';
 import { classifyMcpWriteError } from './write-audit';
+import { Prisma } from '@/prisma/generated/client';
 
 describe('diffPreviewSnapshots', () => {
   it('lists created, updated (changed fields only) and deleted rows', () => {
@@ -130,5 +132,18 @@ describe('McpPreviewConflict', () => {
     const conflict = new McpPreviewConflict('activate_program');
     expect(classifyMcpWriteError(conflict)).toBe('conflict');
     expect(conflict.message).toMatch(/^Preview conflict: .*dryRun: true/);
+  });
+});
+
+describe('isPreviewWriteConflict', () => {
+  const known = (code: string) =>
+    new Prisma.PrismaClientKnownRequestError('failed', { code, clientVersion: 'test' });
+
+  it('recognizes the serialization failure of a REPEATABLE READ write (P2034) only', () => {
+    expect(isPreviewWriteConflict(known('P2034'))).toBe(true);
+    expect(isPreviewWriteConflict(known('P2002'))).toBe(false);
+    expect(isPreviewWriteConflict(known('P2025'))).toBe(false);
+    expect(isPreviewWriteConflict(new Error('P2034'))).toBe(false);
+    expect(isPreviewWriteConflict(undefined)).toBe(false);
   });
 });

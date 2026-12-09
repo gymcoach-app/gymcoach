@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { ApiError } from '@/lib/api';
 import { db } from '@/lib/db';
 import { canonicalJson } from '@/lib/mcp/write-audit';
-import type { Prisma } from '@/lib/prisma-client';
+import { Prisma } from '@/prisma/generated/client';
 
 // Preview before writing (issue #331, step 4). A write tool called with
 // dryRun: true runs its real write inside a transaction that is always rolled
@@ -16,7 +16,13 @@ import type { Prisma } from '@/lib/prisma-client';
 // may pass it back; the write then recomputes the before state in its own
 // transaction and is refused with a conflict, saving nothing, when the hash no
 // longer matches (the data changed since the preview, or the arguments are not
-// the ones that were previewed).
+// the ones that were previewed). That confirming transaction runs at
+// REPEATABLE READ, so the check and the write read one snapshot: a change
+// committed after the check to a row the write then updates or deletes fails
+// the write with a serialization error, reported as the same conflict, instead
+// of being overwritten. What REPEATABLE READ does not stop is write skew: a
+// row the write only reads (an exercise's equipment type) may change after the
+// check, and the write then applies to the state the trainee previewed.
 //
 // What a tool captures is the state its write can change, read through the
 // trainee's ownership (every capture filters by user), never the whole
@@ -254,6 +260,13 @@ export async function runMcpDryRun<T>(
   throw new Error('Server error.');
 }
 
+// The confirming call's REPEATABLE READ transaction could not update or
+// delete a row because another transaction changed it after the snapshot
+// (Postgres 40001, or a deadlock, 40P01): Prisma reports both as P2034.
+export function isPreviewWriteConflict(err: unknown): boolean {
+  return err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2034';
+}
+
 // Inside the confirming call's transaction, before the write: refuses with a
 // conflict when the state the write reads is not the previewed one.
 export async function assertPreviewStillValid<T>(
@@ -429,7 +442,9 @@ export async function captureGymFreeWeights(
 // What upsert_gym_equipment can change: the item it targets (by id, else by
 // case-insensitive name, as upsertOwnedGymEquipment resolves it) or creates,
 // that item's exercise links, and the gym's exercise configs of every exercise
-// linked before or after.
+// linked before or after. Also the equipment type of each of those exercises:
+// the write reads it to decide whether a config gets the item's weight options
+// or has them cleared, so a catalog edit in between changes what it writes.
 export async function captureGymEquipmentUpsert(
   tx: Prisma.TransactionClient,
   userId: string,
@@ -441,6 +456,7 @@ export async function captureGymEquipmentUpsert(
   addPreviewRows(snapshot, 'gymEquipment', []);
   addPreviewRows(snapshot, 'gymEquipmentExercise', []);
   addPreviewRows(snapshot, 'gymExerciseConfig', []);
+  addPreviewRows(snapshot, 'exercise', []);
   const gym = await tx.gym.findFirst({ where: { id: gymId, userId }, select: { id: true } });
   if (!gym) return snapshot;
   const match: Prisma.GymEquipmentWhereInput[] = [
@@ -480,6 +496,15 @@ export async function captureGymEquipmentUpsert(
         select: { id: true, gymId: true, exerciseId: true, isAvailable: true, weightOptions: true },
       })
     : [];
+  // The write itself never changes these rows, so they never show in the
+  // diff; they are in the before image only for the preview token.
+  const exercises = exerciseIds.length
+    ? await tx.exercise.findMany({
+        where: { userId, id: { in: exerciseIds } },
+        orderBy: { id: 'asc' },
+        select: { id: true, equipmentType: true },
+      })
+    : [];
   addPreviewRows(snapshot, 'gymEquipment', items);
   addPreviewRows(
     snapshot,
@@ -487,5 +512,6 @@ export async function captureGymEquipmentUpsert(
     links,
     (link) => `${link.equipmentId}|${link.exerciseId}`,
   );
-  return addPreviewRows(snapshot, 'gymExerciseConfig', configs);
+  addPreviewRows(snapshot, 'gymExerciseConfig', configs);
+  return addPreviewRows(snapshot, 'exercise', exercises);
 }

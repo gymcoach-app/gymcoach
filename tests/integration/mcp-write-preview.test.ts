@@ -206,6 +206,12 @@ async function userState(userId: string) {
   });
 }
 
+// A userState without its audit log, for a call expected to add audit rows
+// and change nothing else.
+function withoutAudit(state: string) {
+  return { ...(JSON.parse(state) as Record<string, unknown>), audit: null };
+}
+
 function dryRun(client: Client, tool: string, args: Record<string, unknown>) {
   return client.callTool({ name: tool, arguments: { ...args, dryRun: true } });
 }
@@ -446,10 +452,149 @@ describe('MCP write preview (dryRun)', () => {
     });
   });
 
-  it('refuses a write that sends neither confirmed nor dryRun, and saves nothing', async () => {
+  // Confirms `args` with `previewToken` and expects the conflict: nothing
+  // saved by the call, one ERROR conflict row for it.
+  async function expectStaleConfirmation(
+    client: Client,
+    userId: string,
+    tool: string,
+    args: Record<string, unknown>,
+    previewToken: string,
+  ) {
+    // Dry runs leave no row, so the call's own row is the only one.
+    expect(await db.mcpWriteAudit.count({ where: { userId } }), tool).toBe(0);
+    const stale = await client.callTool({
+      name: tool,
+      arguments: { ...args, confirmed: true, previewToken },
+    });
+    expect(stale.isError, tool).toBe(true);
+    expect(textOf(stale), tool).toContain('Preview conflict');
+    const rows = await db.mcpWriteAudit.findMany({ where: { userId } });
+    expect(rows, tool).toHaveLength(1);
+    expect(rows[0], tool).toMatchObject({ tool, outcome: 'ERROR', errorCode: 'conflict' });
+  }
+
+  async function previewToken(client: Client, tool: string, args: Record<string, unknown>) {
+    const response = await dryRun(client, tool, args);
+    expect(response.isError, `${tool}: ${textOf(response)}`).toBeFalsy();
+    return (response.structuredContent as unknown as PreviewResult).previewToken;
+  }
+
+  it('refuses upsert_gym_equipment when an item of the same name appeared since the preview', async () => {
+    const { user, gym, calls } = await seed('mcp-preview-stale-equipment-name@test.dev');
+    const client = await connect(user.id, 'token-preview-stale-equipment-name', GRANTABLE);
+    const args = Object.fromEntries(calls).upsert_gym_equipment!;
+    // No equipmentId: the target is resolved by name, and the preview creates it.
+    const token = await previewToken(client, 'upsert_gym_equipment', args);
+
+    // The trainee adds an item of that name (another case) in the app, which
+    // the confirmed call would now overwrite instead of creating one.
+    const added = await db.gymEquipment.create({
+      data: { gymId: gym.id, name: 'PREVIEW LEG PRESS', equipmentType: 'OTHER', weightOptions: [] },
+    });
+    const before = await userState(user.id);
+    await expectStaleConfirmation(client, user.id, 'upsert_gym_equipment', args, token);
+    expect(await db.gymEquipment.findUniqueOrThrow({ where: { id: added.id } })).toEqual(added);
+    expect(await db.gymEquipmentExercise.count({ where: { equipmentId: added.id } })).toBe(0);
+    // Only the conflict row was added.
+    expect(withoutAudit(await userState(user.id))).toEqual(withoutAudit(before));
+  });
+
+  it('refuses upsert_gym_equipment when a linked exercise changed equipment type since the preview', async () => {
+    const { user, gym, cableRow, calls } = await seed('mcp-preview-stale-equipment-type@test.dev');
+    const client = await connect(user.id, 'token-preview-stale-equipment-type', GRANTABLE);
+    const args = Object.fromEntries(calls).upsert_gym_equipment!;
+    const token = await previewToken(client, 'upsert_gym_equipment', args);
+
+    // The write copies the item's weights onto the config of a CABLE exercise,
+    // not onto an OTHER one: the change alters what it would save.
+    await db.exercise.update({ where: { id: cableRow.id }, data: { equipmentType: 'OTHER' } });
+    await expectStaleConfirmation(client, user.id, 'upsert_gym_equipment', args, token);
+    expect(
+      await db.gymEquipment.count({
+        where: { gymId: gym.id, name: { equals: 'Preview leg press', mode: 'insensitive' } },
+      }),
+    ).toBe(0);
+    expect(await db.gymExerciseConfig.count({ where: { gymId: gym.id } })).toBe(0);
+
+    // A fresh preview of the new state confirms.
+    const fresh = await previewToken(client, 'upsert_gym_equipment', args);
+    const confirmed = await client.callTool({
+      name: 'upsert_gym_equipment',
+      arguments: { ...args, confirmed: true, previewToken: fresh },
+    });
+    expect(confirmed.isError, textOf(confirmed)).toBeFalsy();
+  });
+
+  it('refuses add_workout without programId when the active program changed since the preview', async () => {
+    const { user, programId } = await seed('mcp-preview-stale-active-program@test.dev');
+    await db.program.update({ where: { id: programId }, data: { isActive: true } });
+    const client = await connect(user.id, 'token-preview-stale-active-program', GRANTABLE);
+    // No programId: the workout goes to the active program.
+    const args = { workout: { name: 'Extra day', exercises: [squat] } };
+    const token = await previewToken(client, 'add_workout', args);
+
+    const other = await db.program.create({
+      data: { userId: user.id, name: 'Other', phase: 'Base', isActive: false },
+    });
+    await db.$transaction([
+      db.program.update({ where: { id: programId }, data: { isActive: false } }),
+      db.program.update({ where: { id: other.id }, data: { isActive: true } }),
+    ]);
+    await expectStaleConfirmation(client, user.id, 'add_workout', args, token);
+    expect(await db.workout.count({ where: { programId: other.id } })).toBe(0);
+    expect(await db.workout.count({ where: { programId, name: 'Extra day' } })).toBe(0);
+  });
+
+  it('refuses update_gym_free_weights without gymId when the active gym changed since the preview', async () => {
+    const { user, gym } = await seed('mcp-preview-stale-active-gym@test.dev');
+    const client = await connect(user.id, 'token-preview-stale-active-gym', GRANTABLE);
+    // No gymId: the active gym's weights are replaced.
+    const args = { dumbbellWeights: [99] };
+    const token = await previewToken(client, 'update_gym_free_weights', args);
+
+    // Another gym with the very same weights becomes the active one.
+    const other = await db.gym.create({
+      data: { userId: user.id, name: 'Other gym', dumbbellWeights: [10, 20] },
+    });
+    await db.user.update({ where: { id: user.id }, data: { activeGymId: other.id } });
+    await expectStaleConfirmation(client, user.id, 'update_gym_free_weights', args, token);
+    for (const id of [gym.id, other.id]) {
+      expect(await db.gym.findUniqueOrThrow({ where: { id } })).toMatchObject({
+        dumbbellWeights: [10, 20],
+      });
+    }
+  });
+
+  it('refuses create_program when an exercise of a previewed name appeared since the preview', async () => {
+    const { user, calls } = await seed('mcp-preview-stale-catalog@test.dev');
+    const client = await connect(user.id, 'token-preview-stale-catalog', GRANTABLE);
+    const args = Object.fromEntries(calls).create_program!;
+    // The preview creates Hack Squat in the catalog.
+    const token = await previewToken(client, 'create_program', args);
+
+    // The trainee adds it in the app: the program would now reuse that row.
+    await db.exercise.create({
+      data: {
+        userId: user.id,
+        name: 'Hack Squat',
+        muscleGroup: 'QUADS',
+        category: 'COMPOUND',
+        equipmentType: 'MACHINE',
+      },
+    });
+    await expectStaleConfirmation(client, user.id, 'create_program', args, token);
+    expect(await db.program.count({ where: { userId: user.id, name: 'New program' } })).toBe(0);
+    expect(await db.exercise.count({ where: { userId: user.id, name: 'Hack Squat' } })).toBe(1);
+  });
+
+  it('refuses a write that sends neither confirmed nor dryRun, saves nothing, and audits and counts it as a write call', async () => {
     const { user, first } = await seed('mcp-preview-unconfirmed@test.dev');
-    const client = await connect(user.id, 'token-preview-unconfirmed', GRANTABLE);
+    const tokenId = 'token-preview-unconfirmed';
+    const client = await connect(user.id, tokenId, GRANTABLE);
     const before = await db.programExercise.findUniqueOrThrow({ where: { id: first.id } });
+    // Leave room for exactly the two unconfirmed calls below.
+    for (let i = 0; i < MCP_WRITE_RATE_LIMIT - 2; i++) consumeMcpWriteQuota(tokenId);
 
     for (const extra of [{}, { dryRun: false }]) {
       const response = await client.callTool({
@@ -460,14 +605,41 @@ describe('MCP write preview (dryRun)', () => {
       expect(textOf(response)).toContain('confirmed: true');
     }
     expect(await db.programExercise.findUniqueOrThrow({ where: { id: first.id } })).toEqual(before);
+
+    // Each unconfirmed call is an audited write call: one ERROR row each...
+    const rows = await db.mcpWriteAudit.findMany({
+      where: { userId: user.id },
+      orderBy: { id: 'asc' },
+    });
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      expect(row).toMatchObject({
+        tool: 'update_program_exercise',
+        tokenId,
+        outcome: 'ERROR',
+        errorCode: 'rejected',
+      });
+    }
+    // ...and one unit of the write budget each, so the confirmed call that
+    // follows is over the limit.
+    const confirmed = await client.callTool({
+      name: 'update_program_exercise',
+      arguments: { programExerciseId: first.id, targetSets: 5, confirmed: true },
+    });
+    expect(confirmed.isError).toBe(true);
+    expect(textOf(confirmed)).toContain('Too many write calls');
+    expect(await db.programExercise.findUniqueOrThrow({ where: { id: first.id } })).toEqual(before);
   });
 
-  it('needs the scope of the write for a dry run, and audits no dry run', async () => {
+  it('needs the scope of the write for a dry run, and audits a dry run refused for it', async () => {
     const { user, calls } = await seed('mcp-preview-scope@test.dev');
     const scopeOf = (tool: string) =>
       MCP_SCOPES.find((scope) => (GYMCOACH_MCP_SCOPE_TOOLS[scope] as string[]).includes(tool))!;
 
     const before = await userState(user.id);
+    const audited = () =>
+      db.mcpWriteAudit.findMany({ where: { userId: user.id }, orderBy: { id: 'asc' } });
+    expect(await audited()).toEqual([]);
     for (const [tool, args] of calls) {
       const scope = scopeOf(tool);
       const client = await connect(
@@ -486,8 +658,32 @@ describe('MCP write preview (dryRun)', () => {
       expect(denied.isError, tool).toBe(true);
       expect(textOf(denied), tool).toContain('scope');
     }
-    // Nothing changed, and the refused dry runs left no audit row.
-    expect(await userState(user.id)).toBe(before);
+
+    // Every refused dry run left one REFUSED missing_scope row, marked as a
+    // dry run, so a token probing the write tools shows in the audit log.
+    const rows = await audited();
+    expect(rows).toHaveLength(calls.length * 2);
+    for (const row of rows) {
+      expect(row, row.tool).toMatchObject({ outcome: 'REFUSED', errorCode: 'missing_scope' });
+      expect(row.scope, row.tool).toBe(scopeOf(row.tool));
+      expect(row.argsSummary, row.tool).toMatchObject({ dryRun: true });
+    }
+    for (const [tool] of calls) {
+      expect(
+        rows
+          .filter((row) => row.tool === tool)
+          .map((row) => row.tokenId)
+          .sort(),
+        tool,
+      ).toEqual([`token-preview-no-${scopeOf(tool)}`, 'token-preview-read-only'].sort());
+    }
+
+    // A repeated probe inside the refusal window adds no row (the same
+    // throttle as a refused write), and nothing else changed.
+    const [tool, args] = calls[0]!;
+    expect((await dryRun(readOnly, tool, args)).isError).toBe(true);
+    expect(await audited()).toHaveLength(calls.length * 2);
+    expect(withoutAudit(await userState(user.id))).toEqual(withoutAudit(before));
   });
 
   it("never previews another user's rows", async () => {

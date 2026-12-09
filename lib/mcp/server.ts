@@ -36,7 +36,7 @@ import {
   ExerciseCategory,
   MuscleGroup,
   SetAutoregulationMode,
-  type Prisma,
+  Prisma,
 } from '@/lib/prisma-client';
 import type { McpPrincipal } from '@/lib/mcp/auth';
 import {
@@ -53,6 +53,7 @@ import {
   listMcpWriteAudit,
   MCP_WRITE_AUDIT_LIST_DEFAULT_LIMIT,
   MCP_WRITE_AUDIT_LIST_MAX_LIMIT,
+  recordRefusedMcpDryRun,
   runAuditedMcpWrite,
 } from '@/lib/mcp/write-audit';
 import type { DbClient } from '@/lib/db-transaction';
@@ -76,6 +77,8 @@ import {
   captureProgramTree,
   captureWorkoutExercises,
   computeMcpPreviewToken,
+  isPreviewWriteConflict,
+  McpPreviewConflict,
   MCP_PREVIEW_NEW_ID_PREFIX,
   MCP_PREVIEW_TOKEN_PATTERN,
   runMcpDryRun,
@@ -273,6 +276,7 @@ function auditedWrite<T>(
   tool: McpWriteToolName,
   args: unknown,
   run: (tx: Prisma.TransactionClient) => Promise<T>,
+  isolationLevel?: Prisma.TransactionIsolationLevel,
 ): Promise<T> {
   return runAuditedMcpWrite({
     principal,
@@ -281,6 +285,7 @@ function auditedWrite<T>(
     args,
     authorize: () => requireWrite(principal, tool),
     run,
+    isolationLevel,
   });
 }
 
@@ -335,7 +340,9 @@ interface PreviewControlArgs {
 
 // A dry run checks the same scope as the write (a token without it cannot
 // probe), then spends the lighter dry-run budget, never the write budget. A
-// dry run is not audited, refusals included: see lib/mcp/write-audit.ts.
+// dry run is not audited, except when refused for a missing scope: see
+// lib/mcp/write-audit.ts. Like a write's, that refusal spends no budget: it
+// does no database work but the throttled audit row.
 function requireDryRun(principal: McpPrincipal, tool: McpPreviewToolName) {
   const scope = scopeForWriteTool(tool);
   if (!principal.scopes.includes(scope)) {
@@ -351,7 +358,13 @@ function requireDryRun(principal: McpPrincipal, tool: McpPreviewToolName) {
 // in a transaction that is rolled back and returns its diff. Otherwise the
 // call is an audited write that needs confirmed: true and, when a previewToken
 // is sent, first re-reads the previewed state in the same transaction and
-// refuses with a conflict if it changed.
+// refuses with a conflict if it changed. That transaction is REPEATABLE READ,
+// so a change committed after the re-read to a row the write changes ends in
+// the same conflict (lib/mcp/write-preview.ts).
+//
+// A call without confirmed: true (and without dryRun: true) passes the input
+// schema, so it is an audited write call like any other: it spends one unit of
+// the write budget and leaves an ERROR row (code rejected), and saves nothing.
 async function previewableWrite<Args extends PreviewControlArgs, T>(
   principal: McpPrincipal,
   tool: McpPreviewToolName,
@@ -366,7 +379,12 @@ async function previewableWrite<Args extends PreviewControlArgs, T>(
     computeMcpPreviewToken({ tool, userId: principal.userId, args: input, before });
 
   if (dryRun === true) {
-    requireDryRun(principal, tool);
+    try {
+      requireDryRun(principal, tool);
+    } catch (err) {
+      await recordRefusedMcpDryRun({ principal, tool, scope: scopeForWriteTool(tool), args }, err);
+      throw err;
+    }
     const preview = await runMcpDryRun(write, token);
     return result({
       dryRun: true,
@@ -380,17 +398,27 @@ async function previewableWrite<Args extends PreviewControlArgs, T>(
     });
   }
 
-  return auditedWrite(principal, tool, args, async (tx) => {
-    if (confirmed !== true) {
-      throw new Error(
-        `${tool} changes saved data: send confirmed: true once the trainee agreed to the change, or dryRun: true to preview it first.`,
-      );
-    }
-    if (previewToken !== undefined) {
+  return auditedWrite(
+    principal,
+    tool,
+    args,
+    async (tx) => {
+      if (confirmed !== true) {
+        throw new Error(
+          `${tool} changes saved data: send confirmed: true once the trainee agreed to the change, or dryRun: true to preview it first.`,
+        );
+      }
+      if (previewToken === undefined) return write.respond(await write.run(tx));
       await assertPreviewStillValid(tx, write, tool, previewToken, token);
-    }
-    return write.respond(await write.run(tx));
-  });
+      try {
+        return write.respond(await write.run(tx));
+      } catch (err) {
+        if (isPreviewWriteConflict(err)) throw new McpPreviewConflict(tool);
+        throw err;
+      }
+    },
+    previewToken === undefined ? undefined : Prisma.TransactionIsolationLevel.RepeatableRead,
+  );
 }
 
 function writeAccessNote(scopes: readonly McpScope[]): string {
