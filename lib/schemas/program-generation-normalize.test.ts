@@ -8,8 +8,9 @@ import {
 import {
   NORMALIZED_CARDIO_FIELDS,
   NORMALIZED_EXERCISE_FIELDS,
-  catalogByName,
+  catalogLookup,
   normalizeGeneratedProgram,
+  type CardioLimits,
   repairValue,
 } from './program-generation-normalize';
 import { generatedExerciseSchema, parseGeneratedProgram } from './program-generation';
@@ -344,11 +345,44 @@ describe('normalizeGeneratedProgram: cardio prescriptions', () => {
     });
   });
 
-  it('still bounds the sets and rest of cardio intervals, and reports it', () => {
+  // Issue #617: the app never shows the sets and rest of a cardio row, so a
+  // repair of them is made but not reported.
+  it('still bounds the sets and rest of cardio intervals, without a report', () => {
     const { exercise: ex, adjustments } = saved({ targetSets: 30, restSec: 0 });
     expect(ex.targetSets).toBe(20);
     expect(ex.restSec).toBe(15);
+    expect(adjustments).toEqual([]);
+  });
+
+  it('reports no strength repair of a cardio exercise whose duration was removed', () => {
+    const { exercise: ex, adjustments } = saved({
+      targetDurationMin: 0,
+      targetSets: 25,
+      targetRepsMin: 12,
+      targetRepsMax: 8,
+      targetRIR: 2,
+      restSec: 900,
+      fatigueRate: 3,
+    });
+    expect(ex).toMatchObject({
+      targetSets: 20,
+      targetRepsMin: 8,
+      targetRepsMax: 12,
+      restSec: 600,
+      fatigueRate: 2,
+      targetDurationMin: null,
+    });
+    // Only the cardio value that was removed is reported.
     expect(adjustments.map((a) => [a.field, a.received, a.used])).toEqual([
+      ['targetDurationMin', 0, null],
+    ]);
+  });
+
+  it('still reports the same repairs on a strength exercise', () => {
+    const r = parse({ targetSets: 30, restSec: 0 });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.adjustments.map((a) => [a.field, a.received, a.used])).toEqual([
       ['targetSets', 30, 20],
       ['restSec', 0, 15],
     ]);
@@ -633,7 +667,7 @@ describe('normalizeGeneratedProgram: cardio prescriptions', () => {
   // The user's catalog decides what is cardio, as it does when the workout is
   // saved: the model's label only counts for a name the catalog does not hold.
   describe('with the user catalog', () => {
-    const catalog = catalogByName([
+    const catalog = catalogLookup([
       { name: 'Deadlift', category: 'COMPOUND', equipmentType: 'BARBELL' },
       { name: 'Running', category: 'CARDIO', equipmentType: 'CARDIO' },
     ]);
@@ -734,11 +768,44 @@ describe('normalizeGeneratedProgram: cardio prescriptions', () => {
       });
     });
 
-    it('matches the catalog by exact name, like the save', () => {
-      // "deadlift" would be saved as a new exercise, so the model's label holds.
-      const r = parseWith({ ...mislabelled, name: 'deadlift', targetSets: 1 });
-      expect(r.ok).toBe(true);
-      if (r.ok) expect(r.program.workouts[1]!.exercises[1]!.targetDurationMin).toBe(10);
+    // Issue #617: matched without case or outer spaces, like "Plan today",
+    // and the draft takes the catalog's spelling, so the save reuses the very
+    // exercise that was classified.
+    it.each([['Deadlift '], ['deadlift'], ['  DEADLIFT']])(
+      'matches %j to the catalog exercise and takes its spelling',
+      (name) => {
+        const r = parseWith({
+          ...mislabelled,
+          name,
+          targetSets: 5,
+          targetRepsMin: 3,
+          targetRepsMax: 5,
+          targetRIR: 2,
+          restSec: 180,
+        });
+        expect(r.ok).toBe(true);
+        if (!r.ok) return;
+        const ex = r.program.workouts[1]!.exercises[1]!;
+        expect(ex).toMatchObject({ name: 'Deadlift', category: 'COMPOUND', targetRepsMin: 3 });
+        for (const field of NORMALIZED_CARDIO_FIELDS) expect(ex[field]).toBeUndefined();
+      },
+    );
+
+    it('refuses an untrimmed catalog strength name written in cardio terms', () => {
+      // Before #617 "Deadlift " missed the catalog and kept cardio
+      // placeholders, and the save of the reviewed draft then failed.
+      const r = parseWith({ ...mislabelled, name: 'Deadlift ', targetSets: 1 });
+      expect(r.ok).toBe(false);
+    });
+
+    it('prefers the exact name, then the first case-insensitive match', () => {
+      const twins = catalogLookup([
+        { name: 'Rower', category: 'CARDIO', equipmentType: 'CARDIO' },
+        { name: 'rower', category: 'COMPOUND', equipmentType: 'MACHINE' },
+      ]);
+      expect(twins('rower')).toMatchObject({ name: 'rower', category: 'COMPOUND' });
+      expect(twins('ROWER ')).toMatchObject({ name: 'Rower', category: 'CARDIO' });
+      expect(twins('Row')).toBeUndefined();
     });
   });
 
@@ -780,5 +847,108 @@ describe('normalizeGeneratedProgram: cardio prescriptions', () => {
         expect({ field, value, used, ok }).toEqual({ field, value, used, ok: true });
       }
     }
+  });
+});
+
+// Issue #617: a caller that saves without a review holds the cardio to the
+// rules its prompt states. A value outside them is removed and reported.
+describe('normalizeGeneratedProgram: cardio plausibility limits', () => {
+  const limits: CardioLimits = {
+    rpeMin: 3,
+    rpeMax: 6,
+    speedKmhMax: 30,
+    inclinePctMin: -5,
+    inclinePctMax: 15,
+    totalDurationMin: 30,
+  };
+  const cardio = (patch: Record<string, unknown>) => ({
+    name: 'Treadmill',
+    muscleGroup: 'OTHER',
+    category: 'CARDIO',
+    equipmentType: 'CARDIO',
+    targetSets: 1,
+    targetDurationMin: 10,
+    ...patch,
+  });
+
+  function normalize(exercises: unknown[], cardioLimits: CardioLimits | null = limits) {
+    const { value, adjustments } = normalizeGeneratedProgram(
+      { name: 'x', phase: 'y', workouts: [{ name: 'Day', exercises }] },
+      { cardioLimits: cardioLimits ?? undefined },
+    );
+    const out = (value as { workouts: { exercises: Record<string, unknown>[] }[] }).workouts[0]!;
+    return {
+      exercises: out.exercises,
+      report: adjustments.map((a) => [a.exerciseIndex, a.field, a.received, a.used]),
+    };
+  }
+
+  it.each([
+    ['an RPE above the range', { targetRpe: 7 }, 'targetRpe', 7],
+    ['an RPE below the range', { targetRpe: 2 }, 'targetRpe', 2],
+    ['a speed above the cap', { targetSpeedKmh: 40 }, 'targetSpeedKmh', 40],
+    ['an incline above the cap', { targetInclinePct: 40 }, 'targetInclinePct', 40],
+    ['a decline below the cap', { targetInclinePct: -10 }, 'targetInclinePct', -10],
+  ])('removes %s and reports it', (_label, patch, field, received) => {
+    const { exercises, report } = normalize([cardio(patch)]);
+    expect(exercises[0]![field]).toBeNull();
+    expect(exercises[0]!.targetDurationMin).toBe(10);
+    expect(report).toEqual([[0, field, received, null]]);
+  });
+
+  it('keeps the values at the edges of the limits', () => {
+    for (const patch of [
+      { targetRpe: 3 },
+      { targetRpe: 6 },
+      { targetSpeedKmh: 30 },
+      { targetInclinePct: -5 },
+      { targetInclinePct: 15 },
+    ]) {
+      const { exercises, report } = normalize([cardio(patch)]);
+      expect(exercises[0]).toMatchObject(patch);
+      expect(report).toEqual([]);
+    }
+  });
+
+  it('removes a duration longer than the session, and what goes with it', () => {
+    const { exercises, report } = normalize([cardio({ targetDurationMin: 300, targetRpe: 5 })]);
+    expect(exercises[0]).toMatchObject({ targetDurationMin: null, targetRpe: null });
+    expect(report).toEqual([
+      [0, 'targetDurationMin', 300, null],
+      [0, 'targetRpe', 5, null],
+    ]);
+  });
+
+  it('counts every cardio exercise of the workout toward the session', () => {
+    const { exercises, report } = normalize([
+      cardio({ targetDurationMin: 10 }),
+      cardio({ name: 'Bike', targetDurationMin: 20 }),
+      cardio({ name: 'Rower', targetDurationMin: 5 }),
+    ]);
+    // 10 + 20 fill the 30 minutes; the third bout does not fit.
+    expect(exercises.map((e) => e.targetDurationMin)).toEqual([10, 20, null]);
+    expect(report).toEqual([[2, 'targetDurationMin', 5, null]]);
+  });
+
+  it('does not count a removed duration toward the session', () => {
+    const { exercises } = normalize([
+      cardio({ targetDurationMin: 40 }),
+      cardio({ name: 'Bike', targetDurationMin: 30 }),
+    ]);
+    expect(exercises.map((e) => e.targetDurationMin)).toEqual([null, 30]);
+  });
+
+  it('applies none of these without limits', () => {
+    const { exercises, report } = normalize(
+      [cardio({ targetDurationMin: 200, targetRpe: 9, targetSpeedKmh: 40, targetInclinePct: 40 })],
+      null,
+    );
+    expect(exercises[0]).toMatchObject({
+      targetDurationMin: 200,
+      targetRpe: 9,
+      targetSpeedKmh: 40,
+      targetInclinePct: 40,
+    });
+    expect(report).toEqual([]);
   });
 });

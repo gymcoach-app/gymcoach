@@ -12,7 +12,7 @@ import {
   type GeneratedWorkout,
 } from '@/lib/schemas/program-generation';
 import {
-  catalogByName,
+  catalogLookup,
   normalizeGeneratedProgram,
   type NormalizeOptions,
   type ProgramAdjustment,
@@ -79,8 +79,11 @@ export async function generateProgramDraft(
     maxTokens: 8000,
   });
 
-  // The catalog decides what is cardio, here as in the save (issue #558).
-  const options: NormalizeOptions = { catalog: catalogByName(exercises) };
+  // The catalog decides what is cardio, here as in the save (issue #558). A
+  // name is matched like "Plan today" matches it, without case or outer
+  // spaces, and the draft takes the catalog's spelling, so the save reuses
+  // the exercise that was classified (issue #617).
+  const options: NormalizeOptions = { catalog: catalogLookup(exercises) };
   const parsed = parseGeneratedProgram(text, options);
   if (!parsed.ok) {
     throw new LlmError(

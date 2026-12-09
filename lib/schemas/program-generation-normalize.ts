@@ -46,11 +46,21 @@
 // A caller may also ask for no heart rate target at all ("Plan today", whose
 // prompt never writes one): the pair is then removed and reported.
 //
+// PLAUSIBILITY (issue #617). A caller that saves without a review ("Plan
+// today") may also give `cardioLimits`, the rules its prompt states: an RPE
+// range, the machine settings plausible for the session, and the minutes the
+// session lasts. A value outside them is removed and reported like one outside
+// its range. Cardio minutes count toward the session: going through a
+// workout in order, a duration that would take its cardio past the session's
+// minutes is removed, and everything planned with it goes too.
+//
 // WHAT IS CARDIO. The user's catalog decides, as it does when the workout is
 // saved (createGeneratedWorkout in lib/program-generation.ts reuses a catalog
 // exercise by name and keeps its category). When the caller gives the catalog
-// and it holds the exercise, the catalog's category and equipment type replace
-// the model's in the draft. Only for a name the catalog does not hold does the
+// and it holds the exercise, the catalog's spelling of the name, its category
+// and its equipment type replace the model's in the draft, so the save reuses
+// that very exercise (catalogLookup below: the exact name, otherwise the same
+// name without case or outer spaces, issue #617). Only for a name the catalog does not hold does the
 // model's own label count (category CARDIO, or a cardio machine). So a
 // Deadlift the model labelled CARDIO stays a strength exercise: its cardio
 // values are removed and reported, its sets, reps and RIR are left exactly as
@@ -63,7 +73,10 @@
 // addedExerciseTargets in lib/freestyle), whatever the model wrote there, and
 // a missing or unusable set count or rest takes the defaults of one
 // continuous effort (1 set, 60 s). Those are not reported: the app never
-// shows them on a cardio row. So a model that still writes sets and reps for
+// shows them on a cardio row. For the same reason no repair of a strength
+// field of a cardio exercise is reported (25 sets lowered to 20, rest raised
+// to 15 s): the value is still repaired so the draft stands, but the notice
+// would name a field the app hides on that row (issue #617). So a model that still writes sets and reps for
 // cardio, writes 0 reps, or leaves them out, does not fail the draft. A cardio
 // exercise whose duration was removed keeps the sets, reps and RIR the model
 // wrote, and takes the same placeholders for the ones that are missing or
@@ -284,20 +297,73 @@ export interface CatalogExerciseKind {
   equipmentType?: string | null;
 }
 
+// A catalog exercise a name matched: `name` is the catalog's own spelling,
+// which the draft takes so the save reuses that exercise.
+export interface CatalogMatch extends CatalogExerciseKind {
+  name?: string;
+}
+
+export type CatalogLookup = (name: string) => CatalogMatch | undefined;
+
+// The plausibility rules of a caller that saves without a review (see header).
+export interface CardioLimits {
+  rpeMin: number;
+  rpeMax: number;
+  speedKmhMax: number;
+  inclinePctMin: number;
+  inclinePctMax: number;
+  // The most cardio minutes one workout may hold in all.
+  totalDurationMin: number;
+}
+
 export interface NormalizeOptions {
   // The user's catalog by exercise name, as the save will match it: undefined
   // for a name it does not hold. Without it the model's label is all there is.
-  catalog?: (name: string) => CatalogExerciseKind | undefined;
+  catalog?: CatalogLookup;
   // False removes any heart rate target (and reports it). Default true.
   heartRate?: boolean;
+  // Plausibility rules for a cardio exercise (see header). Default none.
+  cardioLimits?: CardioLimits;
 }
 
-// A catalog lookup by exact name, the match the save uses.
-export function catalogByName(
+// Matches a name to a catalog name: the exact name wins; otherwise the first
+// catalog name equal without case or outer spaces, in the list's order. Null
+// when the catalog has no such name. The one rule every generation path uses
+// to classify an exercise and to give it the catalog's spelling (issue #617).
+export function catalogNameLookup(
+  catalog: readonly { name: string }[],
+): (name: string) => string | null {
+  const exact = new Set(catalog.map((e) => e.name));
+  const folded = new Map<string, string>();
+  for (const { name } of catalog) {
+    const key = foldName(name);
+    if (!folded.has(key)) folded.set(key, name);
+  }
+  return (name) => (exact.has(name) ? name : (folded.get(foldName(name)) ?? null));
+}
+
+function foldName(name: string): string {
+  return name.trim().toLowerCase();
+}
+
+// The catalog lookup of the repair step, matching a name with
+// catalogNameLookup: what the catalog says of the exercise, under its own
+// spelling, or undefined for a name it does not hold.
+export function catalogLookup(
   exercises: readonly ({ name: string } & CatalogExerciseKind)[],
-): (name: string) => CatalogExerciseKind | undefined {
+): CatalogLookup {
+  const spelling = catalogNameLookup(exercises);
   const byName = new Map(exercises.map((exercise) => [exercise.name, exercise]));
-  return (name) => byName.get(name);
+  return (name) => {
+    const catalogName = spelling(name);
+    const exercise = catalogName === null ? undefined : byName.get(catalogName);
+    if (!exercise) return undefined;
+    return {
+      name: exercise.name,
+      category: exercise.category,
+      equipmentType: exercise.equipmentType,
+    };
+  };
 }
 
 export interface NormalizeResult {
@@ -319,6 +385,8 @@ export function normalizeGeneratedProgram(
 
   const workouts = raw.workouts.map((workout: unknown, wi: number) => {
     if (!isRecord(workout) || !Array.isArray(workout.exercises)) return workout;
+    // Cardio minutes of this workout kept so far (cardioLimits).
+    let cardioMinutes = 0;
     const exercises = workout.exercises.map((exercise: unknown, ei: number) => {
       if (!isRecord(exercise)) return exercise;
       const out: Record<string, unknown> = { ...exercise };
@@ -346,6 +414,7 @@ export function normalizeGeneratedProgram(
       const known =
         typeof exercise.name === 'string' ? options.catalog?.(exercise.name) : undefined;
       if (known) {
+        if (known.name !== undefined) out.name = known.name;
         out.category = known.category;
         if (known.equipmentType) out.equipmentType = known.equipmentType;
       }
@@ -360,7 +429,14 @@ export function normalizeGeneratedProgram(
           delete out[field];
         }
       } else {
-        repairCardioFields(out, record, options.heartRate !== false);
+        repairCardioFields(out, record, {
+          heartRate: options.heartRate !== false,
+          limits: options.cardioLimits,
+          minutesLeft: options.cardioLimits
+            ? options.cardioLimits.totalDurationMin - cardioMinutes
+            : Infinity,
+        });
+        if (typeof out.targetDurationMin === 'number') cardioMinutes += out.targetDurationMin;
         if (typeof out.targetDurationMin === 'number') {
           fillCardioPlaceholders(out, true);
         } else if (typeof exercise.targetDurationMin === 'number') {
@@ -369,13 +445,16 @@ export function normalizeGeneratedProgram(
         }
       }
 
+      // The strength fields of a cardio exercise are hidden in the app: they
+      // are repaired so the draft stands, but not reported (see header).
+      const recordStrength: Recorder = cardio ? () => {} : record;
       for (const field of NORMALIZED_EXERCISE_FIELDS) {
         const received = out[field];
         if (typeof received !== 'number') continue;
         const used = repairValue(field, received);
         if (used === null || used === received) continue;
         out[field] = used;
-        record(field, received, used);
+        recordStrength(field, received, used);
       }
       // A range written backwards (min 12, max 8) keeps its meaning when
       // swapped: both numbers are ones the model asked for, so the top of the
@@ -394,8 +473,8 @@ export function normalizeGeneratedProgram(
       ) {
         out.targetRepsMin = max;
         out.targetRepsMax = min;
-        record('targetRepsMin', min, max);
-        record('targetRepsMax', max, min);
+        recordStrength('targetRepsMin', min, max);
+        recordStrength('targetRepsMax', max, min);
       }
       for (const adjustment of byField.values()) {
         if (adjustment.received !== adjustment.used) adjustments.push(adjustment);
@@ -410,13 +489,34 @@ export function normalizeGeneratedProgram(
 
 type Recorder = (field: NormalizedExerciseField, received: number, used: number | null) => void;
 
+interface CardioRepairOptions {
+  heartRate: boolean;
+  limits: CardioLimits | undefined;
+  // Cardio minutes the workout may still hold (Infinity without limits).
+  minutesLeft: number;
+}
+
+// True when a kept cardio value breaks the caller's plausibility rules.
+function implausible(field: GeneratedCardioField, value: number, limits: CardioLimits): boolean {
+  switch (field) {
+    case 'targetRpe':
+      return value < limits.rpeMin || value > limits.rpeMax;
+    case 'targetSpeedKmh':
+      return value > limits.speedKmhMax;
+    case 'targetInclinePct':
+      return value < limits.inclinePctMin || value > limits.inclinePctMax;
+    default:
+      return false;
+  }
+}
+
 // Repairs the cardio values of one cardio exercise in place (see header).
 // Only numbers are touched: null is "not set" and stays, any other type is
 // left for the strict schema to refuse.
 function repairCardioFields(
   out: Record<string, unknown>,
   record: Recorder,
-  heartRate: boolean,
+  { heartRate, limits, minutesLeft }: CardioRepairOptions,
 ): void {
   // What the model wrote, so a value changed twice is reported once.
   const received = new Map<GeneratedCardioField, number>();
@@ -432,11 +532,16 @@ function repairCardioFields(
     if (typeof value !== 'number') continue;
     received.set(field, value);
     const used = repairValue(field, value);
-    if (used === null) remove(field);
+    if (used === null || (limits && implausible(field, used, limits))) remove(field);
     else if (used !== value) {
       out[field] = used;
       record(field, value, used);
     }
+  }
+
+  // Cardio minutes count toward the session's (cardioLimits).
+  if (typeof out.targetDurationMin === 'number' && out.targetDurationMin > minutesLeft) {
+    remove('targetDurationMin');
   }
 
   // A heart rate target is a range: half of one goes. A backwards one is
