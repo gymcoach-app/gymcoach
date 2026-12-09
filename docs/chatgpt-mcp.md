@@ -101,7 +101,8 @@ you recreate it.
 
 ## Write audit log
 
-Each call of a write tool leaves exactly one audit row, whatever its outcome:
+Each call of a write tool leaves one audit row, whatever its outcome (repeated
+refusals are throttled, see below):
 
 | Field | Content |
 | --- | --- |
@@ -123,15 +124,21 @@ token value.
   was changed, so if that row cannot be written the client still gets the
   original refusal or error, and the audit failure is only logged on the
   server.
-- A token over its write limit records one `rate_limited` row per limit window,
-  not one per refused call, so a flooding token cannot turn every refused call
-  into a database insert.
+- Refusals are throttled, because a refused call never uses the write quota.
+  A token over its write limit records one `rate_limited` row per limit
+  window, and a token missing a scope one `missing_scope` row per tool and
+  minute, not one per refused call, so a flooding or looping token cannot
+  turn every refused call into a database insert.
 - A call whose arguments fail the tool's input schema is answered by the MCP
   layer before any GymCoach code runs, and is not audited.
 - Retention: per user, the newest 5000 rows and nothing older than 180 days.
-  Older rows are pruned on a later write call, at most once a minute per user.
-  Rows go away with the account; a revoked connection's rows stay until they
-  age out.
+  A user's rows are pruned after any of their write calls that records a row
+  (successful, refused or failed), at most once a minute per user. Rows past
+  180 days are also swept for every user, including users who no longer use
+  MCP, at most once an hour, on the next audited call or audit read made by
+  anyone on the instance; an expired row is never listed, even before it is
+  swept. Rows go away with the account; a revoked connection's rows stay
+  until they age out.
 - Read it with `list_mcp_audit` (any connection, no scope needed, only the
   owner's rows) or in **Settings -> ChatGPT and MCP**, where "Recent calls"
   under each connection shows its last 10 calls and their outcome.

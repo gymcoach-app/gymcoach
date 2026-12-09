@@ -7,10 +7,13 @@ import { MCP_WRITE_RATE_LIMIT } from '@/lib/mcp/limits';
 import { createGymCoachMcpServer, GYMCOACH_MCP_SCOPE_TOOLS } from '@/lib/mcp/server';
 import { MCP_SCOPES, type McpScope } from '@/lib/mcp/scopes';
 import {
+  MCP_WRITE_AUDIT_MAX_ROWS,
+  MCP_WRITE_AUDIT_REFUSAL_WINDOW_MS,
   MCP_WRITE_AUDIT_SUMMARY_MAX_CHARS,
   MCP_WRITE_AUDIT_SUMMARY_MAX_STRING,
   pruneMcpWriteAudit,
   resetMcpWriteAuditThrottles,
+  sweepExpiredMcpWriteAudit,
 } from '@/lib/mcp/write-audit';
 import { buildProgramFromGenerated } from '@/lib/program-generation';
 import { resetRateLimits } from '@/lib/rate-limit';
@@ -356,6 +359,52 @@ describe('MCP write audit log', () => {
     ]);
   });
 
+  it('records the first missing-scope refusal of a window per tool, not every one', async () => {
+    const { user, programId } = await seed('mcp-audit-scope-loop@test.dev');
+    const client = await connect(user.id, 'token-audit-scope-loop', []);
+    const activate = () =>
+      client.callTool({ name: 'activate_program', arguments: { confirmed: true, programId } });
+
+    // An agent stuck in a loop on a tool its token cannot use.
+    for (let i = 0; i < 5; i++) {
+      const denied = await activate();
+      expect(denied.isError).toBe(true);
+      expect(textOf(denied)).toContain('requires the programs:write scope');
+    }
+    // Another tool is its own entry, within the same window.
+    const otherTool = await client.callTool({
+      name: 'update_user_properties',
+      arguments: { confirmed: true, currentWeightKg: 80 },
+    });
+    expect(otherTool.isError).toBe(true);
+    // Another token is its own entry too.
+    const otherToken = await connect(user.id, 'token-audit-scope-loop-2', []);
+    await otherToken.callTool({
+      name: 'activate_program',
+      arguments: { confirmed: true, programId },
+    });
+
+    const rows = await auditRows(user.id);
+    expect(rows.map((row) => [row.tokenId, row.tool, row.outcome, row.errorCode])).toEqual([
+      ['token-audit-scope-loop', 'activate_program', 'REFUSED', 'missing_scope'],
+      ['token-audit-scope-loop', 'update_user_properties', 'REFUSED', 'missing_scope'],
+      ['token-audit-scope-loop-2', 'activate_program', 'REFUSED', 'missing_scope'],
+    ]);
+
+    // Once the window has passed, the next refusal is recorded again.
+    const later = Date.now() + MCP_WRITE_AUDIT_REFUSAL_WINDOW_MS + 1_000;
+    vi.spyOn(Date, 'now').mockReturnValue(later);
+    await activate();
+    await activate();
+    expect(
+      await db.mcpWriteAudit.count({
+        where: { userId: user.id, tokenId: 'token-audit-scope-loop', tool: 'activate_program' },
+      }),
+    ).toBe(2);
+    // Nothing the refused tools write changed.
+    expect(await db.program.count({ where: { userId: user.id, isActive: true } })).toBe(0);
+  });
+
   it('caps the argument summary: long text cut, image bytes left out, tokens redacted', async () => {
     const { user, equipment, programId } = await seed('mcp-audit-caps@test.dev');
     const client = await connect(user.id, 'token-audit-caps', GRANTABLE);
@@ -556,6 +605,94 @@ describe('MCP write audit retention', () => {
       arguments: { confirmed: true, programId },
     });
     expect(await db.mcpWriteAudit.count({ where: { userId: user.id } })).toBe(3);
+  });
+
+  it('prunes on a refused call too, for a user who never makes a successful write', async () => {
+    const { user, programId } = await seed('mcp-audit-prune-on-refusal@test.dev');
+    // Rows past the age limit, and rows past the row cap.
+    await insertRows(user.id, 3, () => new Date(Date.now() - 400 * 86_400_000));
+    await insertRows(
+      user.id,
+      MCP_WRITE_AUDIT_MAX_ROWS,
+      (index) => new Date(Date.now() - 60_000 - index),
+    );
+    const readOnly = await connect(user.id, 'token-prune-refusal', []);
+    const denied = await readOnly.callTool({
+      name: 'activate_program',
+      arguments: { confirmed: true, programId },
+    });
+    expect(denied.isError).toBe(true);
+
+    expect(await db.mcpWriteAudit.count({ where: { userId: user.id } })).toBe(
+      MCP_WRITE_AUDIT_MAX_ROWS,
+    );
+    const newest = await db.mcpWriteAudit.findFirstOrThrow({
+      where: { userId: user.id },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    });
+    expect(newest).toMatchObject({ tokenId: 'token-prune-refusal', errorCode: 'missing_scope' });
+    expect(
+      await db.mcpWriteAudit.count({
+        where: { userId: user.id, createdAt: { lt: new Date(Date.now() - 180 * 86_400_000) } },
+      }),
+    ).toBe(0);
+  });
+
+  it('prunes on a failed call too', async () => {
+    const user = await db.user.create({
+      data: { email: 'mcp-audit-prune-on-error@test.dev', passwordHash: 'x' },
+    });
+    await insertRows(user.id, 2, () => new Date(Date.now() - 400 * 86_400_000));
+    const client = await connect(user.id, 'token-prune-error', GRANTABLE);
+    await client.callTool({
+      name: 'activate_program',
+      arguments: { confirmed: true, programId: 'clx0000000000000000000000' },
+    });
+    const rows = await auditRows(user.id);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ outcome: 'ERROR', errorCode: 'not_found' });
+  });
+
+  it('sweeps the expired rows of users who no longer make MCP calls', async () => {
+    const idle = await db.user.create({
+      data: { email: 'mcp-audit-idle@test.dev', passwordHash: 'x' },
+    });
+    const active = await db.user.create({
+      data: { email: 'mcp-audit-active@test.dev', passwordHash: 'x' },
+    });
+    await insertRows(idle.id, 3, () => new Date(Date.now() - 200 * 86_400_000));
+    await insertRows(idle.id, 2, () => new Date(Date.now() - 10 * 86_400_000));
+
+    // Another user's audited call starts the sweep: the idle user's expired
+    // rows go, their recent ones stay.
+    const client = await connect(active.id, 'token-sweep', GRANTABLE);
+    await client.callTool({
+      name: 'activate_program',
+      arguments: { confirmed: true, programId: 'clx0000000000000000000000' },
+    });
+    expect(await db.mcpWriteAudit.count({ where: { userId: idle.id } })).toBe(2);
+
+    // The sweep itself, directly: only rows past the age limit, every user.
+    await insertRows(idle.id, 1, () => new Date(Date.now() - 200 * 86_400_000));
+    const { deleted } = await sweepExpiredMcpWriteAudit();
+    expect(deleted).toBe(1);
+    expect(await db.mcpWriteAudit.count({ where: { userId: idle.id } })).toBe(2);
+  });
+
+  it('never lists a row past the age limit, even before it is swept', async () => {
+    const user = await db.user.create({
+      data: { email: 'mcp-audit-list-expired@test.dev', passwordHash: 'x' },
+    });
+    const reader = await connect(user.id, 'token-list-expired', []);
+    // The first read runs the sweep; the expired row inserted after it waits
+    // for the next one, but is already hidden.
+    await reader.callTool({ name: 'list_mcp_audit', arguments: {} });
+    await insertRows(user.id, 1, () => new Date(Date.now() - 200 * 86_400_000));
+    await insertRows(user.id, 1, () => new Date(Date.now() - 86_400_000));
+    const listed = (await reader.callTool({ name: 'list_mcp_audit', arguments: {} }))
+      .structuredContent as { entries: unknown[] };
+    expect(listed.entries).toHaveLength(1);
+    expect(await db.mcpWriteAudit.count({ where: { userId: user.id } })).toBe(2);
   });
 
   it('goes away with the account', async () => {

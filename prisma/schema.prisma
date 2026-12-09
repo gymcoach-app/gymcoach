@@ -139,6 +139,8 @@ model McpWriteAudit {
 
   @@index([userId, createdAt])
   @@index([tokenId, createdAt])
+  // The instance-wide sweep of expired rows (users who stopped using MCP).
+  @@index([createdAt])
 }
 
 enum McpWriteOutcome {
