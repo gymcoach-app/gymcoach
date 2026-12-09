@@ -143,6 +143,96 @@ describe('POST /api/sessions/[id]/sets - idempotency key (#496)', () => {
     expect(fresh.status).toBe(400);
   });
 
+  describe('a repeated exercise whose workout was edited between the sends', () => {
+    // The block a set is stored in depends on how often the session's workout
+    // holds the exercise, and the program can be edited between the first
+    // send and its replay. The replay is still the same set.
+    async function seedWorkout(occurrences: number) {
+      const base = await seed();
+      const program = await db.program.create({
+        data: { userId: base.user.id, name: 'P', phase: 'Base' },
+      });
+      const workout = await db.workout.create({
+        data: { programId: program.id, name: 'Day A', order: 1 },
+      });
+      const rows = [];
+      for (let order = 0; order < occurrences; order += 1) {
+        rows.push(
+          await db.programExercise.create({
+            data: {
+              workoutId: workout.id,
+              exerciseId: base.bench.id,
+              order,
+              targetSets: 3,
+              targetRepsMin: 6,
+              targetRepsMax: 8,
+              targetRIR: 2,
+              restSec: 120,
+            },
+          }),
+        );
+      }
+      const session = await db.session.update({
+        where: { id: base.session.id },
+        data: { workoutId: workout.id },
+      });
+      return { ...base, session, workout, rows };
+    }
+
+    it('answers a replay after an occurrence was removed', async () => {
+      const { user, bench, session, rows } = await seedWorkout(2);
+      actAs(user.id);
+
+      const first = await post(session.id, benchSet(bench.id, { block: 1 }));
+      expect(first.status).toBe(201);
+      const recorded = await first.json();
+      expect(recorded.block).toBe(1);
+      await db.programExercise.delete({ where: { id: rows[1]!.id } });
+
+      const replay = await post(session.id, benchSet(bench.id, { block: 1 }));
+      expect(replay.status).toBe(200);
+      expect((await replay.json()).id).toBe(recorded.id);
+      expect(await db.set.count({ where: { sessionId: session.id } })).toBe(1);
+    });
+
+    it('answers a replay after an occurrence was added', async () => {
+      const { user, bench, session, workout } = await seedWorkout(1);
+      actAs(user.id);
+
+      const recorded = await (await post(session.id, benchSet(bench.id))).json();
+      expect(recorded.block).toBeNull();
+      await db.programExercise.create({
+        data: {
+          workoutId: workout.id,
+          exerciseId: bench.id,
+          order: 1,
+          targetSets: 3,
+          targetRepsMin: 6,
+          targetRepsMax: 8,
+          targetRIR: 2,
+          restSec: 120,
+        },
+      });
+
+      const replay = await post(session.id, benchSet(bench.id));
+      expect(replay.status).toBe(200);
+      expect((await replay.json()).id).toBe(recorded.id);
+      expect(await db.set.count({ where: { sessionId: session.id } })).toBe(1);
+    });
+
+    it('still refuses a request for another block under the same key', async () => {
+      const { user, bench, session } = await seedWorkout(2);
+      actAs(user.id);
+
+      const recorded = await (await post(session.id, benchSet(bench.id, { block: 1 }))).json();
+      const other = await post(session.id, benchSet(bench.id, { block: 0 }));
+
+      expect(other.status).toBe(409);
+      expect(await other.json()).toMatchObject({ existingId: recorded.id });
+      expect(await db.set.count({ where: { sessionId: session.id } })).toBe(1);
+    });
+  });
+
   it('records two sets with two keys, and keyless sets as before', async () => {
     const { user, bench, session } = await seed();
     actAs(user.id);

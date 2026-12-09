@@ -1089,6 +1089,42 @@ describe('per-account offline queue (#490)', () => {
       expect(rows[0]).toMatchObject({ status: 'pending', serverId: 'srv-old', attempts: 1 });
     });
 
+    it('marks the row failed but keeps the named set when the session was finished meanwhile', async () => {
+      // A dead tab's POST was recorded, the queued row was edited, and the
+      // session was finished before the takeover: the set is saved, but the
+      // live queue never amends a finished session, so the edit is refused.
+      // The row keeps the server's id: it is not posted again, and a later
+      // flush patches that set rather than recording a second one.
+      const rows = queue().filter((row) => row.localId === 'a1');
+      mockGetDB.mockReturnValue(rowsDB(rows));
+      const fetchMock = vi
+        .spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(jsonResponse(409, { error: 'Conflict.', existingId: 'srv-old' }))
+        .mockResolvedValueOnce(jsonResponse(400, { error: 'Session already finished.' }));
+
+      const first = await flushPendingSets('user-a');
+
+      expect(first).toMatchObject({ flushed: 0, failed: 1 });
+      expect(fetchMock.mock.calls[1]?.[0]).toBe('/api/sets/srv-old');
+      expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).not.toHaveProperty('amend');
+      expect(rows[0]).toMatchObject({
+        status: 'failed',
+        serverId: 'srv-old',
+        attempts: 1,
+        lastError: 'Session already finished.',
+      });
+      expect(rows[0]?.claimedAt).toBeUndefined();
+
+      fetchMock.mockReset();
+      fetchMock.mockResolvedValue(jsonResponse(400, { error: 'Session already finished.' }));
+      await flushPendingSets('user-a');
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/sets/srv-old');
+      expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ method: 'PATCH' });
+      expect(rows[0]).toMatchObject({ status: 'failed', serverId: 'srv-old', attempts: 2 });
+    });
+
     it('handles a 409 that names no set as a transient refusal', async () => {
       const rows = queue().filter((row) => row.localId === 'a1');
       mockGetDB.mockReturnValue(rowsDB(rows));

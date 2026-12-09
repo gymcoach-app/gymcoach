@@ -63,10 +63,28 @@ export function storedSetFields(data: SetCreateInput, isCardio: boolean): Stored
 
 type KeyedSet = Pick<Set, keyof StoredSetFields | 'block'>;
 
+// Whether a stored block could have been recorded for a request that asked
+// for `requested`. The route stores `effectiveSetBlock(requested, n)`, where n
+// is how many times the session's workout held the exercise when the set was
+// recorded (lib/exercise-blocks.ts). n is not stored, and the workout may have
+// been edited since, so a replay is not compared with the block recomputed
+// from the workout as it is now (a removed or added occurrence would turn a
+// true replay into a 409): it is checked against every n.
+// - NULL: the exercise was not repeated (n <= 1), whatever was asked for.
+// - b > 0: only a request for b itself is stored as b.
+// - 0: a request for no block or block 0, or for a block past the end
+//   (b >= n, with n >= 2), is normalized to 0; a request for block 1 never is.
+export function blockFitsRequest(stored: number | null, requested: number | null): boolean {
+  if (stored === null) return true;
+  if (stored > 0) return requested === stored;
+  return requested !== 1;
+}
+
 // Whether `existing`, recorded under a client key, is the set a request with
-// that key would record. `serverNumbered` is set for an amend request, whose
-// set number and block the server decides (they are not the request's), so
-// they are not compared.
+// that key would record. `incoming.block` is the block the request asked for,
+// before normalization (see blockFitsRequest). `serverNumbered` is set for an
+// amend request, whose set number and block the server decides (they are not
+// the request's), so they are not compared.
 export function isSameKeyedSet(
   existing: KeyedSet,
   incoming: StoredSetFields & { block: number | null },
@@ -75,6 +93,7 @@ export function isSameKeyedSet(
   const keys = Object.keys(incoming) as Array<keyof typeof incoming>;
   return keys.every((key) => {
     if (serverNumbered && (key === 'setNumber' || key === 'block')) return true;
+    if (key === 'block') return blockFitsRequest(existing.block, incoming.block);
     return existing[key] === incoming[key];
   });
 }

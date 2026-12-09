@@ -219,7 +219,7 @@ async function normalizedBlock(
 // recording a second one.
 async function replayKeyedSet(
   userId: string,
-  session: Pick<Session, 'id' | 'workoutId'>,
+  session: Pick<Session, 'id'>,
   data: SetCreateInput,
   clientKey: string,
 ): Promise<NextResponse | null> {
@@ -239,9 +239,11 @@ async function replayKeyedSet(
   });
   if (!exercise) return conflict();
   const amend = data.amend === true;
+  // The requested block, not one recomputed from the workout: the program
+  // may have been edited since the first send (see blockFitsRequest).
   const incoming = {
     ...storedSetFields(data, exercise.category === 'CARDIO'),
-    block: amend ? null : await normalizedBlock(userId, session, data),
+    block: data.block ?? null,
   };
   return isSameKeyedSet(existing, incoming, amend)
     ? NextResponse.json(existing, { status: 200 })

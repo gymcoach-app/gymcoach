@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { setCreateSchema } from '@/lib/schemas/set';
-import { isSameKeyedSet, storedSetFields } from '@/lib/set-idempotency';
+import { blockFitsRequest, isSameKeyedSet, storedSetFields } from '@/lib/set-idempotency';
 
 // Replays of a keyed set (issue #496) are judged on the values the route
 // stores, so the comparison has to normalize exactly as the route does.
@@ -74,13 +74,46 @@ describe('isSameKeyedSet', () => {
     ['isWarmup', true],
     ['exerciseId', 'ex2'],
     ['setNumber', 3],
-    ['block', 1],
   ] as const)('tells a different %s apart', (key, value) => {
     expect(isSameKeyedSet(stored, { ...stored, [key]: value }, false)).toBe(false);
+  });
+
+  it('tells a block the request could not have been stored as apart', () => {
+    const inBlock2 = { ...stored, block: 2 };
+    expect(isSameKeyedSet(inBlock2, { ...inBlock2 }, false)).toBe(true);
+    expect(isSameKeyedSet(inBlock2, { ...inBlock2, block: 1 }, false)).toBe(false);
+    expect(isSameKeyedSet(inBlock2, { ...inBlock2, block: null }, false)).toBe(false);
   });
 
   it('ignores the set number and block the server decides for an amend', () => {
     expect(isSameKeyedSet(stored, { ...stored, setNumber: 9, block: 1 }, true)).toBe(true);
     expect(isSameKeyedSet(stored, { ...stored, setNumber: 9, weight: 1 }, true)).toBe(false);
+  });
+});
+
+describe('blockFitsRequest', () => {
+  // The stored block depends on how often the workout held the exercise when
+  // the set was recorded, which may have changed by the replay: the requested
+  // block is checked against every workout shape that could have stored it.
+  it('accepts any request for a set stored without a block (exercise not repeated then)', () => {
+    for (const requested of [null, 0, 1, 2]) {
+      expect(blockFitsRequest(null, requested)).toBe(true);
+    }
+  });
+
+  it('accepts only the same request for a set stored in a later block', () => {
+    expect(blockFitsRequest(2, 2)).toBe(true);
+    expect(blockFitsRequest(2, 1)).toBe(false);
+    expect(blockFitsRequest(2, 0)).toBe(false);
+    expect(blockFitsRequest(2, null)).toBe(false);
+  });
+
+  it('accepts the requests normalized to the first block, and refuses block 1', () => {
+    expect(blockFitsRequest(0, null)).toBe(true);
+    expect(blockFitsRequest(0, 0)).toBe(true);
+    // Past the end of a workout that held the exercise twice.
+    expect(blockFitsRequest(0, 2)).toBe(true);
+    // Block 1 exists in every workout that stores a block, so it is kept.
+    expect(blockFitsRequest(0, 1)).toBe(false);
   });
 });
