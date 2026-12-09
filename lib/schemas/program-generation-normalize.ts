@@ -52,7 +52,10 @@
 // session lasts. A value outside them is removed and reported like one outside
 // its range. Cardio minutes count toward the session: going through a
 // workout in order, a duration that would take its cardio past the session's
-// minutes is removed, and everything planned with it goes too.
+// minutes is removed, and everything planned with it goes too. The duration
+// is the length of one set (the logger shows one row per set), so an
+// exercise counts its duration times its sets, the sets as repaired: six
+// sets of 15 minutes are 90 minutes, not 15.
 //
 // WHAT IS CARDIO. The user's catalog decides, as it does when the workout is
 // saved (createGeneratedWorkout in lib/program-generation.ts reuses a catalog
@@ -73,10 +76,12 @@
 // addedExerciseTargets in lib/freestyle), whatever the model wrote there, and
 // a missing or unusable set count or rest takes the defaults of one
 // continuous effort (1 set, 60 s). Those are not reported: the app never
-// shows them on a cardio row. For the same reason no repair of a strength
-// field of a cardio exercise is reported (25 sets lowered to 20, rest raised
-// to 15 s): the value is still repaired so the draft stands, but the notice
-// would name a field the app hides on that row (issue #617). So a model that still writes sets and reps for
+// shows them on a cardio row. For the same reason no repair of the reps, RIR
+// or rest of a cardio exercise is reported (rest raised to 15 s): the value
+// is still repaired so the draft stands, but the notice would name a field
+// the app hides on that row (issue #617). The sets are the exception: the
+// cardio logger shows one row per set, so a set count lowered (25 to 20) is
+// reported like on a strength exercise. So a model that still writes sets and reps for
 // cardio, writes 0 reps, or leaves them out, does not fail the draft. A cardio
 // exercise whose duration was removed keeps the sets, reps and RIR the model
 // wrote, and takes the same placeholders for the ones that are missing or
@@ -429,14 +434,20 @@ export function normalizeGeneratedProgram(
           delete out[field];
         }
       } else {
+        // The duration is the length of ONE set: the logger shows a row per
+        // set, so the exercise takes duration x sets of the session.
+        const sets = cardioSetCount(out.targetSets);
         repairCardioFields(out, record, {
           heartRate: options.heartRate !== false,
           limits: options.cardioLimits,
+          sets,
           minutesLeft: options.cardioLimits
             ? options.cardioLimits.totalDurationMin - cardioMinutes
             : Infinity,
         });
-        if (typeof out.targetDurationMin === 'number') cardioMinutes += out.targetDurationMin;
+        if (typeof out.targetDurationMin === 'number') {
+          cardioMinutes += out.targetDurationMin * sets;
+        }
         if (typeof out.targetDurationMin === 'number') {
           fillCardioPlaceholders(out, true);
         } else if (typeof exercise.targetDurationMin === 'number') {
@@ -445,9 +456,14 @@ export function normalizeGeneratedProgram(
         }
       }
 
-      // The strength fields of a cardio exercise are hidden in the app: they
-      // are repaired so the draft stands, but not reported (see header).
-      const recordStrength: Recorder = cardio ? () => {} : record;
+      // The strength fields of a cardio exercise are hidden in the app, except
+      // its sets (one logger row each): they are repaired so the draft
+      // stands, but only a change of the sets is reported (see header).
+      const recordStrength: Recorder = cardio
+        ? (field, received, used) => {
+            if (field === 'targetSets') record(field, received, used);
+          }
+        : record;
       for (const field of NORMALIZED_EXERCISE_FIELDS) {
         const received = out[field];
         if (typeof received !== 'number') continue;
@@ -492,6 +508,8 @@ type Recorder = (field: NormalizedExerciseField, received: number, used: number 
 interface CardioRepairOptions {
   heartRate: boolean;
   limits: CardioLimits | undefined;
+  // The sets the exercise will carry once repaired (cardioSetCount).
+  sets: number;
   // Cardio minutes the workout may still hold (Infinity without limits).
   minutesLeft: number;
 }
@@ -516,7 +534,7 @@ function implausible(field: GeneratedCardioField, value: number, limits: CardioL
 function repairCardioFields(
   out: Record<string, unknown>,
   record: Recorder,
-  { heartRate, limits, minutesLeft }: CardioRepairOptions,
+  { heartRate, limits, sets, minutesLeft }: CardioRepairOptions,
 ): void {
   // What the model wrote, so a value changed twice is reported once.
   const received = new Map<GeneratedCardioField, number>();
@@ -539,8 +557,9 @@ function repairCardioFields(
     }
   }
 
-  // Cardio minutes count toward the session's (cardioLimits).
-  if (typeof out.targetDurationMin === 'number' && out.targetDurationMin > minutesLeft) {
+  // Cardio minutes count toward the session's (cardioLimits): every set of
+  // the exercise lasts the duration.
+  if (typeof out.targetDurationMin === 'number' && out.targetDurationMin * sets > minutesLeft) {
     remove('targetDurationMin');
   }
 
@@ -575,6 +594,15 @@ function repairCardioFields(
   if (out.targetDurationMin == null) {
     for (const field of NORMALIZED_CARDIO_FIELDS) remove(field);
   }
+}
+
+// The sets a cardio exercise will carry once repaired: the default of one
+// continuous effort for a missing or unusable count (fillCardioPlaceholders),
+// otherwise the count bounded like any set count (repairValue). A count with
+// no repair fails the strict schema anyway; it counts as one meanwhile.
+function cardioSetCount(value: unknown): number {
+  if (typeof value !== 'number' || !(value >= 1)) return CARDIO_DEFAULT_SETS;
+  return repairValue('targetSets', value) ?? CARDIO_DEFAULT_SETS;
 }
 
 // The strength fields of a cardio exercise (see header). With `force` (the

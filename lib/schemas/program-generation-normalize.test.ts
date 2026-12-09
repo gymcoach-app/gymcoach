@@ -345,16 +345,19 @@ describe('normalizeGeneratedProgram: cardio prescriptions', () => {
     });
   });
 
-  // Issue #617: the app never shows the sets and rest of a cardio row, so a
-  // repair of them is made but not reported.
-  it('still bounds the sets and rest of cardio intervals, without a report', () => {
-    const { exercise: ex, adjustments } = saved({ targetSets: 30, restSec: 0 });
+  // Issue #617: the app never shows the rest of a cardio row, so its repair
+  // is made but not reported. The sets are one logger row each: a lowered
+  // set count is reported.
+  it('bounds the sets and rest of cardio intervals, reporting only the sets', () => {
+    const { exercise: ex, adjustments } = saved({ targetSets: 30, restSec: 0, targetDurationMin: 1 });
     expect(ex.targetSets).toBe(20);
     expect(ex.restSec).toBe(15);
-    expect(adjustments).toEqual([]);
+    expect(adjustments.map((a) => [a.field, a.received, a.used])).toEqual([
+      ['targetSets', 30, 20],
+    ]);
   });
 
-  it('reports no strength repair of a cardio exercise whose duration was removed', () => {
+  it('reports only the sets among the strength repairs of a cardio exercise whose duration was removed', () => {
     const { exercise: ex, adjustments } = saved({
       targetDurationMin: 0,
       targetSets: 25,
@@ -372,9 +375,10 @@ describe('normalizeGeneratedProgram: cardio prescriptions', () => {
       fatigueRate: 2,
       targetDurationMin: null,
     });
-    // Only the cardio value that was removed is reported.
+    // The cardio value that was removed, and the sets (one logger row each).
     expect(adjustments.map((a) => [a.field, a.received, a.used])).toEqual([
       ['targetDurationMin', 0, null],
+      ['targetSets', 25, 20],
     ]);
   });
 
@@ -928,6 +932,55 @@ describe('normalizeGeneratedProgram: cardio plausibility limits', () => {
     // 10 + 20 fill the 30 minutes; the third bout does not fit.
     expect(exercises.map((e) => e.targetDurationMin)).toEqual([10, 20, null]);
     expect(report).toEqual([[2, 'targetDurationMin', 5, null]]);
+  });
+
+  // The duration is the length of one set: six sets of 15 minutes are 90
+  // minutes, whatever a single set lasts.
+  it('counts the duration once per set toward the session', () => {
+    const { exercises, report } = normalize([
+      cardio({ targetSets: 6, targetDurationMin: 15, targetRpe: 5 }),
+    ]);
+    expect(exercises[0]).toMatchObject({ targetSets: 6, targetDurationMin: null, targetRpe: null });
+    expect(report).toEqual([
+      [0, 'targetDurationMin', 15, null],
+      [0, 'targetRpe', 5, null],
+    ]);
+  });
+
+  it('keeps intervals that fit the session, and counts them for the next exercise', () => {
+    const { exercises, report } = normalize([
+      cardio({ targetSets: 5, targetDurationMin: 4 }),
+      cardio({ name: 'Bike', targetDurationMin: 10 }),
+      cardio({ name: 'Rower', targetDurationMin: 1 }),
+    ]);
+    // 5 x 4 + 10 fill the 30 minutes; the rower does not fit.
+    expect(exercises.map((e) => e.targetDurationMin)).toEqual([4, 10, null]);
+    expect(report).toEqual([[2, 'targetDurationMin', 1, null]]);
+  });
+
+  it('counts the sets as repaired, and reports their repair', () => {
+    // 30 sets are bounded to 20: counted as written (30 x 1) they would fill
+    // the 30 minutes; the 20 kept leave room for the 10 minutes of the bike.
+    const { exercises, report } = normalize([
+      cardio({ targetSets: 30, targetDurationMin: 1 }),
+      cardio({ name: 'Bike', targetDurationMin: 10 }),
+    ]);
+    expect(exercises.map((e) => [e.targetSets, e.targetDurationMin])).toEqual([
+      [20, 1],
+      [1, 10],
+    ]);
+    expect(report).toEqual([[0, 'targetSets', 30, 20]]);
+  });
+
+  it('counts a missing or unusable set count as one continuous effort', () => {
+    const { exercises } = normalize([
+      cardio({ targetSets: 0, targetDurationMin: 20 }),
+      cardio({ name: 'Bike', targetSets: null, targetDurationMin: 10 }),
+    ]);
+    expect(exercises.map((e) => [e.targetSets, e.targetDurationMin])).toEqual([
+      [1, 20],
+      [1, 10],
+    ]);
   });
 
   it('does not count a removed duration toward the session', () => {
