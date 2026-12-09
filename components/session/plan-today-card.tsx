@@ -32,8 +32,10 @@ interface Draft {
   draftId: string;
   workout: TodayWorkout;
   adjustments: TodayAdjustment[];
-  // The gym the draft was planned for: Start sends this one, even if the gym
-  // selected above changed since.
+  // The length and gym the draft was planned for: Start sends these, even if
+  // the choices above changed since, and the server checks the draft against
+  // them again.
+  minutes: number;
   gymId: string | null;
 }
 
@@ -61,12 +63,13 @@ export function PlanTodayCard({ gymId }: { gymId: string | null }) {
   async function plan() {
     setPlanning(true);
     setError(null);
+    const plannedMinutes = Number(minutes);
     try {
       const res = await fetch('/api/coach/today', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          minutes: Number(minutes),
+          minutes: plannedMinutes,
           gymId,
           focus: focus === AUTO_FOCUS ? null : focus,
         }),
@@ -80,8 +83,8 @@ export function PlanTodayCard({ gymId }: { gymId: string | null }) {
         // A provider failure carries a stable code: show its translation.
         throw new Error(aiErrorMessage(common, body) ?? t('planToday.error'));
       }
-      const body = (await res.json()) as Omit<Draft, 'gymId'>;
-      setDraft({ ...body, gymId });
+      const body = (await res.json()) as Omit<Draft, 'minutes' | 'gymId'>;
+      setDraft({ ...body, minutes: plannedMinutes, gymId });
     } catch (e) {
       setError(e instanceof Error ? e.message : t('planToday.error'));
     } finally {
@@ -99,6 +102,7 @@ export function PlanTodayCard({ gymId }: { gymId: string | null }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           draftId: draft.draftId,
+          minutes: draft.minutes,
           gymId: draft.gymId,
           workout: draft.workout,
         }),

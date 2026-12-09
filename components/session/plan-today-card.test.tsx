@@ -97,7 +97,7 @@ describe('PlanTodayCard', () => {
     await waitFor(() => expect(router.push).toHaveBeenCalledWith('/session/s3'));
     const calls = vi.mocked(fetch).mock.calls;
     expect(calls.map((call) => call[0])).toEqual(['/api/coach/today', '/api/coach/today/start']);
-    expect(sentBody(1)).toEqual({ draftId: 'd-1', gymId: 'gym1', workout: WORKOUT });
+    expect(sentBody(1)).toEqual({ draftId: 'd-1', minutes: 45, gymId: 'gym1', workout: WORKOUT });
   });
 
   it('lists the values the repair step adjusted', async () => {

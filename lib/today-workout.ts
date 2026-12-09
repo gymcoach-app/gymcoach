@@ -16,6 +16,7 @@ import {
   parseTodayWorkout,
   restrictToAllowedExercises,
   todayCatalog,
+  todayDraftAdjustments,
   withCatalogSpelling,
   type TodayCatalog,
   type TodayAdjustment,
@@ -53,17 +54,27 @@ export interface TodayWorkoutPlan {
   context: TodayContext;
   // True when a gym was chosen: the answer may then only name listed exercises.
   gymConstrained: boolean;
-  // The user's whole catalog by name (the context lists only a part of it):
-  // it decides what is cardio when the answer is repaired, as it does when
-  // the workout is saved (issue #558).
+  // The exercises the answer's names are matched against, in the order a
+  // case-insensitive match takes the first one: with a gym, the ones listed
+  // for it (the answer may name no other); without one, the user's whole
+  // catalog (the context lists only a part of it). ONE list decides both what
+  // is cardio when the answer is repaired and the spelling the save reuses,
+  // so the two cannot disagree on a catalog that holds case twins (issues
+  // #558, #617).
+  exercises: readonly CatalogExercise[];
   catalog: TodayCatalog;
+}
+
+interface CatalogExercise {
+  name: string;
+  category: string;
+  equipmentType: string | null;
 }
 
 // The user's catalog and, with a gym, the part of it available there.
 // Throws ApiError 404 when `gymId` is not one of the user's gyms, before
-// anything about that gym is read, and TodayWorkoutError 422 when the gym
-// offers none of the catalog. Shared by the draft and the Start step, which
-// checks the draft it is sent again.
+// anything about that gym is read. Shared by the draft and the Start step,
+// which checks the draft it is sent again.
 async function loadTodayExercises(userId: string, gymId: string | null) {
   const [gym, catalog] = await Promise.all([
     gymId
@@ -105,6 +116,13 @@ async function loadTodayExercises(userId: string, gymId: string | null) {
   const exercises = inventory
     ? catalog.filter((exercise) => isAvailableAtGym(exercise, inventory))
     : catalog;
+  return { gym, inventory, catalog, exercises };
+}
+
+type TodayExercises = Awaited<ReturnType<typeof loadTodayExercises>>;
+
+// TodayWorkoutError 422 when the chosen gym offers none of the catalog.
+function requireAvailableExercises({ inventory, exercises }: TodayExercises): void {
   if (inventory && exercises.length === 0) {
     throw new TodayWorkoutError(
       422,
@@ -112,7 +130,6 @@ async function loadTodayExercises(userId: string, gymId: string | null) {
       'no_available_exercise',
     );
   }
-  return { gym, inventory, catalog, exercises };
 }
 
 // Loads what the model needs and shapes it (issue #539). Throws ApiError 404
@@ -123,10 +140,9 @@ export async function buildTodayWorkoutPlan(
   request: TodayWorkoutRequest,
   now: Date = new Date(),
 ): Promise<TodayWorkoutPlan> {
-  const { gym, inventory, catalog, exercises } = await loadTodayExercises(
-    userId,
-    request.gymId ?? null,
-  );
+  const loaded = await loadTodayExercises(userId, request.gymId ?? null);
+  requireAvailableExercises(loaded);
+  const { gym, inventory, catalog, exercises } = loaded;
   const [user, recoverySets, loadSets, checkin] = await Promise.all([
     db.user.findUnique({
       where: { id: userId },
@@ -206,7 +222,13 @@ export async function buildTodayWorkoutPlan(
     lastTopSets: lastTopSets(loadSets, now),
   });
 
-  return { context, gymConstrained: inventory !== null, catalog: todayCatalog(catalog) };
+  const matched: readonly CatalogExercise[] = inventory ? context.availableExercises : catalog;
+  return {
+    context,
+    gymConstrained: inventory !== null,
+    exercises: matched,
+    catalog: todayCatalog(matched),
+  };
 }
 
 // soreness is stored as JSON: keep only a plain { group: number } map.
@@ -225,7 +247,7 @@ export function validateTodayWorkout(
   text: string,
   plan: TodayWorkoutPlan,
 ): { workout: TodayWorkout; adjustments: TodayAdjustment[] } {
-  const parsed = parseTodayWorkout(text, plan.catalog);
+  const parsed = parseTodayWorkout(text, plan.catalog, plan.context.request.minutes);
   if (!parsed.ok) {
     throw new LlmError(
       502,
@@ -236,12 +258,12 @@ export function validateTodayWorkout(
   }
   if (!plan.gymConstrained) {
     return {
-      workout: withCatalogSpelling(parsed.workout, plan.context.availableExercises),
+      workout: withCatalogSpelling(parsed.workout, plan.exercises),
       adjustments: parsed.adjustments,
     };
   }
 
-  const checked = restrictToAllowedExercises(parsed.workout, plan.context.availableExercises);
+  const checked = restrictToAllowedExercises(parsed.workout, plan.exercises);
   if (!checked.ok) {
     throw new LlmError(
       502,
@@ -294,32 +316,36 @@ export interface StartedTodayWorkout {
 // one transaction (issue #611): either both the workout and its session
 // exist, or neither. A retry with the same draft id (a lost response, a
 // double click) saves nothing new and returns the session of the first Start,
-// or starts one on that workout if that session was deleted.
+// or starts one on that workout if that session was deleted. That holds even
+// when the gym changed in between (deleted, or emptied of the catalog): the
+// gym is only checked for a draft that was not saved yet.
 //
 // The draft comes back from the client, so it is checked again as if it came
 // from the model: the strict schema (the route), the gym's exercises when a
-// gym is given, the catalog's spelling otherwise, and the catalog's cardio
-// rule when its rows are written (createGeneratedProgramExercise).
+// gym is given, the catalog's spelling otherwise, the draft step's repair
+// for the session length the draft was asked for (checkStartedWorkout), and
+// the catalog's cardio rule when its rows are written
+// (createGeneratedProgramExercise).
 export async function startTodayWorkout(
   userId: string,
   request: TodayStartRequest,
 ): Promise<StartedTodayWorkout> {
   const gymId = request.gymId ?? null;
-  const { inventory, exercises } = await loadTodayExercises(userId, gymId);
-  // Null when an exercise is not available at the chosen gym. Refused only
-  // when this draft was not saved yet: a retry returns the first Start's
-  // session even if the gym changed in between.
-  const workout: TodayWorkout | null = inventory
-    ? (() => {
-        const checked = restrictToAllowedExercises(request.workout, exercises);
-        return checked.ok ? checked.workout : null;
-      })()
-    : withCatalogSpelling(request.workout, exercises);
+  // Null when the chosen gym is not one of the user's gyms (any more):
+  // refused below, unless this draft was already saved.
+  let loaded: TodayExercises | null;
+  try {
+    loaded = await loadTodayExercises(userId, gymId);
+  } catch (err) {
+    if (!(err instanceof ApiError) || err.status !== 404) throw err;
+    loaded = null;
+  }
 
-  // The session's gym: the one chosen, else the active one, as POST
-  // /api/sessions picks it. The active gym is a reference the user owns.
+  // The session's gym: the one chosen while it is one of the user's gyms,
+  // else the active one, as POST /api/sessions picks it. The active gym is a
+  // reference the user owns.
   const sessionGymId =
-    gymId ??
+    loaded?.gym?.id ??
     (await db.user.findUnique({ where: { id: userId }, select: { activeGymId: true } }))
       ?.activeGymId ??
     null;
@@ -343,13 +369,8 @@ export async function startTodayWorkout(
         ).id;
       return { sessionId, programId: saved.programId, workoutId: saved.id, replayed: true };
     }
-    if (!workout) {
-      throw new TodayWorkoutError(
-        422,
-        'An exercise of this session is not available at the chosen gym.',
-        'not_in_gym',
-      );
-    }
+    if (!loaded) throw new ApiError(404, 'Gym not found.');
+    const workout = checkStartedWorkout(request, loaded);
 
     const { programId, workoutId } = await addWorkoutToGeneratedSessions(
       tx,
@@ -363,4 +384,43 @@ export async function startTodayWorkout(
     });
     return { sessionId: session.id, programId, workoutId, replayed: false };
   });
+}
+
+// The workout a first Start saves, checked as the draft step checks the
+// model's answer: every exercise available at the chosen gym (422
+// `not_in_gym`), and nothing the draft step's repair would change for a
+// session of the length the draft was asked for (400). That repair holds the
+// cardio to the session (issue #617: an RPE from 3 to 6, plausible machine
+// settings, cardio minutes that fit in the session) and the strength values
+// to their ranges; a draft has already been through it, so it changes
+// nothing in one the client sent back unchanged. Values are refused, not
+// repaired: the lifter would otherwise start a session other than the one
+// shown.
+function checkStartedWorkout(request: TodayStartRequest, loaded: TodayExercises): TodayWorkout {
+  requireAvailableExercises(loaded);
+  const { inventory, exercises } = loaded;
+  let workout: TodayWorkout;
+  if (inventory) {
+    const checked = restrictToAllowedExercises(request.workout, exercises);
+    if (!checked.ok) {
+      throw new TodayWorkoutError(
+        422,
+        'An exercise of this session is not available at the chosen gym.',
+        'not_in_gym',
+      );
+    }
+    workout = checked.workout;
+  } else {
+    workout = withCatalogSpelling(request.workout, exercises);
+  }
+
+  const [changed] = todayDraftAdjustments(workout, todayCatalog(exercises), request.minutes);
+  if (changed) {
+    throw new ApiError(
+      400,
+      `exercises.${changed.exerciseIndex}.${changed.field}: ` +
+        'outside what a drafted session of this length may hold.',
+    );
+  }
+  return workout;
 }

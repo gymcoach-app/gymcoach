@@ -6,6 +6,7 @@ import {
   adjustmentCardioPrescription,
   applyAdjustmentsSchema,
   touchesCardioTarget,
+  type Adjustment,
 } from '@/lib/coach-adjustments';
 import { isCardioExercise } from '@/lib/cardio-target';
 import { applyCardioPrescription, type StoredCardioTarget } from '@/lib/schemas/cardio-target';
@@ -79,6 +80,21 @@ export async function POST(req: Request, props: Params) {
         skipped.push({
           exerciseName: adj.exerciseName,
           reason: 'Exercise not found in the active program.',
+        });
+        continue;
+      }
+
+      // The sets, reps, RIR and rest of a cardio row are placeholders, and a
+      // load means nothing on it: an adjustment of a cardio exercise that
+      // carries only those (no cardio target, no note of its own) changes
+      // nothing, so it is reported as skipped rather than applied, and its
+      // summary is not written as a note (issue #617). An exercise name is
+      // one catalog exercise, so its rows are all cardio or all strength.
+      if (isCardioExercise(matches[0]!.exercise) && onlyStrengthSuggestions(adj)) {
+        skipped.push({
+          exerciseName: adj.exerciseName,
+          reason:
+            'Only sets, reps, RIR, rest or load were suggested, and they do not apply to a cardio exercise.',
         });
         continue;
       }
@@ -193,6 +209,21 @@ export async function POST(req: Request, props: Params) {
   } catch (err) {
     return handleApiError(err);
   }
+}
+
+// True when the adjustment suggests a strength value (sets, reps, RIR, rest
+// or a load) and nothing else a cardio row takes: no cardio target and no
+// note of its own.
+function onlyStrengthSuggestions(adj: Adjustment): boolean {
+  const strength = [
+    adj.suggestedRepsMin,
+    adj.suggestedRepsMax,
+    adj.suggestedSets,
+    adj.suggestedRIR,
+    adj.suggestedRestSec,
+    adj.suggestedLoad,
+  ].some((value) => value != null);
+  return strength && !touchesCardioTarget(adj) && !adj.note?.trim();
 }
 
 function buildNoteLine(

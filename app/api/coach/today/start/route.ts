@@ -11,8 +11,12 @@ import { startTodayWorkout, TodayWorkoutError } from '@/lib/today-workout';
 // session; a first Start answers 201.
 // The draft is checked again: the strict schema, the gym's exercises when a
 // gym is given (`gymId` must be one of the caller's gyms, 404 otherwise; 422
-// `not_in_gym` when an exercise is not available there), and the catalog's
-// cardio rule when it is written (400).
+// `not_in_gym` when an exercise is not available there), the draft step's
+// repair for the `minutes` the draft was asked for (400 when it would change
+// a value: the cardio plausibility rules of issue #617 included), and the
+// catalog's cardio rule when it is written (400). A replayed draft id is
+// answered before the gym is checked, so a retry still finds its session
+// after the gym was deleted or emptied.
 // No AI call is made, but each first Start writes a workout: limited per user
 // and minute so a script cannot fill the database.
 const START_PER_MINUTE = 20;
