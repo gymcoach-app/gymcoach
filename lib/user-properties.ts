@@ -1,4 +1,6 @@
 import { recordBodyweightEntry } from '@/lib/bodyweight-record';
+import { db } from '@/lib/db';
+import type { DbClient } from '@/lib/db-transaction';
 
 // User-specific profile properties writable by external agents. Only the
 // current bodyweight is supported today. Keeping the dispatch in one place
@@ -23,11 +25,14 @@ export interface UpdatedUserProperty {
 export async function updateUserProperties(
   userId: string,
   update: UserPropertiesUpdate,
+  client: DbClient = db,
 ): Promise<UpdatedUserProperty> {
   if (update.currentWeightKg !== undefined) {
-    const { entry, previousBodyweightKg } = await recordBodyweightEntry(userId, {
-      weightKg: update.currentWeightKg,
-    });
+    const { entry, previousBodyweightKg } = await recordBodyweightEntry(
+      userId,
+      { weightKg: update.currentWeightKg },
+      client,
+    );
     return {
       currentWeightKg: entry.weightKg,
       previousWeightKg: previousBodyweightKg,

@@ -1,5 +1,6 @@
 import type { Prisma } from '@/prisma/generated/client';
 import { db } from '@/lib/db';
+import { inTransaction, type DbClient } from '@/lib/db-transaction';
 import { currentBodyweightFromEntries } from '@/lib/bodyweight';
 
 export interface RecordBodyweightInput {
@@ -24,8 +25,9 @@ export interface BodyweightMutation<T> {
 export async function mutateBodyweightHistory<T>(
   userId: string,
   mutate: (tx: Prisma.TransactionClient) => Promise<T>,
+  client: DbClient = db,
 ): Promise<BodyweightMutation<T>> {
-  return db.$transaction(async (tx) => {
+  return inTransaction(client, async (tx) => {
     const locked = await tx.$queryRaw<Array<{ bodyweight: number | null }>>`
       SELECT bodyweight FROM "User" WHERE id = ${userId} FOR UPDATE`;
     const result = await mutate(tx);
@@ -46,11 +48,18 @@ export async function mutateBodyweightHistory<T>(
 }
 
 // Appends one bodyweight measurement through mutateBodyweightHistory.
-export async function recordBodyweightEntry(userId: string, input: RecordBodyweightInput) {
-  const { result: entry, previousBodyweightKg } = await mutateBodyweightHistory(userId, (tx) =>
-    tx.bodyweightEntry.create({
-      data: { userId, weightKg: input.weightKg, note: input.note ?? null },
-    }),
+export async function recordBodyweightEntry(
+  userId: string,
+  input: RecordBodyweightInput,
+  client: DbClient = db,
+) {
+  const { result: entry, previousBodyweightKg } = await mutateBodyweightHistory(
+    userId,
+    (tx) =>
+      tx.bodyweightEntry.create({
+        data: { userId, weightKg: input.weightKg, note: input.note ?? null },
+      }),
+    client,
   );
   return { entry, previousBodyweightKg };
 }

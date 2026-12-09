@@ -112,4 +112,73 @@ describe('McpSection', () => {
 
     expect(await screen.findByText('Can change: Gym equipment')).toBeInTheDocument();
   });
+
+  it('loads the recent write calls of one connection on demand', async () => {
+    const fetchMock = vi.fn(async (_url: RequestInfo | URL) =>
+      Response.json({
+        entries: [
+          {
+            id: 'e2',
+            createdAt: '2026-01-03T10:00:00.000Z',
+            tool: 'activate_program',
+            outcome: 'refused',
+            errorCode: 'missing_scope',
+          },
+          {
+            id: 'e1',
+            createdAt: '2026-01-02T10:00:00.000Z',
+            tool: 'update_program_metadata',
+            outcome: 'ok',
+            errorCode: null,
+          },
+        ],
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+    render(
+      <McpSection
+        grantableScopes={GRANTABLE}
+        initialTokens={[token({ id: 'tok-1', name: 'Planner', scopes: ['programs:write'] })]}
+      />,
+    );
+
+    // Nothing is read until the user asks.
+    expect(fetchMock).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Recent calls' }));
+
+    expect(fetchMock).toHaveBeenCalledWith('/api/mcp-tokens/tok-1/audit');
+    const region = await screen.findByRole('region', {
+      name: 'Recent write calls of this connection',
+    });
+    expect(await within(region).findByText('activate_program')).toBeInTheDocument();
+    expect(within(region).getByText('Refused')).toBeInTheDocument();
+    expect(within(region).getByText('missing_scope')).toBeInTheDocument();
+    expect(within(region).getByText('update_program_metadata')).toBeInTheDocument();
+    expect(within(region).getByText('Done')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Hide recent calls' }));
+    expect(screen.queryByRole('region')).not.toBeInTheDocument();
+  });
+
+  it('says so when a connection has no write calls, or when they cannot be loaded', async () => {
+    const fetchMock = vi
+      .fn(async (_url: RequestInfo | URL) => Response.json({ entries: [] }))
+      .mockResolvedValueOnce(Response.json({ entries: [] }))
+      .mockResolvedValueOnce(new Response('nope', { status: 500 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+    render(
+      <McpSection
+        grantableScopes={GRANTABLE}
+        initialTokens={[token({ id: 'a', name: 'Quiet' }), token({ id: 'b', name: 'Broken' })]}
+      />,
+    );
+
+    const [first, second] = screen.getAllByRole('button', { name: 'Recent calls' });
+    await user.click(first!);
+    expect(await screen.findByText('No write calls yet.')).toBeInTheDocument();
+    await user.click(second!);
+    expect(await screen.findByText('Could not load the recent calls.')).toBeInTheDocument();
+  });
 });

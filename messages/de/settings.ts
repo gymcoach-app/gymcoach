@@ -294,5 +294,18 @@ export const settings = {
     revoke: 'Verbindung widerrufen',
     revoked: 'MCP-Verbindung widerrufen.',
     revokeError: 'MCP-Verbindung konnte nicht widerrufen werden.',
+    activity: {
+      show: 'Letzte Aufrufe',
+      hide: 'Letzte Aufrufe ausblenden',
+      title: 'Letzte Schreibaufrufe dieser Verbindung',
+      loading: 'Wird geladen...',
+      empty: 'Noch keine Schreibaufrufe.',
+      error: 'Die letzten Aufrufe konnten nicht geladen werden.',
+      outcome: {
+        ok: 'Ausgeführt',
+        refused: 'Abgelehnt',
+        error: 'Fehlgeschlagen',
+      },
+    },
   },
 } satisfies MessageShape<typeof english>;

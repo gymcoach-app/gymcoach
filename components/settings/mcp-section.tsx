@@ -2,8 +2,9 @@
 
 import { useState } from 'react';
 import { useFormatter, useTranslations } from 'next-intl';
-import { Copy, KeyRound, Loader2, Plug, Trash2 } from 'lucide-react';
+import { Copy, History, KeyRound, Loader2, Plug, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -184,52 +185,146 @@ export function McpSection({ grantableScopes, initialTokens }: Props) {
             <p className="text-sm text-muted-foreground">{t('noKeys')}</p>
           ) : (
             tokens.map((token) => (
-              <div
-                key={token.id}
-                className="flex items-center justify-between gap-3 rounded-md border p-3"
-              >
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-medium">{token.name}</p>
-                  <p className="font-mono text-xs text-muted-foreground">{token.tokenPrefix}</p>
-                  <p className="text-xs text-muted-foreground">
-                    {scopeNames(token.scopes).length > 0
-                      ? t('grants', {
-                          scopes: format.list(scopeNames(token.scopes), {
-                            type: 'conjunction',
-                            style: 'narrow',
-                          }),
-                        })
-                      : t('readOnly')}
-                    {token.lastUsedAt
-                      ? ` · ${t('lastUsed', {
-                          date: format.dateTime(new Date(token.lastUsedAt), {
-                            day: '2-digit',
-                            month: '2-digit',
-                            year: 'numeric',
-                          }),
-                        })}`
-                      : ''}
-                  </p>
+              <div key={token.id} className="grid gap-2 rounded-md border p-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-medium">{token.name}</p>
+                    <p className="font-mono text-xs text-muted-foreground">{token.tokenPrefix}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {scopeNames(token.scopes).length > 0
+                        ? t('grants', {
+                            scopes: format.list(scopeNames(token.scopes), {
+                              type: 'conjunction',
+                              style: 'narrow',
+                            }),
+                          })
+                        : t('readOnly')}
+                      {token.lastUsedAt
+                        ? ` · ${t('lastUsed', {
+                            date: format.dateTime(new Date(token.lastUsedAt), {
+                              day: '2-digit',
+                              month: '2-digit',
+                              year: 'numeric',
+                            }),
+                          })}`
+                        : ''}
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    onClick={() => revokeToken(token.id)}
+                    disabled={revokingId === token.id}
+                    title={t('revoke')}
+                  >
+                    {revokingId === token.id ? (
+                      <Loader2 className="size-4 animate-spin" />
+                    ) : (
+                      <Trash2 className="size-4" />
+                    )}
+                  </Button>
                 </div>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => revokeToken(token.id)}
-                  disabled={revokingId === token.id}
-                  title={t('revoke')}
-                >
-                  {revokingId === token.id ? (
-                    <Loader2 className="size-4 animate-spin" />
-                  ) : (
-                    <Trash2 className="size-4" />
-                  )}
-                </Button>
+                <McpTokenActivity tokenId={token.id} />
               </div>
             ))
           )}
         </div>
       </CardContent>
     </Card>
+  );
+}
+
+// One row of GET /api/mcp-tokens/[id]/audit.
+export interface McpAuditEntry {
+  id: string;
+  createdAt: string;
+  tool: string;
+  outcome: 'ok' | 'refused' | 'error';
+  errorCode: string | null;
+}
+
+const OUTCOME_BADGES = {
+  ok: 'secondary',
+  refused: 'outline',
+  error: 'destructive',
+} as const;
+
+// The recent write calls of one connection (issue #331), loaded on demand so
+// the settings page does not read the audit log of every connection.
+function McpTokenActivity({ tokenId }: { tokenId: string }) {
+  const t = useTranslations('settings.mcp.activity');
+  const format = useFormatter();
+  const [open, setOpen] = useState(false);
+  const [state, setState] = useState<
+    | { kind: 'idle' }
+    | { kind: 'loading' }
+    | { kind: 'error' }
+    | { kind: 'loaded'; entries: McpAuditEntry[] }
+  >({ kind: 'idle' });
+
+  async function toggle() {
+    const next = !open;
+    setOpen(next);
+    if (!next) return;
+    setState({ kind: 'loading' });
+    try {
+      const res = await fetch(`/api/mcp-tokens/${encodeURIComponent(tokenId)}/audit`);
+      if (!res.ok) throw new Error('audit');
+      const body = (await res.json()) as { entries?: McpAuditEntry[] };
+      setState({ kind: 'loaded', entries: body.entries ?? [] });
+    } catch {
+      setState({ kind: 'error' });
+    }
+  }
+
+  return (
+    <div className="grid gap-2">
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        className="justify-start px-0 text-xs"
+        onClick={toggle}
+        aria-expanded={open}
+      >
+        <History className="size-3.5" />
+        <span className="ml-1.5">{open ? t('hide') : t('show')}</span>
+      </Button>
+      {open && (
+        <div className="grid gap-1" aria-label={t('title')} role="region">
+          {state.kind === 'loading' && (
+            <p className="text-xs text-muted-foreground">{t('loading')}</p>
+          )}
+          {state.kind === 'error' && <p className="text-xs text-destructive">{t('error')}</p>}
+          {state.kind === 'loaded' && state.entries.length === 0 && (
+            <p className="text-xs text-muted-foreground">{t('empty')}</p>
+          )}
+          {state.kind === 'loaded' && state.entries.length > 0 && (
+            <ul className="grid gap-1">
+              {state.entries.map((entry) => (
+                <li key={entry.id} className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="text-muted-foreground">
+                    {format.dateTime(new Date(entry.createdAt), {
+                      day: '2-digit',
+                      month: '2-digit',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}
+                  </span>
+                  <span className="font-mono">{entry.tool}</span>
+                  <Badge variant={OUTCOME_BADGES[entry.outcome]}>
+                    {t(`outcome.${entry.outcome}`)}
+                  </Badge>
+                  {entry.errorCode && (
+                    <span className="font-mono text-muted-foreground">{entry.errorCode}</span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </div>
   );
 }

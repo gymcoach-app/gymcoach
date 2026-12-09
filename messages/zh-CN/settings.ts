@@ -256,5 +256,18 @@ export const settings = {
     revoke: '撤销连接',
     revoked: 'MCP 连接已撤销。',
     revokeError: '撤销 MCP 连接失败。',
+    activity: {
+      show: '最近调用',
+      hide: '隐藏最近调用',
+      title: '此连接最近的写入调用',
+      loading: '加载中...',
+      empty: '暂无写入调用。',
+      error: '无法加载最近调用。',
+      outcome: {
+        ok: '已完成',
+        refused: '已拒绝',
+        error: '失败',
+      },
+    },
   },
 } satisfies MessageShape<typeof english>;
