@@ -28,7 +28,7 @@ export const session = {
   planToday: {
     title: 'Heutige Einheit für mich planen',
     description:
-      'Der Coach stellt eine Einheit aus den erholten Muskeln, deiner verfügbaren Zeit und der Ausstattung des gewählten Gyms zusammen. Sie wird in deinem Programm „Generated sessions“ gespeichert.',
+      'Der Coach entwirft eine Einheit aus den erholten Muskeln, deiner verfügbaren Zeit und der Ausstattung des gewählten Studios. Prüfe sie und starte sie dann: Sie wird in deinem Programm mit generierten Einheiten gespeichert.',
     minutes: 'Verfügbare Zeit',
     minutesOption: '{minutes} Min.',
     focus: 'Schwerpunkt',
@@ -40,12 +40,24 @@ export const session = {
       PUSH: 'Drücken',
       PULL: 'Ziehen',
     },
-    action: 'Planen und starten',
+    action: 'Meine Einheit planen',
     planning: 'Deine Einheit wird geplant...',
     error: 'Die Einheit konnte nicht geplant werden. Bitte versuche es erneut.',
     noAvailableExercise:
       'Keine Übung aus deinem Katalog ist in diesem Gym verfügbar. Wähle ein anderes Gym oder prüfe seine Ausstattung in den Einstellungen.',
     rateLimited: 'Zu viele Anfragen. Bitte warte einen Moment.',
+    previewDescription: 'Erst beim Start dieser Einheit wird etwas gespeichert.',
+    start: 'Diese Einheit starten',
+    regenerate: 'Neu erstellen',
+    exerciseSets: '{sets} x {min}-{max} Wdh.',
+    exerciseCardio: '{minutes} Min.',
+    adjustedTitle:
+      '{count, plural, one {# Wert angepasst} other {# Werte angepasst}}, damit sie in die erlaubten Bereiche passen',
+    adjustedDescription:
+      'Die KI hat Werte geliefert, die GymCoach nicht akzeptiert. Jeder wurde auf den nächsten erlaubten Wert gesetzt, nie auf eine schwerere Vorgabe.',
+    adjustedItem: '{exercise} - {field}: {received} → {used}',
+    notInGym:
+      'Eine Übung dieser Einheit ist in diesem Studio nicht mehr verfügbar. Erstelle die Einheit neu.',
   },
   trainingGym: 'Gym für diese Einheit',
   trainingGymDescription:

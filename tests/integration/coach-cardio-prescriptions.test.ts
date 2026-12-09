@@ -17,6 +17,7 @@ const mockUserId = vi.mocked(getCurrentUserId);
 
 import { POST as buildProgram } from '@/app/api/programs/build/route';
 import { POST as planToday } from '@/app/api/coach/today/route';
+import { POST as startToday } from '@/app/api/coach/today/start/route';
 import { POST as applyAdjustments } from '@/app/api/coach/[id]/apply/route';
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
@@ -70,6 +71,20 @@ function jsonReq(body: unknown): Request {
 }
 
 const idParams = (id: string) => ({ params: Promise.resolve({ id }) });
+
+// "Plan today" drafts, then saves on Start (issue #611): the draft is sent
+// back as the card sends it, and the saved session is returned with the
+// draft's adjustments.
+async function planAndStart(body: { minutes: number; focus?: string }) {
+  const planned = await planToday(jsonReq(body));
+  if (planned.status !== 200) return { status: planned.status, programId: '', adjustments: [] };
+  const draft = (await planned.json()) as { draftId: string; workout: unknown; adjustments: unknown[] };
+  const started = await startToday(
+    jsonReq({ draftId: draft.draftId, minutes: body.minutes, gymId: null, workout: draft.workout }),
+  );
+  const out = (await started.json()) as { programId: string };
+  return { status: started.status, programId: out.programId, adjustments: draft.adjustments };
+}
 
 const CARDIO_COLUMNS = {
   targetDurationSec: true,
@@ -399,7 +414,7 @@ describe('a generated program saves cardio in cardio terms', () => {
       // The model names it without the catalog's capital and calls it cardio.
       const sled = { ...sledAsCardio, name: 'sled push' };
       useModelAnswer(JSON.stringify({ name: 'Sleds - 20 min', exercises: [sled] }));
-      const refused = await planToday(jsonReq({ minutes: 20 }));
+      const refused = await planAndStart({ minutes: 20 });
       expect(refused.status).toBe(502);
       expect(await db.program.count({ where: { userId: user.id } })).toBe(0);
 
@@ -410,9 +425,8 @@ describe('a generated program saves cardio in cardio terms', () => {
           exercises: [{ ...sled, targetRepsMin: 8, targetRepsMax: 10, targetRIR: 2, restSec: 90 }],
         }),
       );
-      const res = await planToday(jsonReq({ minutes: 20 }));
-      expect(res.status).toBe(201);
-      const out = (await res.json()) as { programId: string; adjustments: unknown[] };
+      const out = await planAndStart({ minutes: 20 });
+      expect(out.status).toBe(201);
       expect(out.adjustments).toEqual([
         { exerciseIndex: 0, field: 'targetDurationMin', received: 1, used: null },
         { exerciseIndex: 0, field: 'targetRpe', received: 8, used: null },
@@ -521,9 +535,8 @@ describe('POST /api/coach/today with a cardio exercise', () => {
         ],
       }),
     );
-    const res = await planToday(jsonReq({ minutes: 30 }));
-    expect(res.status).toBe(201);
-    const out = (await res.json()) as { programId: string; adjustments: unknown[] };
+    const out = await planAndStart({ minutes: 30 });
+    expect(out.status).toBe(201);
     // Out of range is removed, never moved to a bound; and this path keeps
     // no heart rate target, even a valid one.
     expect(out.adjustments).toEqual([
@@ -563,9 +576,8 @@ describe('POST /api/coach/today with a cardio exercise', () => {
         ],
       }),
     );
-    const res = await planToday(jsonReq({ minutes: 30 }));
-    expect(res.status).toBe(201);
-    const out = (await res.json()) as { programId: string; adjustments: unknown[] };
+    const out = await planAndStart({ minutes: 30 });
+    expect(out.status).toBe(201);
     expect(out.adjustments).toEqual([
       { exerciseIndex: 0, field: 'targetRpe', received: 10, used: null },
       { exerciseIndex: 0, field: 'targetSpeedKmh', received: 40, used: null },
@@ -576,6 +588,77 @@ describe('POST /api/coach/today with a cardio exercise', () => {
     const rows = await rowsOf(out.programId);
     expect(rows.get('Treadmill')).toMatchObject({ ...NO_TARGET, targetDurationSec: 1200 });
     expect(rows.get('Rowing machine')).toMatchObject({ ...NO_TARGET, ...placeholders });
+  });
+
+  // Issue #611 on top of #617: the draft comes back from the client, so Start
+  // holds it to the same rules for the length it was drafted for. A value the
+  // draft step would have removed is refused, never saved.
+  it('refuses on Start a cardio value the draft step would have removed', async () => {
+    const user = await db.user.create({ data: { email: 'today-start-cardio@test.dev', passwordHash: 'x' } });
+    await db.exercise.create({
+      data: { userId: user.id, name: 'Treadmill', muscleGroup: 'OTHER', category: 'CARDIO', equipmentType: 'CARDIO' },
+    });
+    actAs(user.id);
+    const treadmill = {
+      name: 'Treadmill',
+      muscleGroup: 'OTHER',
+      category: 'CARDIO',
+      equipmentType: 'CARDIO',
+      targetSets: 1,
+      targetDurationMin: 10,
+      targetRpe: 5,
+    };
+    useModelAnswer(JSON.stringify({ name: 'Run - 20 min', exercises: [treadmill] }));
+    const planned = await planToday(jsonReq({ minutes: 20 }));
+    expect(planned.status).toBe(200);
+    const draft = (await planned.json()) as {
+      draftId: string;
+      workout: { name: string; exercises: Array<Record<string, unknown>> };
+      adjustments: unknown[];
+    };
+    expect(draft.adjustments).toEqual([]);
+    const withExercise = (changes: Record<string, unknown>) => ({
+      ...draft.workout,
+      exercises: [{ ...draft.workout.exercises[0], ...changes }],
+    });
+
+    for (const [workout, field] of [
+      [withExercise({ targetRpe: 9 }), 'targetRpe'],
+      [withExercise({ targetSpeedKmh: 40 }), 'targetSpeedKmh'],
+      [withExercise({ targetInclinePct: 30 }), 'targetInclinePct'],
+      // This path keeps no heart rate target (the model does not know the
+      // user's maximum heart rate).
+      [withExercise({ targetHrMinBpm: 120, targetHrMaxBpm: 140 }), 'targetHrMinBpm'],
+      // 120 cardio minutes in a 20-minute session.
+      [withExercise({ targetDurationMin: 120 }), 'targetDurationMin'],
+      [withExercise({ targetDurationMin: 10, targetSets: 4 }), 'targetDurationMin'],
+      // The catalog decides what is cardio, not the label sent back.
+      [withExercise({ category: 'COMPOUND', equipmentType: 'MACHINE', targetRpe: 9 }), 'targetRpe'],
+    ] as const) {
+      const res = await startToday(
+        jsonReq({ draftId: draft.draftId, minutes: 20, gymId: null, workout }),
+      );
+      expect(res.status, field).toBe(400);
+      expect((await res.json()).error).toContain(`exercises.0.${field}`);
+    }
+    // The minutes sent back are the bound: the draft does not fit in less.
+    const shorter = await startToday(
+      jsonReq({ draftId: draft.draftId, minutes: 15, gymId: null, workout: withExercise({ targetDurationMin: 20 }) }),
+    );
+    expect(shorter.status).toBe(400);
+    expect(await db.program.count({ where: { userId: user.id } })).toBe(0);
+    expect(await db.session.count({ where: { userId: user.id } })).toBe(0);
+
+    // The draft as it was shown starts.
+    const started = await startToday(
+      jsonReq({ draftId: draft.draftId, minutes: 20, gymId: null, workout: draft.workout }),
+    );
+    expect(started.status).toBe(201);
+    const { programId } = (await started.json()) as { programId: string };
+    expect((await rowsOf(programId)).get('Treadmill')).toMatchObject({
+      targetDurationSec: 600,
+      targetRpe: 5,
+    });
   });
 
   // Issue #617: one list decides both what is cardio and the spelling the
@@ -616,9 +699,8 @@ describe('POST /api/coach/today with a cardio exercise', () => {
         ],
       }),
     );
-    const res = await planToday(jsonReq({ minutes: 30, focus: 'PULL' }));
-    expect(res.status).toBe(201);
-    const { programId } = (await res.json()) as { programId: string };
+    const { status, programId } = await planAndStart({ minutes: 30, focus: 'PULL' });
+    expect(status).toBe(201);
     const [row] = [...(await rowsOf(programId)).values()];
     // Saved on one of the two catalog exercises, never a third, and in the
     // terms of the one it was saved on.

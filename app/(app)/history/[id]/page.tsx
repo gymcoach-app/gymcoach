@@ -41,6 +41,7 @@ import { TrackDecoupling } from '@/components/history/track-decoupling';
 import { sessionHrTrackSchema } from '@/lib/schemas/watch-file';
 import { getExerciseDisplayName } from '@/i18n/exercise-names';
 import { getTrainingDisplayName } from '@/i18n/training-names';
+import { programDisplayName } from '@/lib/generated-sessions';
 import { dateKeyInTimeZone, resolveCalendarTimeZone } from '@/lib/history-calendar';
 
 interface Params {
@@ -81,7 +82,7 @@ export default async function HistorySessionPage(props: Params) {
       where: { id: params.id },
       include: {
         workout: { select: { name: true } },
-        program: { select: { name: true } },
+        program: { select: { name: true, kind: true } },
         sets: {
           orderBy: [{ exerciseId: 'asc' }, { block: 'asc' }, { setNumber: 'asc' }],
           include: {
@@ -175,7 +176,10 @@ export default async function HistorySessionPage(props: Params) {
   const hasHeartRate = session.avgHr != null || session.maxHr != null || hrTrack.length > 0;
   const sessionTitle = session.workout?.name
     ? getTrainingDisplayName(session.workout.name, locale)
-    : t('freeSession');
+    : // A generated session whose workout was pruned (issue #611).
+      session.program?.kind === 'GENERATED_SESSIONS'
+      ? common('generatedSession')
+      : t('freeSession');
   // "Copy as text" (issue #405) recaps a FINISHED session only, like the TCX
   // export: an in-progress session is not a log worth pasting yet.
   const workoutText =
@@ -346,7 +350,9 @@ export default async function HistorySessionPage(props: Params) {
             <div className="mt-1 flex flex-wrap gap-1.5">
               {session.program && (
                 <Badge variant="secondary">
-                  {getTrainingDisplayName(session.program.name, locale)}
+                  {programDisplayName(session.program, common('generatedSessionsProgram'), (name) =>
+                    getTrainingDisplayName(name, locale),
+                  )}
                 </Badge>
               )}
               <Badge variant="outline" className="gap-1">

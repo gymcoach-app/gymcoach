@@ -1,19 +1,26 @@
+import { randomUUID } from 'node:crypto';
 import { ApiError } from '@/lib/api';
 import { db } from '@/lib/db';
 import { buildGymInventory, isAvailableAtGym } from '@/lib/exercise-filters';
 import { getLlmProvider, LlmError } from '@/lib/llm';
 import { detailOfIssue } from '@/lib/llm/output-detail';
 import { computeMuscleRecovery, recoveryWindowStart } from '@/lib/muscle-recovery';
-import { addWorkoutToGeneratedSessions } from '@/lib/program-generation';
+import {
+  addWorkoutToGeneratedSessions,
+  findGeneratedSessionWorkout,
+  lockGeneratedSessions,
+} from '@/lib/program-generation';
 import { READINESS_RECENCY_HOURS } from '@/lib/progression';
 import { TODAY_WORKOUT_SYSTEM_PROMPT } from '@/lib/prompts/program-system-prompt';
 import {
   parseTodayWorkout,
   restrictToAllowedExercises,
   todayCatalog,
+  todayDraftAdjustments,
   withCatalogSpelling,
   type TodayCatalog,
   type TodayAdjustment,
+  type TodayStartRequest,
   type TodayWorkout,
   type TodayWorkoutRequest,
 } from '@/lib/schemas/today-workout';
@@ -37,7 +44,7 @@ export class TodayWorkoutError extends ApiError {
   constructor(
     status: number,
     message: string,
-    public code: 'no_available_exercise',
+    public code: 'no_available_exercise' | 'not_in_gym',
   ) {
     super(status, message);
   }
@@ -64,6 +71,67 @@ interface CatalogExercise {
   equipmentType: string | null;
 }
 
+// The user's catalog and, with a gym, the part of it available there.
+// Throws ApiError 404 when `gymId` is not one of the user's gyms, before
+// anything about that gym is read. Shared by the draft and the Start step,
+// which checks the draft it is sent again.
+async function loadTodayExercises(userId: string, gymId: string | null) {
+  const [gym, catalog] = await Promise.all([
+    gymId
+      ? db.gym.findFirst({
+          where: { id: gymId, userId },
+          select: {
+            id: true,
+            name: true,
+            dumbbellWeights: true,
+            plateWeights: true,
+            barWeights: true,
+            equipment: {
+              orderBy: { name: 'asc' },
+              select: {
+                name: true,
+                equipmentType: true,
+                exerciseLinks: { select: { exerciseId: true } },
+              },
+            },
+            exerciseConfigs: {
+              select: { exerciseId: true, isAvailable: true, weightOptions: true },
+            },
+          },
+        })
+      : null,
+    db.exercise.findMany({
+      where: { userId },
+      select: { id: true, name: true, muscleGroup: true, category: true, equipmentType: true },
+      orderBy: { name: 'asc' },
+    }),
+  ]);
+  if (gymId && !gym) throw new ApiError(404, 'Gym not found.');
+
+  // With a gym, only what the app's own "what my gym has" rule keeps
+  // (lib/exercise-filters.ts): linked to an item of the gym, loaded there,
+  // free weights the gym holds, bodyweight, or a type a saved gym cannot rule
+  // out; never an exercise switched off for that gym.
+  const inventory = gym ? buildGymInventory(gym) : null;
+  const exercises = inventory
+    ? catalog.filter((exercise) => isAvailableAtGym(exercise, inventory))
+    : catalog;
+  return { gym, inventory, catalog, exercises };
+}
+
+type TodayExercises = Awaited<ReturnType<typeof loadTodayExercises>>;
+
+// TodayWorkoutError 422 when the chosen gym offers none of the catalog.
+function requireAvailableExercises({ inventory, exercises }: TodayExercises): void {
+  if (inventory && exercises.length === 0) {
+    throw new TodayWorkoutError(
+      422,
+      'No exercise of your catalog is available at this gym.',
+      'no_available_exercise',
+    );
+  }
+}
+
 // Loads what the model needs and shapes it (issue #539). Throws ApiError 404
 // when `gymId` is not one of the user's gyms: the ownership check, done before
 // anything about that gym is read.
@@ -72,40 +140,13 @@ export async function buildTodayWorkoutPlan(
   request: TodayWorkoutRequest,
   now: Date = new Date(),
 ): Promise<TodayWorkoutPlan> {
-  const gym = request.gymId
-    ? await db.gym.findFirst({
-        where: { id: request.gymId, userId },
-        select: {
-          id: true,
-          name: true,
-          dumbbellWeights: true,
-          plateWeights: true,
-          barWeights: true,
-          equipment: {
-            orderBy: { name: 'asc' },
-            select: {
-              name: true,
-              equipmentType: true,
-              exerciseLinks: { select: { exerciseId: true } },
-            },
-          },
-          exerciseConfigs: {
-            select: { exerciseId: true, isAvailable: true, weightOptions: true },
-          },
-        },
-      })
-    : null;
-  if (request.gymId && !gym) throw new ApiError(404, 'Gym not found.');
-
-  const [user, catalog, recoverySets, loadSets, checkin] = await Promise.all([
+  const loaded = await loadTodayExercises(userId, request.gymId ?? null);
+  requireAvailableExercises(loaded);
+  const { gym, inventory, catalog, exercises } = loaded;
+  const [user, recoverySets, loadSets, checkin] = await Promise.all([
     db.user.findUnique({
       where: { id: userId },
       select: { goal: true, weeklyFrequency: true },
-    }),
-    db.exercise.findMany({
-      where: { userId },
-      select: { id: true, name: true, muscleGroup: true, category: true, equipmentType: true },
-      orderBy: { name: 'asc' },
     }),
     db.set.findMany({
       where: {
@@ -125,7 +166,9 @@ export async function buildTodayWorkoutPlan(
         session: { userId },
         isWarmup: false,
         durationSec: null,
-        completedAt: { gte: new Date(now.getTime() - LAST_LOADS_LOOKBACK_DAYS * 24 * MS_PER_HOUR) },
+        completedAt: {
+          gte: new Date(now.getTime() - LAST_LOADS_LOOKBACK_DAYS * 24 * MS_PER_HOUR),
+        },
       },
       select: { exerciseId: true, sessionId: true, weight: true, reps: true, completedAt: true },
       orderBy: { completedAt: 'desc' },
@@ -140,22 +183,6 @@ export async function buildTodayWorkoutPlan(
       select: { readiness: true, sleepQuality: true, soreness: true },
     }),
   ]);
-
-  // With a gym, only what the app's own "what my gym has" rule keeps
-  // (lib/exercise-filters.ts): linked to an item of the gym, loaded there,
-  // free weights the gym holds, bodyweight, or a type a saved gym cannot rule
-  // out; never an exercise switched off for that gym.
-  const inventory = gym ? buildGymInventory(gym) : null;
-  const exercises = inventory
-    ? catalog.filter((exercise) => isAvailableAtGym(exercise, inventory))
-    : catalog;
-  if (inventory && exercises.length === 0) {
-    throw new TodayWorkoutError(
-      422,
-      'No exercise of your catalog is available at this gym.',
-      'no_available_exercise',
-    );
-  }
 
   const recovery = computeMuscleRecovery(
     recoverySets.map((set) => ({
@@ -248,30 +275,152 @@ export function validateTodayWorkout(
   return { workout: checked.workout, adjustments: parsed.adjustments };
 }
 
-export interface GeneratedTodayWorkout {
-  programId: string;
-  workoutId: string;
-  name: string;
-  exerciseCount: number;
-  // Values the repair step moved into range before saving (issue #601 rule).
+// A drafted session (issue #611): shown to the lifter before anything is
+// saved. `draftId` is the idempotency key of its Start step.
+export interface TodayWorkoutDraft {
+  draftId: string;
+  workout: TodayWorkout;
+  // Values the repair step moved into range (issue #601 rule).
   adjustments: TodayAdjustment[];
 }
 
-// Generates today's session and saves it as an ordinary workout of the user's
-// "Generated sessions" program. Nothing is written unless the model's answer
-// passed every check.
-export async function generateTodayWorkout(
+// Drafts today's session. Writes nothing: the lifter sees the draft first and
+// saves it with startTodayWorkout. The call is marked with its task so the
+// demo provider routes on it, not on the prompt's wording (issue #611).
+export async function draftTodayWorkout(
   userId: string,
   request: TodayWorkoutRequest,
-): Promise<GeneratedTodayWorkout> {
+): Promise<TodayWorkoutDraft> {
   const plan = await buildTodayWorkoutPlan(userId, request);
   const provider = getLlmProvider();
   const { text } = await provider.complete({
     system: TODAY_WORKOUT_SYSTEM_PROMPT,
     messages: [{ role: 'user', content: todayUserMessage(plan.context) }],
     maxTokens: 4000,
+    task: 'today-workout',
   });
   const { workout, adjustments } = validateTodayWorkout(text, plan);
-  const saved = await addWorkoutToGeneratedSessions(userId, workout);
-  return { ...saved, name: workout.name, exerciseCount: workout.exercises.length, adjustments };
+  return { draftId: randomUUID(), workout, adjustments };
+}
+
+export interface StartedTodayWorkout {
+  sessionId: string;
+  programId: string;
+  workoutId: string;
+  // True when this draft had already been saved by an earlier Start: nothing
+  // new was saved and the session of that first Start is returned.
+  replayed: boolean;
+}
+
+// Saves a drafted session in the generated sessions program and starts it, in
+// one transaction (issue #611): either both the workout and its session
+// exist, or neither. A retry with the same draft id (a lost response, a
+// double click) saves nothing new and returns the session of the first Start,
+// or starts one on that workout if that session was deleted. That holds even
+// when the gym changed in between (deleted, or emptied of the catalog): the
+// gym is only checked for a draft that was not saved yet.
+//
+// The draft comes back from the client, so it is checked again as if it came
+// from the model: the strict schema (the route), the gym's exercises when a
+// gym is given, the catalog's spelling otherwise, the draft step's repair
+// for the session length the draft was asked for (checkStartedWorkout), and
+// the catalog's cardio rule when its rows are written
+// (createGeneratedProgramExercise).
+export async function startTodayWorkout(
+  userId: string,
+  request: TodayStartRequest,
+): Promise<StartedTodayWorkout> {
+  const gymId = request.gymId ?? null;
+  // Null when the chosen gym is not one of the user's gyms (any more):
+  // refused below, unless this draft was already saved.
+  let loaded: TodayExercises | null;
+  try {
+    loaded = await loadTodayExercises(userId, gymId);
+  } catch (err) {
+    if (!(err instanceof ApiError) || err.status !== 404) throw err;
+    loaded = null;
+  }
+
+  // The session's gym: the one chosen while it is one of the user's gyms,
+  // else the active one, as POST /api/sessions picks it. The active gym is a
+  // reference the user owns.
+  const sessionGymId =
+    loaded?.gym?.id ??
+    (await db.user.findUnique({ where: { id: userId }, select: { activeGymId: true } }))
+      ?.activeGymId ??
+    null;
+
+  return db.$transaction(async (tx) => {
+    await lockGeneratedSessions(tx, userId);
+    const saved = await findGeneratedSessionWorkout(tx, userId, request.draftId);
+    if (saved) {
+      const session = await tx.session.findFirst({
+        where: { userId, workoutId: saved.id },
+        orderBy: { startedAt: 'desc' },
+        select: { id: true },
+      });
+      const sessionId =
+        session?.id ??
+        (
+          await tx.session.create({
+            data: { userId, workoutId: saved.id, programId: saved.programId, gymId: sessionGymId },
+            select: { id: true },
+          })
+        ).id;
+      return { sessionId, programId: saved.programId, workoutId: saved.id, replayed: true };
+    }
+    if (!loaded) throw new ApiError(404, 'Gym not found.');
+    const workout = checkStartedWorkout(request, loaded);
+
+    const { programId, workoutId } = await addWorkoutToGeneratedSessions(
+      tx,
+      userId,
+      workout,
+      request.draftId,
+    );
+    const session = await tx.session.create({
+      data: { userId, workoutId, programId, gymId: sessionGymId },
+      select: { id: true },
+    });
+    return { sessionId: session.id, programId, workoutId, replayed: false };
+  });
+}
+
+// The workout a first Start saves, checked as the draft step checks the
+// model's answer: every exercise available at the chosen gym (422
+// `not_in_gym`), and nothing the draft step's repair would change for a
+// session of the length the draft was asked for (400). That repair holds the
+// cardio to the session (issue #617: an RPE from 3 to 6, plausible machine
+// settings, cardio minutes that fit in the session) and the strength values
+// to their ranges; a draft has already been through it, so it changes
+// nothing in one the client sent back unchanged. Values are refused, not
+// repaired: the lifter would otherwise start a session other than the one
+// shown.
+function checkStartedWorkout(request: TodayStartRequest, loaded: TodayExercises): TodayWorkout {
+  requireAvailableExercises(loaded);
+  const { inventory, exercises } = loaded;
+  let workout: TodayWorkout;
+  if (inventory) {
+    const checked = restrictToAllowedExercises(request.workout, exercises);
+    if (!checked.ok) {
+      throw new TodayWorkoutError(
+        422,
+        'An exercise of this session is not available at the chosen gym.',
+        'not_in_gym',
+      );
+    }
+    workout = checked.workout;
+  } else {
+    workout = withCatalogSpelling(request.workout, exercises);
+  }
+
+  const [changed] = todayDraftAdjustments(workout, todayCatalog(exercises), request.minutes);
+  if (changed) {
+    throw new ApiError(
+      400,
+      `exercises.${changed.exerciseIndex}.${changed.field}: ` +
+        'outside what a drafted session of this length may hold.',
+    );
+  }
+  return workout;
 }

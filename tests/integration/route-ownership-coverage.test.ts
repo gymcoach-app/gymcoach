@@ -51,6 +51,8 @@ const COVERED_ELSEWHERE: Record<string, string> = {
   'app/api/mcp-tokens/[id]/audit/route.ts': 'tests/integration/mcp-write-audit.test.ts',
   // Plan today's session (issue #539): a stranger's gymId is 404 there.
   'app/api/coach/today/route.ts': 'tests/integration/coach-today-route.test.ts',
+  // Start a drafted session (issue #611): a stranger's gymId is 404 there.
+  'app/api/coach/today/start/route.ts': 'tests/integration/coach-today-route.test.ts',
 };
 
 // Routes that take a resource id in the request body AND are not already
@@ -67,6 +69,7 @@ const BODY_ADDRESSED_ROUTES: string[] = [
   'app/api/coach/chat/route.ts', // conversationId
   'app/api/gyms/route.ts', // exerciseConfigs[].exerciseId
   'app/api/coach/today/route.ts', // gymId
+  'app/api/coach/today/start/route.ts', // gymId
 ];
 
 function findParameterizedRoutes(dir: string): string[] {

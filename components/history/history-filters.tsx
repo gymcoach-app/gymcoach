@@ -14,9 +14,10 @@ import {
 } from '@/components/ui/select';
 import { useTrainingName } from '@/components/shared/use-training-name';
 import { buildHistoryCsvHref } from '@/lib/history-calendar';
+import { programDisplayName, type ProgramNameFields } from '@/lib/generated-sessions';
 
 interface Props {
-  programs: { id: string; name: string }[];
+  programs: ({ id: string } & ProgramNameFields)[];
   selectedProgramId?: string;
   selectedMonth: string;
 }
@@ -24,6 +25,7 @@ interface Props {
 export function HistoryFilters({ programs, selectedProgramId, selectedMonth }: Props) {
   const t = useTranslations('history.filters');
   const trainingName = useTrainingName();
+  const common = useTranslations('common');
   const router = useRouter();
   const search = useSearchParams();
   const [isPending, startTransition] = useTransition();
@@ -55,7 +57,7 @@ export function HistoryFilters({ programs, selectedProgramId, selectedMonth }: P
           <SelectItem value="all">{t('allPrograms')}</SelectItem>
           {programs.map((program) => (
             <SelectItem key={program.id} value={program.id}>
-              {trainingName(program.name)}
+              {programDisplayName(program, common('generatedSessionsProgram'), trainingName)}
             </SelectItem>
           ))}
         </SelectContent>

@@ -8,6 +8,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Badge } from '@/components/ui/badge';
 import { getHomeInsight } from '@/lib/home-insight';
 import { getTrainingDisplayName } from '@/i18n/training-names';
+import { programDisplayName } from '@/lib/generated-sessions';
 
 const DAY_KEYS = [
   'monday',
@@ -121,7 +122,11 @@ export default async function DashboardPage() {
               <CardTitle className="text-base">{t('emptyProgram')}</CardTitle>
               <CardDescription>
                 {t('emptyProgramDescription', {
-                  name: getTrainingDisplayName(activeProgram.name, locale),
+                  name: programDisplayName(
+                    activeProgram,
+                    common('generatedSessionsProgram'),
+                    (name) => getTrainingDisplayName(name, locale),
+                  ),
                 })}
               </CardDescription>
             </CardHeader>
@@ -143,7 +148,11 @@ export default async function DashboardPage() {
                 <CardTitle className="text-base">{t('startSession')}</CardTitle>
                 <CardDescription>
                   {t('activeProgram', {
-                    name: getTrainingDisplayName(activeProgram.name, locale),
+                    name: programDisplayName(
+                      activeProgram,
+                      common('generatedSessionsProgram'),
+                      (name) => getTrainingDisplayName(name, locale),
+                    ),
                   })}
                 </CardDescription>
               </CardHeader>

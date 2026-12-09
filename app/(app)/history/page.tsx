@@ -14,6 +14,7 @@ import {
 } from '@/components/history/history-calendar';
 import { getExerciseDisplayName } from '@/i18n/exercise-names';
 import { getTrainingDisplayName } from '@/i18n/training-names';
+import { programDisplayName } from '@/lib/generated-sessions';
 import {
   formatMonthKey,
   getMonthQueryRange,
@@ -30,7 +31,10 @@ interface SearchParams {
 
 export default async function HistoryPage(props: { searchParams: Promise<SearchParams> }) {
   const t = await getTranslations('history');
+  const common = await getTranslations('common');
   const locale = await getLocale();
+  const generatedLabel = common('generatedSessionsProgram');
+  const localize = (name: string) => getTrainingDisplayName(name, locale);
   const searchParams = await props.searchParams;
   const timeZone = resolveCalendarTimeZone(searchParams.tz, await getTimeZone());
   const auth = await requireSession();
@@ -50,7 +54,7 @@ export default async function HistoryPage(props: { searchParams: Promise<SearchP
       orderBy: { startedAt: 'asc' },
       include: {
         workout: { select: { name: true } },
-        program: { select: { name: true } },
+        program: { select: { name: true, kind: true } },
         sets: {
           select: {
             weight: true,
@@ -67,7 +71,7 @@ export default async function HistoryPage(props: { searchParams: Promise<SearchP
     db.program.findMany({
       where: { userId: auth.userId },
       orderBy: [{ isActive: 'desc' }, { startDate: 'desc' }],
-      select: { id: true, name: true },
+      select: { id: true, name: true, kind: true },
     }),
     db.user.findUnique({
       where: { id: auth.userId },
@@ -81,7 +85,7 @@ export default async function HistoryPage(props: { searchParams: Promise<SearchP
     db.workout.findMany({
       where: { program: { userId: auth.userId } },
       orderBy: [{ program: { isActive: 'desc' } }, { programId: 'asc' }, { order: 'asc' }],
-      select: { id: true, name: true, program: { select: { name: true } } },
+      select: { id: true, name: true, program: { select: { name: true, kind: true } } },
     }),
     db.gym.findMany({
       where: { userId: auth.userId },
@@ -125,9 +129,12 @@ export default async function HistoryPage(props: { searchParams: Promise<SearchP
         ? getTrainingDisplayName(session.workout.name, locale)
         : isCardio
           ? cardioName
-          : t('freeSession'),
+          : // A generated session whose workout was pruned (issue #611).
+            session.program?.kind === 'GENERATED_SESSIONS'
+            ? common('generatedSession')
+            : t('freeSession'),
       programName: session.program?.name
-        ? getTrainingDisplayName(session.program.name, locale)
+        ? programDisplayName(session.program, generatedLabel, localize)
         : null,
       workingSets: working.length,
       volumeLabel: isCardio
@@ -161,7 +168,7 @@ export default async function HistoryPage(props: { searchParams: Promise<SearchP
             activeGymId={user?.activeGymId ?? null}
             workouts={workouts.map((workout) => ({
               id: workout.id,
-              name: `${getTrainingDisplayName(workout.program.name, locale)} - ${getTrainingDisplayName(workout.name, locale)}`,
+              name: `${programDisplayName(workout.program, generatedLabel, localize)} - ${getTrainingDisplayName(workout.name, locale)}`,
             }))}
           />
         </div>

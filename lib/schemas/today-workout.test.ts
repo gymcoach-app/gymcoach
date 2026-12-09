@@ -13,6 +13,7 @@ import {
   restrictToAllowedExercises,
   todayCardioLimits,
   todayCatalog,
+  todayDraftAdjustments,
   todayWorkoutRequestSchema,
   withCatalogSpelling,
   type TodayWorkout,
@@ -372,7 +373,11 @@ describe('parseTodayWorkout', () => {
         answer({
           exercises: [
             exercise(),
-            rower({ targetRpe: TODAY_CARDIO_RPE_MAX + 4, targetSpeedKmh: 40, targetInclinePct: 40 }),
+            rower({
+              targetRpe: TODAY_CARDIO_RPE_MAX + 4,
+              targetSpeedKmh: 40,
+              targetInclinePct: 40,
+            }),
           ],
         }),
         undefined,
@@ -453,6 +458,66 @@ describe('parseTodayWorkout', () => {
   it('refuses a JSON array or a scalar', () => {
     expect(parseTodayWorkout('[1, 2, 3]').ok).toBe(false);
     expect(parseTodayWorkout('"just text"').ok).toBe(false);
+  });
+});
+
+// Issue #611: Start runs the draft step's repair again on the workout the
+// client sends back.
+describe('todayDraftAdjustments', () => {
+  const catalog = todayCatalog([
+    { name: 'Barbell bench press', category: 'COMPOUND', equipmentType: 'BARBELL' },
+    { name: 'Rowing machine', category: 'CARDIO', equipmentType: 'CARDIO' },
+  ]);
+  const rower = (patch: Record<string, unknown>) => ({
+    name: 'Rowing machine',
+    muscleGroup: 'OTHER',
+    category: 'CARDIO',
+    equipmentType: 'CARDIO',
+    targetSets: 1,
+    targetDurationMin: 10,
+    ...patch,
+  });
+
+  it('changes nothing in a draft, even one the repair step changed', () => {
+    const parsed = parseTodayWorkout(
+      answer({
+        exercises: [
+          exercise({ targetSets: 25, restSec: 5 }),
+          rower({ targetRpe: 9, targetSpeedKmh: 40, targetHrMinBpm: 120 }),
+          rower({ targetDurationMin: 300, targetRpe: 5 }),
+        ],
+      }),
+      catalog,
+      30,
+    );
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.adjustments).not.toEqual([]);
+    expect(todayDraftAdjustments(parsed.workout, catalog, 30)).toEqual([]);
+  });
+
+  it('reports what a draft of that length could not hold', () => {
+    const parsed = parseTodayWorkout(
+      answer({ exercises: [exercise(), rower({ targetRpe: 5 })] }),
+      catalog,
+      30,
+    );
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    const [bench, row] = parsed.workout.exercises;
+    const sent = (patch: Record<string, unknown>): TodayWorkout => ({
+      ...parsed.workout,
+      exercises: [bench!, { ...row!, ...patch }],
+    });
+    expect(todayDraftAdjustments(sent({}), catalog, 30)).toEqual([]);
+    expect(todayDraftAdjustments(sent({ targetRpe: 9 }), catalog, 30)).toEqual([
+      { exerciseIndex: 1, field: 'targetRpe', received: 9, used: null },
+    ]);
+    // The same 10 minutes do not fit in a shorter session.
+    expect(todayDraftAdjustments(sent({ targetSets: 4 }), catalog, 30)).toEqual([
+      { exerciseIndex: 1, field: 'targetDurationMin', received: 10, used: null },
+      { exerciseIndex: 1, field: 'targetRpe', received: 5, used: null },
+    ]);
   });
 });
 

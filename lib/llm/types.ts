@@ -22,7 +22,16 @@ export interface LlmCompletionRequest {
   // openai-compatible). Ignored by the Anthropic provider: Claude Opus 4.7
   // rejects temperature/top_p/top_k.
   temperature?: number;
+  // What the call is for, as request metadata (issue #611). Never sent to a
+  // real provider: only the demo provider reads it, to pick its canned answer
+  // without matching a sentence of the system prompt, which a rewording of
+  // the prompt would silently break.
+  task?: LlmTask;
 }
+
+// The calls the demo provider routes on an explicit marker. Others are still
+// told apart by markers in their system prompt (lib/llm/demo.ts).
+export type LlmTask = 'today-workout';
 
 export interface LlmCompletionResult {
   text: string;

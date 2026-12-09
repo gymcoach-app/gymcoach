@@ -60,6 +60,7 @@ export default async function SessionRunPage(props: Props) {
     name: '',
     dayOfWeek: null,
     order: 0,
+    draftId: null,
     program: null,
     exercises: toRunnerExercises(session.exercises),
   };

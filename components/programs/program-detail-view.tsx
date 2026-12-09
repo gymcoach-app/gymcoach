@@ -16,6 +16,7 @@ import { ProgramDeleteButton } from '@/components/programs/program-delete-button
 import { WorkoutCard } from '@/components/programs/workout-card';
 import { WorkoutFormDialog } from '@/components/programs/workout-form-dialog';
 import { useTrainingName } from '@/components/shared/use-training-name';
+import { hasDefaultGeneratedName, programDisplayName } from '@/lib/generated-sessions';
 
 type ProgramExerciseWithExercise = ProgramExercise & { exercise: Exercise };
 type WorkoutWithExercises = Workout & { exercises: ProgramExerciseWithExercise[] };
@@ -30,6 +31,13 @@ export function ProgramDetailView({ program, catalog }: Props) {
   const t = useTranslations('programs');
   const common = useTranslations('common');
   const trainingName = useTrainingName();
+  // The generated sessions program shows under its translated label while it
+  // keeps its default name (issue #611); a copy is an ordinary program, named
+  // from that label.
+  const displayName = programDisplayName(program, common('generatedSessionsProgram'), trainingName);
+  const copySource = hasDefaultGeneratedName(program)
+    ? common('generatedSessionsProgram')
+    : program.name;
   const router = useRouter();
   const [editOpen, setEditOpen] = useState(false);
   const [addWorkoutOpen, setAddWorkoutOpen] = useState(false);
@@ -44,7 +52,7 @@ export function ProgramDetailView({ program, catalog }: Props) {
       const res = await fetch(`/api/programs/${program.id}/duplicate`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: copyName(program.name, t('copySuffix')) }),
+        body: JSON.stringify({ name: copyName(copySource, t('copySuffix')) }),
       }).catch(() => null);
       if (!res?.ok) {
         toast.error(t('duplicateError'));
@@ -90,7 +98,7 @@ export function ProgramDetailView({ program, catalog }: Props) {
         <CardHeader>
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
-              <CardTitle className="text-xl">{trainingName(program.name)}</CardTitle>
+              <CardTitle className="text-xl">{displayName}</CardTitle>
               <CardDescription>{program.phase}</CardDescription>
             </div>
             {program.isActive && <Badge>{t('active')}</Badge>}
@@ -133,7 +141,7 @@ export function ProgramDetailView({ program, catalog }: Props) {
             <Copy className="size-4" />
             <span className="ml-2">{t('duplicate')}</span>
           </Button>
-          <ProgramDeleteButton programId={program.id} programName={trainingName(program.name)} />
+          <ProgramDeleteButton programId={program.id} programName={displayName} />
         </CardContent>
       </Card>
 

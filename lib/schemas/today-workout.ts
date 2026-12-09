@@ -81,6 +81,23 @@ export const todayWorkoutSchema = z.object({
 
 export type TodayWorkout = z.infer<typeof todayWorkoutSchema>;
 
+// Request body of POST /api/coach/today/start (issue #611): the draft the
+// lifter saw, sent back to be saved and started. `draftId` is the id the draft
+// step issued, the idempotency key of this step; `minutes` and `gymId` are
+// the ones the draft was asked for. The workout is checked with the same
+// strict schema as the model's answer and, by the Start step, against the gym
+// and the draft step's repair for that session length again
+// (todayDraftAdjustments), so the client cannot save what a draft could not
+// hold.
+export const todayStartRequestSchema = z.object({
+  draftId: z.string().uuid(),
+  minutes: todayWorkoutRequestSchema.shape.minutes,
+  gymId: todayWorkoutRequestSchema.shape.gymId,
+  workout: todayWorkoutSchema,
+});
+
+export type TodayStartRequest = z.infer<typeof todayStartRequestSchema>;
+
 // A prescription value moved into range before validation.
 export interface TodayAdjustment {
   exerciseIndex: number;
@@ -149,6 +166,18 @@ export function todayCardioLimits(sessionMinutes: number): CardioLimits {
     inclinePctMax: GENERATED_INCLINE_PCT_MAX,
     totalDurationMin: sessionMinutes,
   };
+}
+
+// The values of an already validated workout that the draft step's repair
+// would change for a session of `sessionMinutes` minutes, the catalog
+// deciding what is cardio: empty for a workout a draft could hold (issue
+// #611, Start).
+export function todayDraftAdjustments(
+  workout: TodayWorkout,
+  catalog: TodayCatalog,
+  sessionMinutes: number,
+): TodayAdjustment[] {
+  return repairTodayWorkout(workout, catalog, sessionMinutes).adjustments;
 }
 
 // Extracts, parses and validates the workout from raw model text. Values the
@@ -242,4 +271,3 @@ export function withCatalogSpelling(
     })),
   };
 }
-
