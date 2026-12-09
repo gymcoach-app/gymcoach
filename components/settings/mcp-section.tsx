@@ -27,6 +27,7 @@ const SCOPE_MESSAGE_KEYS = {
   'programs:write': 'programsWrite',
   'equipment:write': 'equipmentWrite',
   'profile:write': 'profileWrite',
+  'sessions:write': 'sessionsWrite',
 } as const satisfies Partial<Record<McpScope, string>>;
 
 type LabelledScope = keyof typeof SCOPE_MESSAGE_KEYS;

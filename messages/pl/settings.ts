@@ -278,6 +278,11 @@ export const settings = {
         description:
           'Aktualizacja właściwości profilu, np. aktualnej masy ciała.',
       },
+      sessionsWrite: {
+        name: 'Historia treningów',
+        description:
+          'Zapisywanie minionych treningów z ich ćwiczeniami i seriami. Zapisane sesje nigdy nie są zmieniane ani usuwane.',
+      },
     },
     readyTitle: 'Adres URL konektora ChatGPT jest gotowy',
     readyDescription:

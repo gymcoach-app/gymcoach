@@ -12,8 +12,8 @@ import { buildProgramFromGenerated } from '@/lib/program-generation';
 
 // Issue #331, token scopes: each write tool needs the scope of its own domain,
 // so a token issued for one domain can call every tool of that domain and no
-// tool of another, and a row that only holds the reserved sessions:write scope
-// (the API never writes one) cannot call any tool that exists.
+// tool of another. sessions:write (step 6) holds only the append-only
+// log_session tool.
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
@@ -133,6 +133,12 @@ async function seed(email: string) {
       programExerciseIds: [programExercise.id],
     },
     activate_program: { programId },
+    log_session: {
+      importKey: 'scope-sheet-1',
+      startedAt: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString(),
+      durationMin: 60,
+      exercises: [{ name: 'Back Squat', sets: [{ weight: 100, reps: 5 }] }],
+    },
   };
 
   // Everything a refused write could have changed, in one comparable value.
@@ -151,6 +157,8 @@ async function seed(email: string) {
       select: { id: true, name: true },
     }),
     audits: await db.mcpHistoricalEquipmentBackfillAudit.count({ where: { userId: user.id } }),
+    sessions: await db.session.count({ where: { userId: user.id } }),
+    allSets: await db.set.count({ where: { session: { userId: user.id } } }),
     sets: await db.set.findMany({
       where: { sessionId: session.id },
       select: { id: true, gymEquipmentId: true },
@@ -193,8 +201,8 @@ describe('MCP token scopes', () => {
   it('has a valid call for every write tool, so no tool escapes the matrix below', async () => {
     const { calls } = await seed('mcp-scopes-coverage@test.dev');
     expect(Object.keys(calls).sort()).toEqual(scopedTools.map(({ tool }) => tool).sort());
-    // The reserved scope enables nothing yet.
-    expect(GYMCOACH_MCP_SCOPE_TOOLS['sessions:write']).toEqual([]);
+    // The session scope holds the append-only session write only.
+    expect(GYMCOACH_MCP_SCOPE_TOOLS['sessions:write']).toEqual(['log_session']);
   });
 
   it('refuses every write tool on a token holding every scope but its own, changing nothing', async () => {
@@ -213,17 +221,23 @@ describe('MCP token scopes', () => {
     expect(await snapshot()).toEqual(before);
   });
 
-  it('refuses every write tool on a row that only holds the reserved sessions:write scope', async () => {
-    const { user, calls, snapshot } = await seed('mcp-scopes-sessions-only@test.dev');
+  it('refuses log_session to every token without sessions:write, legacy write tokens included', async () => {
+    const { user, calls, snapshot } = await seed('mcp-scopes-sessions-denied@test.dev');
     const before = await snapshot();
-    const client = await connect(user.id, ['sessions:write']);
 
-    for (const { scope, tool } of scopedTools) {
-      const denied = await call(client, calls, tool);
-      expect(denied.isError, tool).toBe(true);
-      // A scope that enables nothing is no write access: the token is told it
-      // is read-only, and which scope the tool needs.
-      expect(textOf(denied), tool).toContain(`read-only: ${tool} requires the ${scope} scope`);
+    for (const scopes of [
+      [],
+      ['programs:write', 'equipment:write', 'profile:write'],
+    ] as McpScope[][]) {
+      const client = await connect(user.id, scopes);
+      for (const args of [{ confirmed: true }, { dryRun: true }]) {
+        const denied = await client.callTool({
+          name: 'log_session',
+          arguments: { ...calls.log_session, ...args },
+        });
+        expect(denied.isError, scopes.join('+')).toBe(true);
+        expect(textOf(denied)).toMatch(/sessions:write scope/);
+      }
     }
 
     expect(await snapshot()).toEqual(before);
@@ -241,10 +255,11 @@ describe('MCP token scopes', () => {
   });
 
   it('lets a single-scope token write its own domain only', async () => {
-    const representative: Record<Exclude<McpScope, 'sessions:write'>, string> = {
+    const representative: Record<McpScope, string> = {
       'programs:write': 'update_program_metadata',
       'equipment:write': 'update_gym_free_weights',
       'profile:write': 'update_user_properties',
+      'sessions:write': 'log_session',
     };
     const scopes = Object.keys(representative) as Array<keyof typeof representative>;
 
@@ -277,6 +292,10 @@ describe('MCP token scopes', () => {
         granted === 'equipment:write' ? [99] : [10, 20],
       );
       expect(saved.bodyweight).toBe(granted === 'profile:write' ? 81 : 75);
+      // The seed holds one session; log_session adds one.
+      expect(await db.session.count({ where: { userId: user.id } })).toBe(
+        granted === 'sessions:write' ? 2 : 1,
+      );
     }
   });
 
@@ -302,7 +321,7 @@ describe('MCP token scopes', () => {
       'undo_historical_equipment_backfill',
     ],
     'profile:write': ['update_user_properties'],
-    'sessions:write': [],
+    'sessions:write': ['log_session'],
   };
 
   it('lets a token holding one scope call every tool of that scope, and no other write tool', async () => {

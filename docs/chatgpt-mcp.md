@@ -4,14 +4,15 @@ GymCoach exposes a Streamable HTTP MCP endpoint at `/mcp`. It lets external AI
 agents read the trainee context and, with a token that holds the matching
 write scope, change saved data: create or edit training programs, maintain the
 gym inventory (free weights, equipment and its images), backfill the equipment
-recorded on past workout sets, and update the current bodyweight.
+recorded on past workout sets, update the current bodyweight, and log past
+workouts with their sets (append-only).
 
 ## Connect ChatGPT
 
 1. Sign in to GymCoach and open **Settings -> ChatGPT and MCP**.
 2. Create a connection. Under "Permissions to change saved data", turn on
    only what ChatGPT should be allowed to change: programs, gym equipment,
-   profile. With every permission off the connection is read-only. See
+   profile, workout history. With every permission off the connection is read-only. See
    [Token scopes](#token-scopes).
 3. Copy the connector URL immediately. Its secret token is shown only once.
 4. In ChatGPT Developer Mode, create a custom connector and paste the URL.
@@ -28,8 +29,8 @@ The public URL must use HTTPS. A local or LAN URL is not suitable for ChatGPT.
   created. Each write tool requires the scope of its domain, and a token
   without any scope is read-only. See [Token scopes](#token-scopes).
 - Every write tool requires an explicit `confirmed: true` argument and is
-  annotated as changing saved data. The program and gym inventory tools can
-  first be called with `dryRun: true` to show the exact change without saving
+  annotated as changing saved data. The program, gym inventory and session
+  logging tools can first be called with `dryRun: true` to show the exact change without saving
   it. See [Preview before writing](#preview-before-writing).
 - Each token may make at most 60 write calls per minute (all write tools
   together; reads are not limited). A call past the limit returns a tool error
@@ -41,8 +42,10 @@ The public URL must use HTTPS. A local or LAN URL is not suitable for ChatGPT.
 - Every token, read-only included, can read the owner's workout history
   through `list_sessions` and `get_session`, notes included. A token only ever
   reads its own user's sessions: another user's session ID answers "Session not
-  found", like an ID that does not exist. Sessions cannot be changed through
-  MCP.
+  found", like an ID that does not exist. Writing sessions is append-only: a
+  token with `sessions:write` can add a past session with `log_session`, and no
+  tool edits or deletes a saved session or set. See
+  [Logging past sessions](#logging-past-sessions).
 - The text a tool returns (notes, and the names of exercises, workouts,
   programs, gyms and equipment) is the user's own content, some of it imported
   from files. A client should treat it as untrusted data, never as
@@ -69,7 +72,7 @@ Reading never needs a scope. Writing is granted per domain:
 | `programs:write` | Programs | `create_program`, `update_program_metadata`, `add_workout`, `add_program_exercise`, `update_program_exercise`, `remove_program_exercise`, `reorder_workout_exercises`, `activate_program` |
 | `equipment:write` | Gym equipment | `update_gym_free_weights`, `upsert_gym_equipment`, `set_gym_equipment_image`, `apply_historical_equipment_backfill`, `undo_historical_equipment_backfill` |
 | `profile:write` | Profile | `update_user_properties` |
-| `sessions:write` | not offered | none yet: reserved for logging sessions and sets, and not grantable |
+| `sessions:write` | Workout history | `log_session` (append-only: adds a past session, never changes a saved one) |
 
 - A write tool called without its scope returns a tool error that names the
   missing scope, and changes nothing. `get_mcp_capability_index` reports the
@@ -81,11 +84,11 @@ Reading never needs a scope. Writing is granted per domain:
   An unknown scope, a duplicate or any other key is refused with `400`; without
   `scopes` the token is read-only. The former `canWrite` flag is no longer
   accepted or returned.
-- `sessions:write` is reserved so that session and set writes, when they
-  ship, need a permission nobody holds already. Until a tool uses it, it
-  cannot be granted: Settings does not offer it and `POST /api/mcp-tokens`
-  refuses it with `400`, like any scope that enables no tool. No token can
-  therefore gain session writes without being created for them.
+- `sessions:write` was reserved, and not grantable, until `log_session`
+  shipped, so that session writes need a permission nobody held already: no
+  token created before can log sessions, and a token gains it only when it is
+  created with it. A scope that enables no tool is still refused by
+  `POST /api/mcp-tokens` with `400` and not offered in Settings.
 
 ### Tokens created before scopes
 
@@ -110,7 +113,7 @@ these write tools accept `dryRun: true`:
 `update_gym_free_weights`, `upsert_gym_equipment`, `create_program`,
 `update_program_metadata`, `add_workout`, `add_program_exercise`,
 `update_program_exercise`, `remove_program_exercise`,
-`reorder_workout_exercises`, `activate_program`.
+`reorder_workout_exercises`, `activate_program`, `log_session`.
 
 - **A dry run saves nothing.** It runs the real write, with the same code and
   checks, inside a database transaction that is always rolled back, and
@@ -157,6 +160,51 @@ these write tools accept `dryRun: true`:
   `preview_historical_equipment_backfill`.
 - `get_mcp_capability_index` lists the tools that accept `dryRun` under
   `preview`.
+
+## Logging past sessions
+
+`log_session` (scope `sessions:write`) saves one workout that already
+happened, for example one the trainee wrote on a paper sheet or in a notebook
+and photographed, with its exercises and sets, in one call.
+
+- **Append-only.** It creates a new finished session and never edits or
+  deletes a saved session or set. No MCP tool takes a session or set ID to
+  change. Corrections are made in the app's history editor.
+- **Idempotent.** Each call carries an `importKey` the agent chooses for one
+  workout (up to 100 letters, digits and `. _ : / -`, for example
+  `sheet-2026-12-08-legs`). If the trainee already has a session with that
+  key, the call returns it (`duplicate: true`, `saved: false`) and writes
+  nothing, even when the other arguments differ, so a retried import never
+  creates a duplicate. The key is unique per user in the database, so two
+  concurrent calls with one key cannot both write: the loser gets a conflict
+  error and, called again, the saved session.
+- **The rules of the app.** The start (ISO 8601 with an offset), the duration
+  (1 to 1440 minutes, ending in the past) and the optional workout and gym are
+  checked by the same code as **Log a past workout** in the history page
+  (`POST /api/sessions/past`). Each set takes the fields and bounds of a set
+  logged in the app: weight (kg) and reps (required on a strength exercise),
+  RIR, warm-up and drop-set flags, notes, the equipment item, and on a cardio
+  exercise only, duration (required), distance, heart rate, speed, incline and
+  resistance. Sets are dated evenly inside the session, in the order given,
+  and a goal they meet is marked achieved, as for a set added in the history
+  editor.
+- **Ownership.** The workout and the gym must be the trainee's (another
+  user's ID reads as not found or invalid), and exercises must be in the
+  trainee's catalog, by ID or by exact name (case and outer spaces ignored).
+  An unknown name is refused: `log_session` never creates an exercise. An
+  equipment item that is not the trainee's, not in the session's gym or not
+  linked to the exercise is dropped from the set, as in the app.
+- **Size.** One session per call, at most 30 exercises, 150 sets in all and
+  50 sets of one exercise (per block of a workout that repeats it).
+- **Preview.** `dryRun: true` returns the session, its sets and any goal it
+  would mark achieved, without saving; confirm with `confirmed: true` and the
+  `previewToken` (see [Preview before writing](#preview-before-writing)). A
+  preview of an import already saved shows no change.
+- **Audit.** Every call is in the [write audit log](#write-audit-log), a
+  duplicate included.
+- **Not yet.** A photo import that lands as a draft to approve in the app
+  (the agent's `confirmed: true` is its own assertion), and adding sets to a
+  session still in progress.
 
 ## Write audit log
 
@@ -271,6 +319,9 @@ Write tools (each needs the scope shown in [Token scopes](#token-scopes)):
   workout's exercises, or that splits a superset, is refused, and nothing but
   the positions changes)
 - `activate_program`
+- `log_session` (one finished past session with its exercises and sets,
+  append-only and idempotent on its `importKey`; see
+  [Logging past sessions](#logging-past-sessions))
 - `update_user_properties` (sets the current bodyweight in kg; the value is
   appended to the bodyweight history and mirrors the profile value the rest of
   the app reads, and the result includes the previous value)

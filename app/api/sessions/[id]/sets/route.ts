@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import type { Exercise, Prisma, Set } from '@/lib/prisma-client';
 import { db } from '@/lib/db';
-import { setCreateSchema, validateSetForCategory } from '@/lib/schemas/set';
+import { setCreateSchema, storedSetValues, validateSetForCategory } from '@/lib/schemas/set';
 import { ApiError, handleApiError, parseJsonBody, requireApiUserId } from '@/lib/api';
 import { setAchievesGoal } from '@/lib/goals';
 import { effectiveWeight } from '@/lib/stats';
@@ -80,7 +80,6 @@ export async function POST(req: Request, props: Params) {
     const block = occurrences > 1 ? effectiveSetBlock(data.block, occurrences) : null;
 
     const created = await (amend ? runSerializableSetTransaction : runLiveTransaction)(async (tx) => {
-      const canonicalWeight = isCardio ? 0 : data.weight;
       // Amending a finished session. The session read above is only a first
       // answer: the window the set is dated in is read again here, under the
       // session's row lock (shared with PATCH /api/sessions/[id]), so a move
@@ -150,22 +149,9 @@ export async function POST(req: Request, props: Params) {
           exerciseId: data.exerciseId,
           ...equipmentSnapshot,
           setNumber,
-          // Cardio sets store weight = 0 / reps = 1 by convention (the columns
-          // are NOT NULL); the UI never shows them for CARDIO exercises.
-          weight: canonicalWeight,
-          reps: isCardio ? 1 : data.reps,
-          rir: isCardio ? null : (data.rir ?? null),
-          durationSec: isCardio ? data.durationSec : null,
-          distanceM: isCardio ? (data.distanceM ?? null) : null,
-          avgHr: isCardio ? (data.avgHr ?? null) : null,
-          maxHr: isCardio ? (data.maxHr ?? null) : null,
-          // Machine settings (issue #558, slice 3), cardio only.
-          speedKmh: isCardio ? (data.speedKmh ?? null) : null,
-          inclinePct: isCardio ? (data.inclinePct ?? null) : null,
-          resistanceLevel: isCardio ? (data.resistanceLevel ?? null) : null,
-          notes: data.notes ?? null,
-          isWarmup: data.isWarmup ?? false,
-          isDropSet: data.isDropSet ?? false,
+          // Weight, reps and the cardio fields as every writer stores them
+          // (cardio: weight 0, reps 1, no RIR; strength: no cardio field).
+          ...storedSetValues(isCardio, data),
           block: storedBlock,
         },
       });

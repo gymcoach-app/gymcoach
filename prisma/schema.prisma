@@ -401,7 +401,14 @@ model Session {
   // t = seconds from the start of the recording and hr = bpm. NULL on a
   // session without an attached file.
   hrTrack    Json?
+  // Idempotency key of a session written by the MCP log_session tool (issue
+  // #331, additive): chosen by the agent for one imported workout (a photo
+  // of a paper sheet, a notebook page), so an import it retries returns the
+  // session already saved instead of creating a duplicate. Unique per user;
+  // NULL on every session logged in the app or written before the column.
+  importKey  String?
 
+  @@unique([userId, importKey])
   @@index([userId, startedAt])
 }
 
