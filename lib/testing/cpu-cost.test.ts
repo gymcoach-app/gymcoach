@@ -6,6 +6,7 @@ import {
   referenceCost,
   referenceMs,
   repeatedReferenceCost,
+  repeatedReferenceCosts,
 } from './cpu-cost';
 
 // Work whose cost is known: `passes` additions per element.
@@ -120,24 +121,46 @@ describe('repeatedReferenceCost', () => {
     expect(cost.units).toBeGreaterThan(0);
   });
 
-  // The work is 60 and 180 passes, about 20 and 60 ms. It was 300 and 900:
-  // a measurement runs the work four times and as much reference work again,
-  // so the two measurements cost this test 3.3 s of CPU time on a calm
-  // machine and 4.7 s with 16 busy loops, against the 5 s a test may take
-  // (issue #593: it timed out at load 30). At 60 passes they cost 0.9 s, and
-  // the ratio spreads no wider, 15 pairs each: 2.4 to 3.9 calm and 2.5 to 4.2
-  // with 16 busy loops, where 300 passes gave 2.0 to 3.5 and 2.8 to 3.8. Not
-  // lower: at 30 passes the ratio reached 5.0.
+  it('runs every piece of work once untimed, then once per round, in turn', () => {
+    const calls: string[] = [];
+    const costs = repeatedReferenceCosts(
+      ['a', 'b'].map((name) => () => {
+        calls.push(name);
+        sumPasses(values, 20);
+      }),
+      { rounds: 3 },
+    );
+    // Each round goes the other way round from the one before.
+    expect(calls.join('')).toBe('ab' + 'ab' + 'ba' + 'ab');
+    expect(costs).toHaveLength(2);
+    for (const cost of costs) {
+      expect(cost.units).toBeCloseTo(cost.cpuMs / cost.referenceMs, 10);
+      expect(cost.units).toBeGreaterThan(0);
+    }
+  });
+
+  // The work is 60 and 180 passes, about 20 and 60 ms on a calm machine (300
+  // and 900 cost 3.3 s of CPU time calm and timed out at load 30, issue
+  // #593). Both are measured in the same rounds: measured one after the
+  // other, the ratio went to 5.5 on CI and to 1.5 with 12 busy loops (see
+  // repeatedReferenceCosts). Measured together, 25 runs each with 12 busy
+  // loops (load 3 to 26): 2.7 to 3.6 at 60 passes, the fastest of three
+  // rounds, for 0.8 s of CPU time on average; fewer passes and more rounds
+  // for the same time spread wider (2.1 to 4.0 at 30 passes and seven
+  // rounds, up to 5.3 at 40 passes and five rounds).
   it('gives about three times the units for three times the work', () => {
-    const once = repeatedReferenceCost(() => {
-      sumPasses(values, 60);
-    });
-    const threeTimes = repeatedReferenceCost(() => {
-      sumPasses(values, 180);
-    });
-    const ratio = threeTimes.units / once.units;
-    expect(ratio).toBeGreaterThan(1.7);
-    expect(ratio).toBeLessThan(5.2);
+    const [once, threeTimes] = repeatedReferenceCosts([
+      () => {
+        sumPasses(values, 60);
+      },
+      () => {
+        sumPasses(values, 180);
+      },
+    ]);
+    const ratio = threeTimes!.units / once!.units;
+    const measured = `${threeTimes!.units.toFixed(2)} units against ${once!.units.toFixed(2)}`;
+    expect(ratio, measured).toBeGreaterThan(1.7);
+    expect(ratio, measured).toBeLessThan(5.2);
   });
 });
 
