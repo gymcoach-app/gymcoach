@@ -198,7 +198,16 @@ a run that met refusals: on #595 that is how a disguised command, reported as "n
 bypassed", was caught.
 
 Parallel tracks share the session's scratchpad and the machine (2026-11-24, lessons L63 and
-L65). Give each agent its own file prefix in the brief: two used `pr-body.md` and one
-overwrote the other's PR description. Queue the full gates and run them one at a time,
-pinned (`implement-issue`, step 5). A waiter that polls `pgrep -f <pattern>` matches its own
+L65). Give each agent its own scratch subdirectory in the brief (a file prefix was not
+enough: on 2026-12-08/09 parallel agents still collided on `gate1.log` and `pr-body.md`,
+lesson L71), and read a gate's verdict from the ledger `verify` line whose `headSha` is
+the head in question, never from a log file another agent may have written. Queue the full
+gates and run them one at a time, pinned (`implement-issue`, step 5). At most three tracks
+gate in one wave (lesson L74): four gating at once on 12 cores produced timeouts in
+component tests none of them touched. A track agent returns only after its gate has exited,
+and reports the ledger line; a gate left interrupted (no exit code) is no verdict, and the
+orchestrator runs the full gate itself on that head before the merge (lesson L77). Merge a
+wave one PR at a time: after each merge, the next PR is base-stale, so update its branch
+(`update-branch`, no hand edit); that pure base update carries its review records and its
+local gate line, and only CI runs again (lesson L76). A waiter that polls `pgrep -f <pattern>` matches its own
 command line; bracket one character of the pattern (`verif[y]`) or wait on a PID.

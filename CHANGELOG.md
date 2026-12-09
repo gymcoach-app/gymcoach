@@ -9,6 +9,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The AI writes cardio in cardio terms. A generated program and a session from
+  "Plan today for me" give a cardio exercise a duration and, when they fit, a
+  distance, a speed, an incline, a resistance level and an RPE, instead of
+  "1 set x 1 rep" with the plan in a note; the draft shows those fields for you
+  to edit before saving. The weekly debrief can suggest a new duration, distance,
+  machine setting, RPE or heart rate range for a cardio exercise of your program,
+  which you review and apply like any other adjustment; emptying a field there
+  clears that value. Every value the AI writes is held to the limits of the
+  program editor: one out of range is left out, never moved to a limit, and
+  listed above the draft. Your catalog decides what is cardio: a strength
+  exercise the AI calls cardio keeps its sets and reps. The chat coach talks
+  about cardio the same way. Last slice of the cardio prescription asked for by
+  mattordev (#615, closes #558).
+- An MCP client can read your workout history. `list_sessions` lists your
+  sessions newest first, one page at a time (up to 50, with an optional date
+  range): when each started and finished, how long it lasted, its workout,
+  program and gym, and how many exercises and sets you logged. `get_session`
+  returns one session with its exercises and sets: weight, reps, RIR, warm-up
+  and drop set flags, notes and, for cardio, duration, distance, speed, incline,
+  resistance level and heart rate (up to 300 sets, flagged when there are more).
+  Both work on a read-only connection, only ever return your own sessions, and
+  change nothing. Step 2 of the external coach plan proposed by SHAREN
+  (#618, part of #331).
+- MCP write audit log: every call of an MCP write tool, refused and failed
+  calls included (repeated refusals throttled), leaves one record with the connection, tool, scope, outcome
+  and a hashed, size-capped digest of its arguments. A successful write and its
+  record commit together, so no change made through MCP goes unrecorded. Read
+  it with the new `list_mcp_audit` tool or under "Recent calls" of each
+  connection in Settings; the newest 5000 records per user are kept, none older
+  than 180 days (#621, part of #331).
+- MCP preview before writing: the program tools and the gym free-weight and
+  equipment tools accept `dryRun: true`, which runs the write in a transaction
+  that is always rolled back and returns the exact change (rows to create or
+  delete, before and after of every updated field) with a `previewToken`. A
+  dry run needs the scope of the write, has its own rate limit (120 per minute)
+  and is not audited, except when refused for a missing scope. Sending the
+  `previewToken` with `confirmed: true` makes the write refuse with a conflict,
+  saving nothing, if the data changed since the preview, including a change
+  committed while the write runs (#626, part of #331).
 - A cardio exercise can carry the settings of its machine: a speed (km/h, or mph
   when your distance unit is miles), an incline in percent (negative for a
   decline) and a resistance level, all optional. In a program they are part of
@@ -375,6 +414,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Cardio written by the AI is held to tighter rules. "Plan today for me", which
+  saves without a review, now removes and lists a cardio effort outside RPE 3 to
+  6, a speed above 30 km/h, an incline outside -5% to 15%, and cardio minutes
+  that do not fit in the session length you asked for (intervals count their
+  minutes once per set). The program generator
+  matches an exercise to your catalog without case or outer spaces and takes the
+  catalog's spelling, so a draft no longer fails to save because the model wrote
+  "Deadlift " for a strength exercise it labelled cardio. Repair notices no
+  longer name the reps, RIR or rest of a cardio exercise, which the app does not
+  show (a lowered set count is still listed: each set is a row of the logger),
+  and a coach adjustment of a cardio exercise that only suggested sets, reps,
+  RIR, rest or a load is listed as skipped instead of applied (#620, closes #617).
+- The MCP tool `add_program_exercise` no longer drops a cardio target while
+  reporting success. A duration, distance, RPE, heart rate range, speed, incline
+  or resistance level sent for an exercise that is cardio in your catalog is
+  saved, as `create_program` and `add_workout` already did; sent for a strength
+  exercise, the call is refused and nothing is saved. The tool also stores the
+  exercise category's default fatigue rate and load change when the call leaves
+  them out, as `create_program` and the REST route do, instead of leaving them
+  empty; the values the app uses are the same (#618, closes #616).
+- A set sent again by the offline sync after a tab died mid-request is no longer
+  recorded twice: the sync sends each set with its local id as an idempotency
+  key, and the server answers a replay with the set it already holds (a set
+  edited since is applied to it), even when the workout was edited in between.
+  "Keep" on the unsent-sets warning now quiets it for a week, a set refused
+  because another tab switched accounts mid-request no longer counts against
+  the account, and a released claim no longer leaves its time behind (#625,
+  part of #496).
+- Test tooling: the CPU cost ratio check measures the two workloads it compares
+  in interleaved rounds against one shared reference, so a change of machine
+  load between two measurements no longer moves the ratio (CI had read 5.54
+  against the 5.2 bound); the bounds are unchanged (#622, part of #593).
 - Offline sync: a set whose send was cut short (the tab was closed or the
   browser killed mid-request) no longer stays "syncing" for ever; it is sent
   again by the next sync once its claim is 15 minutes old. A set queued by an
@@ -620,6 +691,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- "Plan today for me" shows the drafted session before anything is saved: its
+  exercises, and the values the AI got out of range and GymCoach moved, as the
+  program generator lists them. Start saves and starts it in one step, and a
+  retried Start never saves a second workout. Regenerate asks for another draft
+  and counts against the same daily cap. The sessions are saved in a program
+  marked as the generated one, shown under a translated name, never in a program
+  of your own that has the same name; it keeps the newest 30 generated workouts
+  and never deletes a logged set. The demo provider now recognizes this request
+  by an explicit marker instead of a sentence of the prompt (#627, part of #611).
+- An MCP connection now gets write permissions per domain instead of one
+  "Allow changes to saved data" switch: Programs, Gym equipment and Profile
+  (`programs:write`, `equipment:write`, `profile:write`), chosen in Settings
+  when the connection is created and listed on each connection. A write tool
+  called without its scope is refused with an error naming the scope, and
+  `get_mcp_capability_index` reports the scopes of the connection and the tools
+  each enables. Connections that could write before keep exactly the same tools;
+  read-only ones stay read-only. A fourth scope, `sessions:write`, is reserved
+  for logging sessions and sets: no tool uses it yet, so it cannot be granted
+  and no connection has it. `POST /api/mcp-tokens` takes `scopes` and refuses
+  the former `canWrite` flag. Part of the MCP plan proposed by
+  SHAREN (#619, part of #331).
 - The sets table of a live or edited session renders once when it opens
   instead of twice, and a table render no longer renders every effort select
   again (9 to 14% less time in its test file) (#613, part 4 of #593).

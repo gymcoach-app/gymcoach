@@ -228,6 +228,20 @@ Each example links to the record or lesson where it can be checked.
     `OPENROUTER_MAX_TOKENS`, and that the login rate limit read the leftmost
     `X-Forwarded-For` entry, which a client can choose behind an appending
     proxy. Both were fixed in the app (#507, #508) and the guide merged. L52.
+12. **Stops on six of nine PRs in one wave.** Between 2026-12-08 and 2026-12-09
+    the review records stopped #615, #619, #620, #621, #626 and #627 (8 of their
+    35 records were needs-changes). Among the findings: `sessions:write` was
+    grantable before any tool used it, so tokens issued that day would have
+    gained session writes later without anyone choosing it (#619); refused MCP
+    writes were audited with no throttle, so a leaked read-only token could fill
+    the table (#621); Plan today counted cardio minutes once per exercise, so 90
+    minutes could be saved for a 20 minute request (#620); the new Start route
+    would have skipped that rule (#627). All fixed before merge, each on a head
+    with new ready records.
+    [#619](https://github.com/gymcoach-app/gymcoach/pull/619),
+    [#621](https://github.com/gymcoach-app/gymcoach/pull/621),
+    [#620](https://github.com/gymcoach-app/gymcoach/pull/620),
+    [#627](https://github.com/gymcoach-app/gymcoach/pull/627).
 
 ## What is not shown yet, and why
 

@@ -278,7 +278,9 @@ on your own key - all self-hosted.
   and an optional focus, and the coach builds one session for today from the
   muscles that are recovered (a 0 to 100 score per muscle group over the last
   72 hours of working sets) and from what the selected gym offers, then starts
-  it. An exercise the gym cannot offer is refused by the server, not only
+  it. You see the draft before anything is saved: Start saves and starts it in
+  one step (a retried Start never saves a second workout), Regenerate asks for
+  another. An exercise the gym cannot offer is refused by the server, not only
   asked of the model, and nothing is saved then.
 - **Explainable by design** - a "What your coach sees" card shows the exact
   structured context the AI receives.
@@ -343,8 +345,13 @@ on your own key - all self-hosted.
   reordering a workout's exercises included), gym equipment (free weights,
   equipment and its photos, and the equipment on past sets with an audited
   undo) and profile (your current bodyweight). Every write asks for
-  confirmation and is rate limited per connection token, and a capability
-  index tool tells a client which tools exist and which scopes it holds. Details in
+  confirmation and is rate limited per connection token. The program and gym
+  write tools can first run as a dry run (`dryRun: true`) that shows the exact
+  change without saving it, and a write confirmed with its preview token is
+  refused if the data changed since. Every write call, refused and failed ones
+  included, is kept in an audit log you can read per connection in Settings.
+  A capability index tool tells a client which tools exist and which scopes it
+  holds. Details in
   [docs/chatgpt-mcp.md](docs/chatgpt-mcp.md).
 - **Import and export** - bring history in from a Strong (warm-up, failure
   and drop set markers kept) or Hevy CSV, or from
@@ -376,7 +383,7 @@ I built it for my own training and open-sourced it under MIT. There is nothing t
 The app:
 
 - Next.js 15 (App Router) serves both the UI and the API routes; data lives in PostgreSQL through Prisma. Auth is a signed JWT in an httpOnly cookie; every record is scoped to a user id and every route checks ownership.
-- The session logger is offline-first: each set is written to IndexedDB (Dexie) first for instant feedback, then synced to the server in the background, so a flaky gym connection never blocks you. A Wake Lock keeps the screen awake during a session.
+- The session logger is offline-first: each set is written to IndexedDB (Dexie) first for instant feedback, then synced to the server in the background, so a flaky gym connection never blocks you. Each set is sent with its local id as an idempotency key, so a send retried after a tab died mid-request is not recorded twice. A Wake Lock keeps the screen awake during a session.
 - Progress is computed server-side: estimated 1RM (Epley), max load over time, and weekly volume per muscle group, with bodyweight-aware tonnage for movements like pull-ups and dips.
 
 The AI layer:
@@ -638,7 +645,10 @@ than CI reaching in to a small VPS.
 - [x] Reorder a workout's exercises from an MCP client
 - [x] Configurable AI request timeouts, AI errors that name their cause, and
       generated programs kept when a value is slightly out of range
-- [x] Plan today's session from muscle recovery and the gym you are in
+- [x] Plan today's session from muscle recovery and the gym you are in, with
+      a preview before it starts
+- [x] MCP session reads, per-domain write scopes, a write audit log and a
+      dry-run preview before writing (steps 2 to 5 of #331)
 
 ## Contributing
 
@@ -660,7 +670,9 @@ Notable changes are tracked in the [CHANGELOG](CHANGELOG.md).
   (#312) and the equipment recorded on each logged set (#313). They also
   proposed making MCP a first-class "external deep coach" interface (#331); the
   sequencing is answered on that issue, and its one web-app-only piece is
-  tracked as #333. A third series followed in September, seven PRs, all merged:
+  tracked as #333. Steps 2 to 5 of that plan have since shipped (session
+  reads, per-domain write scopes, a write audit log, a preview before
+  writing: #618, #619, #621, #626). A third series followed in September, seven PRs, all merged:
   portable progress-photo paths (#350), locale-stable MCP dates (#354), the
   calendar workout history (#351), the PWA update refresh (#352), reliable
   locale switching behind a proxy (#353), live-session exercise navigation
@@ -711,8 +723,10 @@ Notable changes are tracked in the [CHANGELOG](CHANGELOG.md).
   instead of build (#310).
 - [@mattordev](https://github.com/mattordev) - asked for exercise reordering
   in the program builder (#557, shipped: menu and drag-and-drop) and through
-  MCP (#602, shipped), for cardio-specific prescriptions (#558, the first three
-  steps have shipped, machine settings included), and reported what a llama.cpp setup needed (#601,
+  MCP (#602, shipped), for cardio-specific prescriptions (#558, shipped in four
+  steps: duration and distance, intensity, machine settings, and the program
+  generator and coach writing cardio in those terms), and reported what a
+  llama.cpp setup needed (#601,
   shipped: message format, timeouts, errors, program repair).
 - [@gogoku121](https://github.com/gogoku121) - proposed the browsable
   exercise library built on an MIT-licensed dataset (#308, scoped and tracked

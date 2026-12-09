@@ -188,7 +188,8 @@ changes on.
    +%Y-%m-%dT%H:%M:%SZ`), never a placeholder or a rounded guess (lesson L68).
    Give the reviewer the schema's words (lesson L70): `verdict` is `ready` or
    `needs-changes`, `line` is a positive integer or `null`, and a finding has only
-   `severity`, `file`, `line` and `claim`.
+   `severity`, `file`, `line` and `claim`. A `claim` over 500 characters is rejected by
+   `record.ts`: the brief caps each claim at 450 (lesson L73).
    Severities are `blocking`, `major`, `minor`, `nit`; a `ready` verdict cannot carry a
    blocking or major finding (the schema rejects it), and a file not read in full is
    listed, never implied (lesson L26). Review subagents count against the session's
@@ -373,7 +374,9 @@ changes on.
    run `npx tsx automation/review/authorize.ts <pr> --paths '<paths or dir/**>' --words
    "<their words, verbatim>" --date <YYYY-MM-DD>` and run the gate again. Never record
    words the operator did not write, never stretch an older or broader answer to cover
-   this PR. Other refusals: `external-request-unresolved` (an issue of ours labelled
+   this PR. An answer whose own scope names a plan (for #331: "scope chosen: Whole #331
+   plan + #616") covers each PR of that plan: record it on each one, verbatim, with the
+   option the operator picked from a question quoted as part of the words (lesson L75). Other refusals: `external-request-unresolved` (an issue of ours labelled
    `adopted` names no source: add the `Adopted from #n` line), `external-request-unverified`
    (GitHub could not answer, or the paths are unknown: run the gate again). The shared
    account means this check prevents slips, not forgery.

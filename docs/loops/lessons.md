@@ -1249,3 +1249,87 @@ Format per entry: trigger/evidence, the lesson (actionable), and **Status** = `g
 - **Lesson:** the reviewer brief names the accepted values, so a record is posted as the
   reviewer wrote it, not reworded by the orchestrator.
 - **Status:** graduated -> `ship-pr` step 4 (one sentence after the example record).
+
+### L71 - Parallel agents need a scratch directory each, and a gate verdict comes from the ledger
+- **Trigger:** 2026-12-08/09, the wave of #618 to #627 (orchestrator's observation). Agents
+  running in parallel wrote into one session scratchpad and collided on `gate1.log` and
+  `pr-body.md`, as L65 had seen before with `pr-body.md` alone. A log another agent
+  overwrote says nothing about your own run.
+- **Lesson:** every agent gets its own scratch subdirectory, named in its brief. A gate's
+  verdict is read from the ledger `verify` line whose `headSha` is the head in question
+  (its `exit` and steps), never from a log file in a shared place.
+- **Status:** graduated -> `06-orchestration.md` (the paragraph on parallel tracks, which
+  replaced L65's file prefix with a directory).
+
+### L72 - An unmerged migration edited in place needs a reset of the shared test DB
+- **Trigger:** 2026-12-08, #619 (per-domain MCP scopes). Its fixup commit `b1550a8` ("scopes
+  column NOT NULL") changed the PR's own migration
+  `20261208120000_add_mcp_token_scopes` after the test DB on :5434 had applied the first
+  version. `prisma migrate deploy` records a migration by name and does not apply it again,
+  so the test DB kept the old column shape and the gate gave no sign of it; the migration
+  had to be reset on the shared test DB by hand (orchestrator's observation).
+- **Lesson:** after editing a migration that `main` does not have yet, reset the shared test
+  DB before the next `--full` (with no other gate running: `docker compose -f
+  docker-compose.test.yml down`; the data is tmpfs and the next run migrates a fresh one).
+- **Status:** graduated -> `implement-issue` step 5.
+
+### L73 - A review claim over 500 characters is rejected: cap claims at 450
+- **Trigger:** 2026-12-08/09 wave (orchestrator's observation). `automation/review/schema.ts`
+  limits a finding's `claim` to 500 characters (`z.string().min(1).max(500)`), and
+  `record.ts` refused records whose reviewers wrote longer claims; they had to be shortened
+  before posting.
+- **Lesson:** the reviewer brief states the cap, with a margin: 450 characters per claim,
+  so a record is posted as written (L70's rule).
+- **Status:** graduated -> `ship-pr` step 4 (after the schema words of L70).
+
+### L74 - Three gating tracks at most, and a timeout-only red in untouched tests is load until an idle run says otherwise
+- **Trigger:** 2026-12-09. Four parallel tracks gated at once; the orchestrator saw a load
+  of 16 to 22 on 12 cores and timeouts in component tests none of them touched. The ledger
+  records the tier, not test names or load; it shows overlapping runs of #620, #621 and a
+  first write-up attempt between 08:36 and 10:13 UTC. The ledger shows #621 needed six `--full` runs to
+  reach its first green (`5fbf2b7` red twice, at the unit then the integration tier;
+  `4ed0ede` red three times, at E2E then twice at unit, then green 09:48 to 10:13 UTC), and
+  a default-tier run on an unpushed write-up head (`73aac44`) red at the unit tier. No red
+  run was pushed on.
+- **Lesson:** a wave has at most three tracks gating at the same time. A red made only of
+  timeouts in tests the change does not touch is treated as load until a run on an idle
+  machine says otherwise: wait, re-run, never push on the red (L61 holds).
+- **Status:** graduated -> `06-orchestration.md` (parallel tracks paragraph) and
+  `implement-issue` step 5 (the paragraph on gates under load).
+
+### L75 - An operator answer scoped to a plan is recorded verbatim on every PR of that plan
+- **Trigger:** 2026-12-08/09, #331 (an external author's request, SHAREN). The operator
+  answered once for the whole plan; the answer included a choice he picked from a
+  question the loop asked. `authorize.ts` recorded the same words on #618, #619, #621 and
+  #626: "tu peux conrriger ce que t'as vu | scope chosen: Whole #331 plan + #616 | Ok pour
+  ta proposiiton" (French: you can fix what you saw; OK for your proposal), dated
+  2026-12-08, for `lib/mcp/**`, `prisma/schema.prisma`, `prisma/migrations/**`,
+  `app/api/mcp-tokens/**` and `messages/**`. #615 (#558, mattordev) has its own: "ok pour
+  558 tranche 4." (OK for #558 slice 4) for `lib/prompts/**` and `lib/llm/**`.
+- **Lesson:** an answer whose own scope names a plan covers each PR of that plan; it is
+  recorded on each, verbatim, the picked option included, never paraphrased or widened to
+  paths or PRs outside that scope.
+- **Status:** graduated -> `ship-pr` step 5 (the external-request paragraph).
+
+### L76 - A wave of parallel PRs merges one at a time, each after an `update-branch`
+- **Trigger:** 2026-12-08/09. After each merge, the next PR of the wave was refused as
+  `base-stale` until its branch was updated from `main`. A pure base update (a merge of
+  `main` with no hand edit) carried the review records and the local gate line over, so
+  only CI ran again: #627 merged at a head two merges of `main` past `30d4025`, the head
+  its last records and its green `--full` line are on; #620, #621 and #625 also merged
+  on such a merge. #619's `30e2a8f` merge of `main` got fresh records instead.
+- **Lesson:** plan a wave's merges in sequence: merge, `update-branch` the next PR, wait for
+  its CI, run the gate. Do not re-review or re-gate a pure base update.
+- **Status:** graduated -> `06-orchestration.md` (parallel tracks paragraph); the carry-over
+  rules are in `ship-pr` steps 4 and 5.
+
+### L77 - A track agent returns after its gate exits; an interrupted gate is no verdict
+- **Trigger:** 2026-12-09, #620. A workflow agent told to return before its gate finished
+  left that gate interrupted: the ledger has two `--full` runs on #620 heads with no exit
+  code (`9386bfc`, interrupted in prisma, and `4d049d3`, interrupted in lint, both near
+  09:20 UTC). The orchestrator ran the full gate itself on `4d049d3` (green, 14:00 to
+  14:09 UTC) before the merge.
+- **Lesson:** a track agent's brief has it wait for its gate's exit and report the ledger
+  line. A gate left without an exit code is no verdict; the orchestrator runs the full gate
+  on that head before merging.
+- **Status:** graduated -> `06-orchestration.md` (parallel tracks paragraph).
