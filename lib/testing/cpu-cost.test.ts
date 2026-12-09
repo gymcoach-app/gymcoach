@@ -121,6 +121,28 @@ describe('repeatedReferenceCost', () => {
     expect(cost.units).toBeGreaterThan(0);
   });
 
+  // A caller compares one measurement with a fixed limit, so a measurement
+  // has to repeat on its own and not only beside another one. Two separate
+  // measurements of the same 60 passes: 0.94 to 1.11 over 43 runs on a calm
+  // machine, 0.68 to 1.39 over 100 runs with 12 busy loops (load up to 18)
+  // and 0.79 to 2.26 over 100 runs with 24 (load 15 to 30), twice above 1.4.
+  it('measures the same work again within a factor of three in a separate call', () => {
+    const first = repeatedReferenceCost(() => {
+      sumPasses(values, 60);
+    });
+    const second = repeatedReferenceCost(() => {
+      sumPasses(values, 60);
+    });
+    const drift = second.units / first.units;
+    const measured = `${second.units.toFixed(2)} units against ${first.units.toFixed(2)}`;
+    expect(drift, measured).toBeGreaterThan(1 / 3);
+    expect(drift, measured).toBeLessThan(3);
+  });
+});
+
+describe('repeatedReferenceCosts', () => {
+  const values = new Float64Array(100_000).fill(1);
+
   it('runs every piece of work once untimed, then once per round, in turn', () => {
     const calls: string[] = [];
     const costs = repeatedReferenceCosts(
@@ -141,14 +163,13 @@ describe('repeatedReferenceCost', () => {
 
   // The work is 60 and 180 passes, about 20 and 60 ms on a calm machine (300
   // and 900 cost 3.3 s of CPU time calm and timed out at load 30, issue
-  // #593). Both are measured in the same rounds: measured one after the
-  // other, the ratio went to 5.5 on CI and to 1.5 with 12 busy loops (see
-  // repeatedReferenceCosts). Measured together: 2.7 to 3.3 over 30 runs of
-  // this file on a calm machine, for 0.3 s of CPU time, and 2.4 to 3.4 over
-  // 119 of 120 runs with 12 busy loops (load up to 26), the last one 4.8, for
-  // 0.6 s. Fewer passes with more rounds, for the same time, spread wider:
-  // 2.1 to 4.0 at 30 passes and seven rounds, up to 5.3 at 40 and five
-  // (both before the reference batches were matched to the work).
+  // #593). Both are measured in the same rounds and against the same
+  // reference (see repeatedReferenceCosts): measured one after the other, the
+  // ratio went to 5.5 on CI and to 1.5 with 12 busy loops. Measured together:
+  // 2.84 to 3.45 over 20 runs without busy loops, 2.61 to 4.21 over 50 with
+  // 12 and 2.52 to 4.38 over 100 with 24 (load 15 to 34). Fewer passes with
+  // more rounds, for the same time, spread wider: 2.1 to 4.0 at 30 passes and
+  // seven rounds, up to 5.3 at 40 and five.
   it('gives about three times the units for three times the work', () => {
     const [once, threeTimes] = repeatedReferenceCosts([
       () => {
