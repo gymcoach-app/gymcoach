@@ -144,10 +144,10 @@ Respond with a SINGLE JSON object and NOTHING else (no prose, no markdown, no co
       "category": "CARDIO",
       "equipmentType": "CARDIO",
       "targetSets": 1,             // 1 for one continuous effort
-      "targetDurationMin": 10,     // minutes of ONE set, required on a CARDIO exercise
+      "targetDurationMin": 10,     // minutes, required on a CARDIO exercise
       "targetDistanceKm": null,    // optional, kilometers
-      "targetSpeedKmh": null,      // optional, km/h (treadmill, bike), at most 30
-      "targetInclinePct": null,    // optional, percent, -5 to 15
+      "targetSpeedKmh": null,      // optional, km/h (treadmill, bike)
+      "targetInclinePct": null,    // optional, percent, -15 to 40
       "targetResistanceLevel": 5,  // optional, machine level 1-100
       "targetRpe": 5,              // optional, effort 1 (very easy) to 10 (all out)
       "targetHrMinBpm": null,      // optional heart rate range in bpm (40-250),
@@ -172,7 +172,7 @@ Guidelines:
 - Low readiness, poor sleep or high soreness on a muscle group mean fewer sets and more reps in reserve.
 - Use lastTopSet to pick a rep range the user has worked in on that exercise. Do not write loads: the app suggests them from the user's progression.
 - Use whole, gym-realistic numbers. targetRepsMax must be >= targetRepsMin.
-- Conditioning work uses category CARDIO and equipmentType CARDIO and is prescribed in cardio terms, never as sets and reps: one continuous effort is ONE set (targetSets 1) with targetDurationMin, and its minutes count toward request.minutes. targetDurationMin is the length of each set: intervals of targetSets sets take targetSets times targetDurationMin minutes. Add only the cardio fields that fit the activity (targetDistanceKm, targetSpeedKmh and targetInclinePct on a treadmill, targetResistanceLevel on a bike, rower or elliptical, targetRpe for the effort). Leave a field out (or null) when you do not prescribe it; never write 0 to mean "none". Do not write targetRepsMin, targetRepsMax, targetRIR or restSec on a CARDIO exercise, and never a cardio field on a COMPOUND or ISOLATION exercise.
+- Conditioning work uses category CARDIO and equipmentType CARDIO and is prescribed in cardio terms, never as sets and reps: one continuous effort is ONE set (targetSets 1) with targetDurationMin, and its minutes count toward request.minutes. Add only the cardio fields that fit the activity (targetDistanceKm, targetSpeedKmh and targetInclinePct on a treadmill, targetResistanceLevel on a bike, rower or elliptical, targetRpe for the effort). Leave a field out (or null) when you do not prescribe it; never write 0 to mean "none". Do not write targetRepsMin, targetRepsMax, targetRIR or restSec on a CARDIO exercise, and never a cardio field on a COMPOUND or ISOLATION exercise.
 - Keep cardio easy to moderate (targetRpe 3 to 6), lower when readiness is low. You do not know the user's maximum heart rate: leave targetHrMinBpm and targetHrMaxBpm out, and never derive a heart rate from an age formula or a percentage of a maximum.
 - Use supersetGroup only for intentional supersets, for example to fit a short session.
 - Output ONLY the JSON object.`;
