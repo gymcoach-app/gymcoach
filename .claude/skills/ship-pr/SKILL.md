@@ -142,6 +142,10 @@ changes on.
    If the change reads data that a screen, an API or an import writes, ask which of those
    writers really produces the shape the tests use, and what the code does with data as the
    UI produces it; if it edits stored data, ask what an untouched save writes (lesson L64).
+   If an equivalence check tries several normalizations, probe degenerate stored values
+   (zero, one, null) against each one; if it adds a limit, throttle or reservation, check
+   that the blocking state is written before the first `await` and that a test fires the
+   calls in parallel (lesson L81).
    **A hardening race has a budget.** When the same security or validity control draws
    a new blocking or major bypass in three consecutive reviews, state the remaining round
    budget (at most two more) before the next fixup. When it is spent, stop hardening:
@@ -212,7 +216,11 @@ changes on.
    tree equals a clean re-merge of the two, the gate proves it with git and the old
    records carry over, stops always, ready records only when made on a base that is on
    `main` (a retargeted stacked PR's records never carry). A conflict resolution, a hand
-   edit in the merge or any extra commit is a fixup like any other.
+   edit in the merge or any extra commit is a fixup like any other. A carried record
+   proves the diff did not change, not that it still fits `main`: when a PR merged since
+   the review calls a function this PR changes (or this PR calls one it changed), have a
+   correctness reviewer read that interaction on the new head before the merge (lesson
+   L79: a clean `update-branch` on #633 silently widened #631's MCP name matching).
    **Identical-diff carry-over (#582).** The gate also counts a record pinned to
    (record base, record head) for the live head when git proves all of this in the
    trusted gate tree: (a) the record head is an ancestor of the live head; (b) every
