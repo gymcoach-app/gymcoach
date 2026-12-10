@@ -112,6 +112,14 @@ describe('pendingSetUpdateState', () => {
     expect(pendingSetUpdateState(undefined)).toBe('missing');
     expect(pendingSetUpdateState({ ...pendingSet(), status: 'failed' })).toBe('failed');
     expect(pendingSetUpdateState({ ...pendingSet(), status: 'synced' })).toBe('synced');
+    // Saved, but the values last sent were refused (#628).
+    expect(
+      pendingSetUpdateState({
+        ...pendingSet(),
+        status: 'synced',
+        lastError: 'Session already finished.',
+      }),
+    ).toBe('refused');
     expect(pendingSetUpdateState({ ...pendingSet(), status: 'pending' })).toBe('queued');
     expect(pendingSetUpdateState({ ...pendingSet(), status: 'syncing' })).toBe('queued');
   });
@@ -1145,7 +1153,42 @@ describe('per-account offline queue (#490)', () => {
       const result = await flushPendingSets('user-a');
 
       expect(result).toMatchObject({ flushed: 1, failed: 0 });
-      expect(rows[0]).toMatchObject({ status: 'synced', serverId: 'srv-old', weight: 82.5, reps: 7 });
+      expect(rows[0]).toMatchObject({
+        status: 'synced',
+        serverId: 'srv-old',
+        weight: 82.5,
+        reps: 7,
+      });
+    });
+
+    it('keeps a local edit made while that refused PATCH was out, pending on the set', async () => {
+      const rows = queue().filter((row) => row.localId === 'a1');
+      mockGetDB.mockReturnValue(rowsDB(rows));
+      vi.spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(
+          jsonResponse(409, {
+            error: 'Conflict.',
+            existingId: 'srv-old',
+            existing: { id: 'srv-old', weight: 80, reps: 6, rir: null },
+          }),
+        )
+        .mockImplementationOnce(async () => {
+          // The user edits the row in the live table while the PATCH is out.
+          Object.assign(rows[0]!, { weight: 90, reps: 5 });
+          return jsonResponse(400, { error: 'Session already finished.' });
+        });
+
+      const result = await flushPendingSets('user-a');
+
+      expect(result).toMatchObject({ flushed: 0, failed: 0, pending: 1 });
+      expect(rows[0]).toMatchObject({
+        status: 'pending',
+        serverId: 'srv-old',
+        weight: 90,
+        reps: 5,
+        lastError: null,
+      });
+      expect(rows[0]?.claimedAt).toBeUndefined();
     });
 
     it('still marks a row failed when the PATCH of a set it already held is refused', async () => {

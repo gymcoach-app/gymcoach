@@ -124,18 +124,23 @@ export function isSameKeyedSet(
 // only the stored set and the request, never the current state of the
 // exercise or the workout: either may have been edited between the first send
 // and its replay. The block is already checked that way (blockFitsRequest).
-// The exercise category is too: the request is normalized both as a strength
-// and as a cardio set, and matching either is the same set, since a match
-// means the stored row holds exactly what this request records under that
-// category. A strength set turned cardio since (or the reverse) is then still
-// recognized, and a different payload still matches neither.
+// The exercise category is too: it is read from the request itself. The
+// route records a set with a duration only on a cardio exercise (a cardio set
+// requires one, a strength set may not carry one), so a request with a
+// duration can only ever have been stored as cardio, and one without as
+// strength. A strength set turned cardio since (or the reverse) is then still
+// recognized. Only that one normalization is tried: the cardio one blanks the
+// strength fields (weight 0, reps 1, no RIR), so trying it on a strength
+// request would match a stored 0 kg x 1 set against any weight and reps.
 export function isReplayOf(
   existing: KeyedSet,
   data: StoredSetSource & { block?: number | null },
   serverNumbered: boolean,
 ): boolean {
-  const block = data.block ?? null;
-  return [false, true].some((isCardio) =>
-    isSameKeyedSet(existing, { ...storedSetFields(data, isCardio), block }, serverNumbered),
+  const recordedAsCardio = data.durationSec != null;
+  return isSameKeyedSet(
+    existing,
+    { ...storedSetFields(data, recordedAsCardio), block: data.block ?? null },
+    serverNumbered,
   );
 }

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { db } from '@/lib/db';
 import { getCurrentUserId } from '@/lib/auth';
 
@@ -18,15 +18,20 @@ const mockUserId = vi.mocked(getCurrentUserId);
 // that gets there waits until `expected` of them have, so all of them passed
 // the replay check before any insert runs: the unique index on
 // (sessionId, clientKey), not the check, has to settle the race.
-const insertGate = vi.hoisted(() => ({
-  current: null as null | { expected: number; arrived: number; release: () => void; all: Promise<void> },
-}));
+interface InsertGate {
+  expected: number;
+  arrived: number;
+  release: () => void;
+  all: Promise<void>;
+}
+const insertGate = vi.hoisted(() => ({ current: null as InsertGate | null }));
 
 vi.mock('@/lib/set-equipment', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/set-equipment')>();
+  type SnapshotArgs = Parameters<typeof actual.resolveSetEquipmentSnapshot>;
   return {
     ...actual,
-    resolveSetEquipmentSnapshot: async (...args: Parameters<typeof actual.resolveSetEquipmentSnapshot>) => {
+    resolveSetEquipmentSnapshot: async (...args: SnapshotArgs) => {
       const gate = insertGate.current;
       if (gate) {
         gate.arrived += 1;
@@ -39,7 +44,12 @@ vi.mock('@/lib/set-equipment', async (importOriginal) => {
 });
 
 // Holds the next `expected` requests between their replay check and their
-// insert until all of them got there. Returns how many arrived.
+// insert until all of them got there. Returns how many arrived. The gate
+// opens on its own after GATE_TIMEOUT_MS (well inside the transaction
+// timeout), so a request that never gets there fails the test on the
+// `arrived` count rather than hanging it.
+const GATE_TIMEOUT_MS = 2000;
+let gateTimer: ReturnType<typeof setTimeout> | null = null;
 function holdInsertsUntil(expected: number): () => number {
   let release = () => {};
   const all = new Promise<void>((resolve) => {
@@ -47,7 +57,15 @@ function holdInsertsUntil(expected: number): () => number {
   });
   const gate = { expected, arrived: 0, release, all };
   insertGate.current = gate;
+  gateTimer = setTimeout(release, GATE_TIMEOUT_MS);
   return () => gate.arrived;
+}
+
+function openInsertGate() {
+  insertGate.current?.release();
+  insertGate.current = null;
+  if (gateTimer) clearTimeout(gateTimer);
+  gateTimer = null;
 }
 
 import { POST as postSet } from '@/app/api/sessions/[id]/sets/route';
@@ -99,6 +117,10 @@ function benchSet(exerciseId: string, extra: Record<string, unknown> = {}) {
 beforeEach(() => {
   mockUserId.mockReset();
   insertGate.current = null;
+});
+
+afterEach(() => {
+  openInsertGate();
 });
 
 describe('POST /api/sessions/[id]/sets - idempotency key (#496)', () => {
@@ -349,6 +371,24 @@ describe('POST /api/sessions/[id]/sets - idempotency key (#496)', () => {
     expect(rows).toHaveLength(1);
     const conflict = responses.find((res) => res.status === 409)!;
     expect((await conflict.json()).existingId).toBe(rows[0]!.id);
+  });
+
+  it('refuses another weight under the key of a stored 0 kg x 1 set (#628)', async () => {
+    // The cardio normalization blanks weight, reps and RIR to 0 / 1 / null:
+    // it must not be tried on a strength request, or this edit would be
+    // answered as a replay and lost.
+    const { user, bench, session } = await seed();
+    actAs(user.id);
+    const zero = { weight: 0, reps: 1, rir: null };
+
+    const recorded = await (await post(session.id, benchSet(bench.id, zero))).json();
+    expect(recorded).toMatchObject(zero);
+    expect((await post(session.id, benchSet(bench.id, zero))).status).toBe(200);
+
+    const edited = await post(session.id, benchSet(bench.id, { weight: 20, reps: 8, rir: 2 }));
+    expect(edited.status).toBe(409);
+    expect(await edited.json()).toMatchObject({ existingId: recorded.id });
+    expect(await db.set.findUnique({ where: { id: recorded.id } })).toMatchObject(zero);
   });
 
   describe('two sends that both passed the replay check (#628)', () => {

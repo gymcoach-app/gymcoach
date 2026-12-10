@@ -154,6 +154,17 @@ describe('isReplayOf', () => {
     expect(isReplayOf(storedCardio, strength, false)).toBe(false);
   });
 
+  it('does not match a stored 0 kg x 1 strength set against other weights and reps', () => {
+    // The cardio normalization blanks weight, reps and RIR to 0 / 1 / null:
+    // tried on a strength request, it would match this row whatever was sent.
+    const zeroByOne = setCreateSchema.parse({ ...strength, weight: 0, reps: 1, rir: null });
+    const storedZero = { ...storedSetFields(zeroByOne, false), block: null };
+    expect(isReplayOf(storedZero, zeroByOne, false)).toBe(true);
+    expect(isReplayOf(storedZero, { ...zeroByOne, weight: 20, reps: 8, rir: 2 }, false)).toBe(
+      false,
+    );
+  });
+
   it('checks the requested block against the stored one', () => {
     const inBlock2 = { ...storedStrength, block: 2 };
     expect(isReplayOf(inBlock2, { ...strength, block: 2 }, false)).toBe(true);

@@ -29,12 +29,16 @@
 import { getDB, type PendingSet } from '@/lib/indexeddb';
 import { isSignedInAccount } from '@/lib/signed-in-account';
 
-export type PendingSetUpdateState = 'missing' | 'failed' | 'synced' | 'queued';
+export type PendingSetUpdateState = 'missing' | 'failed' | 'refused' | 'synced' | 'queued';
 
+// 'refused': the set is saved on the server, but the values last sent for it
+// were refused there (a synced row that keeps an error, see the 409 branch of
+// doFlush, issue #628). The row holds what the server kept, so an edit that
+// ended here must be reported as not applied, not as saved.
 export function pendingSetUpdateState(set: PendingSet | undefined): PendingSetUpdateState {
   if (!set) return 'missing';
   if (set.status === 'failed') return 'failed';
-  if (set.status === 'synced') return 'synced';
+  if (set.status === 'synced') return set.lastError ? 'refused' : 'synced';
   return 'queued';
 }
 
@@ -380,17 +384,47 @@ async function doFlush(userId: string): Promise<FlushResult> {
         // so the row shows what was saved; the refused edit is the one thing
         // not applied, as for any edit sent after the session was finished,
         // and the history editor can still make it.
+        // Any 400 here is handled so, not only a finished session: whatever
+        // the reason, the server holds the set and refuses these values, and
+        // a retry cannot change that. The refusal stays in `lastError`, which
+        // pendingSetUpdateState reports as 'refused', so an edit that ended
+        // here is shown to the user as not applied.
         const data = (await res.json().catch(() => null)) as { error?: string } | null;
-        await db.pendingSets.update(item.localId, {
-          status: 'synced',
-          serverId: existingServerId,
-          syncedAt: Date.now(),
-          lastError: data?.error ?? `HTTP ${res.status}`,
-          ...(keptBy409 ?? {}),
-          ...owner,
-          ...RELEASED,
+        const refusal = data?.error ?? `HTTP ${res.status}`;
+        // Same check as the PATCH success below: a local edit that landed
+        // while the requests were out is kept, pending, for the next flush
+        // (which patches the named set), rather than overwritten.
+        const settled = await db.transaction('rw', db.pendingSets, async () => {
+          const latest = await db.pendingSets.get(item.localId);
+          const stillCurrent =
+            latest != null &&
+            latest.serverId === claimedServerId &&
+            latest.weight === sentPatch.weight &&
+            latest.reps === sentPatch.reps &&
+            latest.rir === sentPatch.rir;
+          await db.pendingSets.update(
+            item.localId,
+            stillCurrent
+              ? {
+                  status: 'synced',
+                  serverId: existingServerId,
+                  syncedAt: Date.now(),
+                  lastError: refusal,
+                  ...(keptBy409 ?? {}),
+                  ...owner,
+                  ...RELEASED,
+                }
+              : {
+                  status: 'pending',
+                  serverId: existingServerId,
+                  lastError: null,
+                  ...owner,
+                  ...RELEASED,
+                },
+          );
+          return stillCurrent;
         });
-        flushed += 1;
+        if (settled) flushed += 1;
         continue;
       }
 

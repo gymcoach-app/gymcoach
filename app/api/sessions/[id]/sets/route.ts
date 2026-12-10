@@ -214,10 +214,10 @@ async function normalizedBlock(
 // session (issue #496), or null when none did. The same set (see
 // lib/set-idempotency.ts, judged on the stored set and the request alone, not
 // on the exercise or workout as they are now: issue #628) is answered with
-// the stored row and 200, and nothing is written, so a goal it stamped is not stamped again. A different
-// payload under that key is a 409 naming the stored set: the offline queue
-// then applies its newer values to that set (lib/sync.ts) instead of
-// recording a second one.
+// the stored row and 200, and nothing is written, so a goal it stamped is not
+// stamped again. A different payload under that key is a 409 naming the
+// stored set: the offline queue then applies its newer values to that set
+// (lib/sync.ts) instead of recording a second one.
 async function replayKeyedSet(
   userId: string,
   session: Pick<Session, 'id'>,
