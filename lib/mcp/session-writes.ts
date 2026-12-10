@@ -376,9 +376,12 @@ export async function logOwnedSession(
 // the catalog rows (their category decides how a set is stored), the user's
 // active gym when gymId is omitted and the gym the session goes to, the
 // workout and its exercise list (the block of a repeated exercise), the
-// equipment items the sets name (their snapshot), and the bodyweight (the goal
-// re-derivation of a bodyweight exercise). `written` is the result of the dry
-// run's write, so the after image finds the new session by id.
+// equipment items the sets name (their snapshot, and their links to the
+// exercises of the call only) and the bodyweight, only when one of those
+// exercises adds it (the goal re-derivation reads it for no other): a weigh-in
+// or an unrelated link between the preview and the confirmed call is not a
+// conflict (issue #636). `written` is the result of the dry run's write, so
+// the after image finds the new session by id.
 export async function captureSessionLog(
   tx: Prisma.TransactionClient,
   userId: string,
@@ -449,6 +452,13 @@ export async function captureSessionLog(
         .map((row) => row.id),
     ),
   ].sort();
+  const exercises = exerciseIds.length
+    ? await tx.exercise.findMany({
+        where: { userId, id: { in: exerciseIds } },
+        orderBy: { id: 'asc' },
+        select: { id: true, name: true, category: true, usesBodyweight: true },
+      })
+    : [];
   const goals = exerciseIds.length
     ? await tx.exerciseGoal.findMany({
         where: { userId, exerciseId: { in: exerciseIds } },
@@ -461,12 +471,11 @@ export async function captureSessionLog(
   addPreviewRows(snapshot, 'exerciseGoal', goals);
   // Never changed by the write, so never in the diff: in the before image
   // only for the preview token.
-  addPreviewRows(
-    snapshot,
-    'exercise',
-    catalog.filter((row) => exerciseIds.includes(row.id)),
-  );
-  return captureSessionLogReads(tx, userId, input, snapshot);
+  addPreviewRows(snapshot, 'exercise', exercises);
+  return captureSessionLogReads(tx, userId, input, snapshot, {
+    exerciseIds,
+    readsBodyweight: exercises.some((row) => row.usesBodyweight),
+  });
 }
 
 // The rows log_session only reads, for the preview token (see above). Each
@@ -476,15 +485,22 @@ async function captureSessionLogReads(
   userId: string,
   input: LogSessionInput,
   snapshot: PreviewSnapshot,
+  matched: { exerciseIds: readonly string[]; readsBodyweight: boolean },
 ): Promise<PreviewSnapshot> {
   const user = await tx.user.findUnique({
     where: { id: userId },
     select: { id: true, activeGymId: true, bodyweight: true },
   });
   if (user) {
-    // The active gym only matters when the call leaves gymId out.
-    const { activeGymId: _activeGymId, ...rest } = user;
-    addPreviewRows(snapshot, 'user', [input.gymId === undefined ? user : rest]);
+    // The active gym only matters when the call leaves gymId out, the
+    // bodyweight only when an exercise of the call adds it.
+    addPreviewRows(snapshot, 'user', [
+      {
+        id: user.id,
+        ...(input.gymId === undefined ? { activeGymId: user.activeGymId } : {}),
+        ...(matched.readsBodyweight ? { bodyweight: user.bodyweight } : {}),
+      },
+    ]);
   }
   const gymId = input.gymId === undefined ? (user?.activeGymId ?? null) : input.gymId;
   if (gymId) {
@@ -532,7 +548,12 @@ async function captureSessionLogReads(
         manufacturer: true,
         modelName: true,
         weightOptions: true,
-        exerciseLinks: { orderBy: { exerciseId: 'asc' }, select: { exerciseId: true } },
+        // The write reads a link to the set's own exercise only.
+        exerciseLinks: {
+          where: { exerciseId: { in: [...matched.exerciseIds] } },
+          orderBy: { exerciseId: 'asc' },
+          select: { exerciseId: true },
+        },
       },
     });
     addPreviewRows(

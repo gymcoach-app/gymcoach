@@ -3,10 +3,11 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '@/lib/db';
 import { getCurrentUserId } from '@/lib/auth';
-import { MCP_WRITE_RATE_LIMIT } from '@/lib/mcp/limits';
+import { consumeMcpWriteQuota, MCP_WRITE_RATE_LIMIT } from '@/lib/mcp/limits';
 import { createGymCoachMcpServer, GYMCOACH_MCP_SCOPE_TOOLS } from '@/lib/mcp/server';
 import { MCP_SCOPES, type McpScope } from '@/lib/mcp/scopes';
 import {
+  MCP_WRITE_AUDIT_MAX_FAILURE_ROWS,
   MCP_WRITE_AUDIT_MAX_ROWS,
   MCP_WRITE_AUDIT_REFUSAL_WINDOW_MS,
   MCP_WRITE_AUDIT_SUMMARY_MAX_CHARS,
@@ -338,6 +339,60 @@ describe('MCP write audit log', () => {
     expect(textOf(denied)).not.toContain('db down');
   });
 
+  // Issue #623: the throttle window starts once the refusal row is written,
+  // so a failed insert does not leave the token and tool unaudited.
+  it('records the next refusal when the row of the previous one could not be written', async () => {
+    const { user, programId } = await seed('mcp-audit-refusal-retry@test.dev');
+    const client = await connect(user.id, 'token-audit-refusal-retry', []);
+    vi.spyOn(db.mcpWriteAudit, 'create').mockRejectedValueOnce(new Error('db down'));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const activate = () =>
+      client.callTool({ name: 'activate_program', arguments: { confirmed: true, programId } });
+
+    expect((await activate()).isError).toBe(true);
+    expect(await auditRows(user.id)).toHaveLength(0);
+    expect((await activate()).isError).toBe(true);
+    const rows = await auditRows(user.id);
+    expect(rows.map((row) => [row.tool, row.outcome, row.errorCode])).toEqual([
+      ['activate_program', 'REFUSED', 'missing_scope'],
+    ]);
+    // Written, the window now holds.
+    await activate();
+    expect(await auditRows(user.id)).toHaveLength(1);
+  });
+
+  // Review of #637: the window opens before the row is inserted, so refused
+  // calls in parallel (they spend no quota) still write one row per window.
+  it('records one refusal per window when refused calls arrive in parallel', async () => {
+    const { user, programId } = await seed('mcp-audit-refusal-parallel@test.dev');
+    const readOnly = await connect(user.id, 'token-audit-refusal-parallel', []);
+    const denied = await Promise.all(
+      Array.from({ length: 10 }, () =>
+        readOnly.callTool({ name: 'activate_program', arguments: { confirmed: true, programId } }),
+      ),
+    );
+    expect(denied.every((response) => response.isError)).toBe(true);
+
+    const limitedToken = 'token-audit-rate-parallel';
+    const limited = await connect(user.id, limitedToken, GRANTABLE);
+    for (let i = 0; i < MCP_WRITE_RATE_LIMIT; i++) consumeMcpWriteQuota(limitedToken);
+    const refused = await Promise.all(
+      Array.from({ length: 10 }, () =>
+        limited.callTool({
+          name: 'update_user_properties',
+          arguments: { confirmed: true, currentWeightKg: 80 },
+        }),
+      ),
+    );
+    for (const response of refused) expect(textOf(response)).toContain('Too many write calls');
+
+    const rows = await auditRows(user.id);
+    expect(rows.map((row) => [row.tokenId, row.outcome, row.errorCode]).sort()).toEqual([
+      ['token-audit-rate-parallel', 'REFUSED', 'rate_limited'],
+      ['token-audit-refusal-parallel', 'REFUSED', 'missing_scope'],
+    ]);
+  });
+
   it('records the first rate-limited refusal of a window, not every one', async () => {
     const user = await db.user.create({
       data: { email: 'mcp-audit-rate@test.dev', passwordHash: 'x' },
@@ -596,6 +651,97 @@ describe('MCP write audit retention', () => {
     expect(kept.map((row) => (row.argsSummary as { index: number }).index)).toEqual([0, 1, 2, 3]);
     // Another user's rows are untouched, however old.
     expect(await db.mcpWriteAudit.count({ where: { userId: other.id } })).toBe(10);
+  });
+
+  // Issue #623: failing calls are cheap to repeat, so they have their own,
+  // smaller cap and cannot push an OK row out of the log.
+  it('keeps an OK row when a flood of refused and failed calls follows it', async () => {
+    expect(MCP_WRITE_AUDIT_MAX_FAILURE_ROWS).toBeLessThan(MCP_WRITE_AUDIT_MAX_ROWS);
+    const owner = await db.user.create({
+      data: { email: 'mcp-audit-retention-flood@test.dev', passwordHash: 'x' },
+    });
+    const now = new Date('2026-12-09T12:00:00.000Z');
+    const row = (index: number, outcome: 'OK' | 'REFUSED' | 'ERROR') => ({
+      userId: owner.id,
+      tokenId: 'token-retention-flood',
+      tool: 'activate_program',
+      scope: 'programs:write',
+      outcome,
+      errorCode: outcome === 'OK' ? null : outcome === 'REFUSED' ? 'rate_limited' : 'not_found',
+      argsHash: String(index).padStart(64, '0'),
+      argsSummary: { index },
+      // Index 0 is the newest.
+      createdAt: new Date(now.getTime() - index * 60_000),
+    });
+    // The malicious write (index 20), then 20 failing calls after it.
+    await db.mcpWriteAudit.createMany({
+      data: [
+        row(20, 'OK'),
+        ...Array.from({ length: 20 }, (_, index) => row(index, index % 2 ? 'REFUSED' : 'ERROR')),
+      ],
+    });
+
+    const { deleted } = await pruneMcpWriteAudit(owner.id, {
+      now,
+      maxRows: 5,
+      maxFailureRows: 3,
+    });
+    expect(deleted).toBe(17);
+    const kept = await db.mcpWriteAudit.findMany({
+      where: { userId: owner.id },
+      orderBy: { createdAt: 'desc' },
+      select: { outcome: true, argsSummary: true },
+    });
+    expect(
+      kept.map((entry) => [(entry.argsSummary as { index: number }).index, entry.outcome]),
+    ).toEqual([
+      [0, 'ERROR'],
+      [1, 'REFUSED'],
+      [2, 'ERROR'],
+      [20, 'OK'],
+    ]);
+  });
+
+  // Review of #637: the failure cap is per account, but it never takes the
+  // newest failure of a token, so one token's flood cannot erase the traces
+  // of the others.
+  it("keeps every token's newest failure under the failure cap", async () => {
+    const owner = await db.user.create({
+      data: { email: 'mcp-audit-retention-per-token@test.dev', passwordHash: 'x' },
+    });
+    const now = new Date('2026-12-09T12:00:00.000Z');
+    const row = (tokenId: string, index: number) => ({
+      userId: owner.id,
+      tokenId,
+      tool: 'activate_program',
+      scope: 'programs:write',
+      outcome: 'ERROR' as const,
+      errorCode: 'not_found',
+      argsHash: String(index).padStart(64, '0'),
+      argsSummary: { tokenId, index },
+      createdAt: new Date(now.getTime() - index * 60_000),
+    });
+    await db.mcpWriteAudit.createMany({
+      data: [
+        // The quiet token's two failures are the oldest rows.
+        row('token-quiet', 30),
+        row('token-quiet', 31),
+        ...Array.from({ length: 10 }, (_, index) => row('token-flood', index)),
+      ],
+    });
+
+    await pruneMcpWriteAudit(owner.id, { now, maxRows: 100, maxFailureRows: 3 });
+    const kept = await db.mcpWriteAudit.findMany({
+      where: { userId: owner.id },
+      orderBy: { createdAt: 'desc' },
+      select: { argsSummary: true },
+    });
+    expect(kept.map((entry) => entry.argsSummary)).toEqual([
+      { tokenId: 'token-flood', index: 0 },
+      { tokenId: 'token-flood', index: 1 },
+      { tokenId: 'token-flood', index: 2 },
+      { tokenId: 'token-quiet', index: 30 },
+    ]);
   });
 
   it('prunes on a write call, at most once per interval', async () => {

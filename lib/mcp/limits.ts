@@ -19,6 +19,12 @@ export const MCP_MAX_BODY_BYTES = 8 * 1024 * 1024;
 // to 200), so 10,000 leaves ample headroom.
 export const MCP_MAX_TOOL_INPUT_ELEMENTS = 10_000;
 
+// New MCP connections (tokens) per user and hour, POST /api/mcp-tokens (issue
+// #636). Ten can be active at once; this bounds the churn of creating and
+// revoking them, since each new token comes with fresh per-token budgets.
+export const MCP_TOKEN_CREATE_LIMIT = 20;
+export const MCP_TOKEN_CREATE_WINDOW_MS = 60 * 60_000;
+
 // Write tools per token: 60 calls per minute. Enough for an agent building a
 // program or a gym inventory call by call, low enough that a leaked token
 // cannot hammer the database (or upload equipment images) without pause.
@@ -97,13 +103,25 @@ export function consumeMcpWriteQuota(tokenId: string, now: number = Date.now()):
 // importing a notebook of paper sheets (and correcting a refused call or two)
 // is still served at 10 a minute and 50 a day, while a leaked sessions:write
 // token can no longer append tens of thousands of fake sessions a day (at most
-// 50 sessions, 7,500 sets). Confirmed calls only: a dry run spends the
-// dry-run budget, and a retry of a saved importKey spends this one too (it is
-// counted before the database is read).
+// 50 sessions, 7,500 sets). Every log_session call that is not a dry run
+// spends a unit, before its arguments are checked against the database: a
+// call refused for a missing confirmed: true or an unknown exercise, and a
+// retry of a saved importKey, count like a call that saves (issue #636). A
+// dry run spends the dry-run budget instead.
 export const MCP_LOG_SESSION_RATE_LIMIT = 10;
 export const MCP_LOG_SESSION_RATE_WINDOW_MS = 60_000;
 export const MCP_LOG_SESSION_DAILY_LIMIT = 50;
 export const MCP_LOG_SESSION_DAILY_WINDOW_MS = 24 * 60 * 60_000;
+// The same day, per account, whatever the number of tokens (issue #636): ten
+// sessions:write tokens no longer give a user ten day budgets. One token's day
+// plus room for a second connection's few calls, and still under 10,000 sets
+// a day for the account. It is shared by every token of the account, so a
+// leaked sessions:write token can spend it and block log_session from the
+// trainee's other connections until the window ends; revoking that token
+// does not reset it (the bucket is in memory and per account; a reset on
+// revoke would hand a second leaked token a fresh day). Read and other write
+// tools are not affected.
+export const MCP_LOG_SESSION_USER_DAILY_LIMIT = 60;
 
 // Consumes one log_session call from the token's minute and day windows, or
 // throws the refusal the tool returns to the client. The minute window is
@@ -132,6 +150,25 @@ export function consumeMcpLogSessionQuota(tokenId: string, now: number = Date.no
         retryAfterSec * 1000,
       );
     }
+  }
+}
+
+// Consumes one log_session call from the account's day window (all of its
+// tokens together), or throws the refusal the tool returns to the client.
+// Checked after the token's own windows.
+export function consumeMcpLogSessionUserQuota(userId: string, now: number = Date.now()): void {
+  const { ok, retryAfterSec } = rateLimit(
+    `mcp-log-session-user-day:${userId}`,
+    MCP_LOG_SESSION_USER_DAILY_LIMIT,
+    MCP_LOG_SESSION_DAILY_WINDOW_MS,
+    now,
+  );
+  if (!ok) {
+    throw new McpWriteRefusal(
+      'rate_limited',
+      `Too many log_session calls for this GymCoach account (at most ${MCP_LOG_SESSION_USER_DAILY_LIMIT} per day, all MCP connections together). Retry in ${retryAfterSec}s.`,
+      retryAfterSec * 1000,
+    );
   }
 }
 

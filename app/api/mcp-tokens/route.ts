@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import { db } from '@/lib/db';
 import { ApiError, handleApiError, parseJsonBody, requireApiUserId } from '@/lib/api';
+import { rateLimit } from '@/lib/rate-limit';
+import { MCP_TOKEN_CREATE_LIMIT, MCP_TOKEN_CREATE_WINDOW_MS } from '@/lib/mcp/limits';
 import { generateMcpToken, hashMcpToken, visibleMcpTokenPrefix } from '@/lib/mcp/auth';
 import { legacyCanWriteFor, mcpScopeSetSchema, parseStoredMcpScopes } from '@/lib/mcp/scopes';
 import { GYMCOACH_MCP_GRANTABLE_SCOPES } from '@/lib/mcp/server';
@@ -55,6 +57,18 @@ export async function GET() {
 export async function POST(req: Request) {
   try {
     const userId = await requireApiUserId();
+    // Before any database work, so a loop of creations costs no query.
+    const rl = rateLimit(
+      `mcp-token-create:${userId}`,
+      MCP_TOKEN_CREATE_LIMIT,
+      MCP_TOKEN_CREATE_WINDOW_MS,
+    );
+    if (!rl.ok) {
+      throw new ApiError(
+        429,
+        `Too many new MCP connections. Retry in ${Math.ceil(rl.retryAfterSec / 60)} min.`,
+      );
+    }
     const activeCount = await db.mcpAccessToken.count({ where: { userId, revokedAt: null } });
     if (activeCount >= 10) throw new ApiError(400, 'Revoke an old MCP token first.');
 

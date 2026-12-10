@@ -22,9 +22,12 @@ import { McpWriteOutcome, Prisma } from '@/prisma/generated/client';
 //
 // Deliberate gaps. A call whose arguments fail the tool's input schema never
 // reaches the handler (the MCP SDK answers it), so no tool code ran and no
-// row is written. Refusals are throttled, because a refused call never uses
-// the write quota: a token over its write limit gets one REFUSED row per
-// limit window, and a token missing a scope one REFUSED row per tool and
+// row is written. That stays so on purpose (issue #623): such a call reads and
+// changes nothing, and it is answered before the write budget is spent, so
+// recording it would turn every malformed call into an unthrottled insert.
+// Refusals are throttled, because a refused call never uses the write quota:
+// a token over its write limit gets one REFUSED row per limit window, and a
+// token missing a scope one REFUSED row per tool and
 // MCP_WRITE_AUDIT_REFUSAL_WINDOW_MS. Otherwise a flooding or looping token
 // would turn each refused call into an insert, which the limit exists to
 // prevent. A throttled refusal is not even hashed.
@@ -45,6 +48,13 @@ import { McpWriteOutcome, Prisma } from '@/prisma/generated/client';
 // Retention, applied per user: the newest rows only, and none older than this.
 export const MCP_WRITE_AUDIT_MAX_ROWS = 5000;
 export const MCP_WRITE_AUDIT_MAX_AGE_DAYS = 180;
+// Of those, at most this many REFUSED and ERROR rows (the newest). A refused or
+// failing call writes nothing, so it is cheap to repeat; without this cap a
+// leaked write token could follow one malicious write with MAX_ROWS failing
+// calls and push its OK row out of the log (issue #623). With it, failing
+// calls never evict an OK row while the user has fewer than MAX_ROWS -
+// MAX_FAILURE_ROWS newer OK rows, and each of those is a write the log shows.
+export const MCP_WRITE_AUDIT_MAX_FAILURE_ROWS = 1000;
 // A user's rows are pruned at most this often (per server process), after
 // any call that wrote one of their rows (OK, REFUSED or ERROR), so the prune
 // costs one indexed delete pair per user and minute, not per call.
@@ -55,6 +65,34 @@ export const MCP_WRITE_AUDIT_PRUNE_INTERVAL_MS = 60_000;
 export const MCP_WRITE_AUDIT_SWEEP_INTERVAL_MS = 60 * 60_000;
 // A token missing a tool's scope records one refusal per tool and window.
 export const MCP_WRITE_AUDIT_REFUSAL_WINDOW_MS = 60_000;
+// Entries the in-memory throttles (refusal windows, last prune per user) keep
+// at most, per server process. Past it the expired entries go first, then the
+// oldest ones: forgetting an entry early costs one more refusal row or prune,
+// never a missing row.
+export const MCP_WRITE_AUDIT_MAX_TRACKED = 10_000;
+
+// Limits of the interactive transaction of the MCP writes that need longer
+// than Prisma's defaults (wait 2 s for a connection, run at most 5 s): a 5 MB
+// equipment image, or a whole logged session with its goal re-derivation,
+// which under a busy pool would fail with P2028 and save nothing (issue #623).
+// Every other MCP write keeps the defaults: longer limits on every write would
+// let a burst of them hold more of the pool for longer. Still bounded, so a
+// stuck write gives its connection back.
+export const MCP_WRITE_TRANSACTION_MAX_WAIT_MS = 10_000;
+export const MCP_WRITE_TRANSACTION_TIMEOUT_MS = 30_000;
+
+// The options of an MCP write's (or dry run's) transaction: the longer limits
+// only for a long write, the isolation level when there is one.
+export function mcpWriteTransactionOptions(
+  options: { isolationLevel?: Prisma.TransactionIsolationLevel; long?: boolean } = {},
+): { maxWait?: number; timeout?: number; isolationLevel?: Prisma.TransactionIsolationLevel } {
+  return {
+    ...(options.long
+      ? { maxWait: MCP_WRITE_TRANSACTION_MAX_WAIT_MS, timeout: MCP_WRITE_TRANSACTION_TIMEOUT_MS }
+      : {}),
+    ...(options.isolationLevel ? { isolationLevel: options.isolationLevel } : {}),
+  };
+}
 
 // list_mcp_audit paging and the Settings preview.
 export const MCP_WRITE_AUDIT_LIST_DEFAULT_LIMIT = 20;
@@ -235,13 +273,41 @@ function expiryCutoff(now: Date, maxAgeDays = MCP_WRITE_AUDIT_MAX_AGE_DAYS): Dat
   return new Date(now.getTime() - maxAgeDays * 24 * 60 * 60 * 1000);
 }
 
+// Keeps a throttle map at most `max` entries: drops the expired ones, then,
+// if that is not enough, the oldest inserted. Exported for its unit test.
+export function boundTrackingMap(
+  map: Map<string, number>,
+  isExpired: (value: number) => boolean,
+  max: number = MCP_WRITE_AUDIT_MAX_TRACKED,
+): void {
+  if (map.size < max) return;
+  for (const [key, value] of map) {
+    if (isExpired(value)) map.delete(key);
+  }
+  for (const key of map.keys()) {
+    if (map.size < max) break;
+    map.delete(key);
+  }
+}
+
 // Throttle key -> time until which that refusal is not recorded again. A
 // rate-limit refusal is keyed by token (one row per limit window), a missing
 // scope by token and tool (one row per tool and refusal window).
 const refusalAuditedUntil = new Map<string, number>();
 
-function shouldRecordRefusal(context: AuditContext, err: unknown, now: number): boolean {
-  if (!(err instanceof McpWriteRefusal)) return true;
+// Opens the throttle window of a refusal, before its row is inserted, so that
+// parallel refusals of one key write one row, not one each (a refused call
+// spends no quota, so nothing else bounds them). Returns null when the error
+// is not a throttled refusal, false when a row for this key was recorded (or
+// is being recorded) within the window, else the window it opened. A failed
+// insert closes that window again (releaseRefusalWindow), so the next refusal
+// tries again (issue #623).
+function claimRefusalWindow(
+  context: AuditContext,
+  err: unknown,
+  now: number,
+): { key: string; until: number } | null | false {
+  if (!(err instanceof McpWriteRefusal)) return null;
   const { tokenId } = context.principal;
   const [key, window] =
     err.code === 'rate_limited'
@@ -249,13 +315,20 @@ function shouldRecordRefusal(context: AuditContext, err: unknown, now: number): 
       : [`missing_scope:${tokenId}:${context.tool}`, MCP_WRITE_AUDIT_REFUSAL_WINDOW_MS];
   const until = refusalAuditedUntil.get(key);
   if (until !== undefined && now < until) return false;
-  if (refusalAuditedUntil.size > 10_000) {
-    for (const [entry, value] of refusalAuditedUntil) {
-      if (value <= now) refusalAuditedUntil.delete(entry);
-    }
+  refusalAuditedUntil.delete(key);
+  boundTrackingMap(refusalAuditedUntil, (value) => value <= now);
+  // At least 1 ms, so a parallel refusal in the same millisecond sees it.
+  const claimed = { key, until: now + Math.max(1, window) };
+  refusalAuditedUntil.set(key, claimed.until);
+  return claimed;
+}
+
+// Closes a window whose row could not be written, unless a later refusal has
+// opened a new one meanwhile.
+function releaseRefusalWindow(window: { key: string; until: number }): void {
+  if (refusalAuditedUntil.get(window.key) === window.until) {
+    refusalAuditedUntil.delete(window.key);
   }
-  refusalAuditedUntil.set(key, now + window);
-  return true;
 }
 
 // User id -> last prune time.
@@ -264,12 +337,9 @@ const lastPrunedAt = new Map<string, number>();
 async function maybePrune(userId: string, now: number): Promise<void> {
   const last = lastPrunedAt.get(userId);
   if (last !== undefined && now - last < MCP_WRITE_AUDIT_PRUNE_INTERVAL_MS) return;
+  lastPrunedAt.delete(userId);
+  boundTrackingMap(lastPrunedAt, (at) => now - at >= MCP_WRITE_AUDIT_PRUNE_INTERVAL_MS);
   lastPrunedAt.set(userId, now);
-  if (lastPrunedAt.size > 10_000) {
-    for (const [key, value] of lastPrunedAt) {
-      if (now - value >= MCP_WRITE_AUDIT_PRUNE_INTERVAL_MS) lastPrunedAt.delete(key);
-    }
-  }
   try {
     await pruneMcpWriteAudit(userId, { now: new Date(now) });
   } catch (err) {
@@ -300,38 +370,66 @@ export async function sweepExpiredMcpWriteAudit(
   return { deleted: count };
 }
 
-// Deletes a user's rows older than maxAgeDays and every row past the newest
-// maxRows. Both deletes walk the (userId, createdAt) index.
+// Deletes the rows matching `where` past the newest `keep` of them, in
+// (createdAt desc, id desc) order. Walks the (userId, createdAt) index.
+async function deleteBeyondNewest(
+  where: Prisma.McpWriteAuditWhereInput,
+  keep: number,
+  spare: readonly string[] = [],
+): Promise<number> {
+  // The oldest row to keep is the keep-th newest; everything after it in the
+  // same order goes.
+  const boundary = await db.mcpWriteAudit.findFirst({
+    where,
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    skip: keep,
+    select: { id: true, createdAt: true },
+  });
+  if (!boundary) return 0;
+  const { count } = await db.mcpWriteAudit.deleteMany({
+    where: {
+      ...where,
+      ...(spare.length > 0 ? { id: { notIn: [...spare] } } : {}),
+      OR: [
+        { createdAt: { lt: boundary.createdAt } },
+        { createdAt: boundary.createdAt, id: { lte: boundary.id } },
+      ],
+    },
+  });
+  return count;
+}
+
+// Deletes a user's rows older than maxAgeDays, the REFUSED and ERROR rows past
+// the newest maxFailureRows of them, then every row past the newest maxRows.
+// The failure cap is per account, so one token's flood of failing calls could
+// push every other token's failures out; the newest REFUSED or ERROR row of
+// each token is therefore spared by that cap (review of #637). It is still
+// subject to the age limit and to the total cap.
 export async function pruneMcpWriteAudit(
   userId: string,
-  options: { now?: Date; maxRows?: number; maxAgeDays?: number } = {},
+  options: { now?: Date; maxRows?: number; maxFailureRows?: number; maxAgeDays?: number } = {},
 ): Promise<{ deleted: number }> {
   const maxRows = options.maxRows ?? MCP_WRITE_AUDIT_MAX_ROWS;
+  const maxFailureRows = options.maxFailureRows ?? MCP_WRITE_AUDIT_MAX_FAILURE_ROWS;
   const cutoff = expiryCutoff(options.now ?? new Date(), options.maxAgeDays);
 
   const expired = await db.mcpWriteAudit.deleteMany({
     where: { userId, createdAt: { lt: cutoff } },
   });
-  // The oldest row to keep is the maxRows-th newest; everything after it in
-  // the same (createdAt desc, id desc) order goes.
-  const boundary = await db.mcpWriteAudit.findFirst({
-    where: { userId },
-    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-    skip: maxRows,
-    select: { id: true, createdAt: true },
+  const failureWhere = { userId, outcome: { not: McpWriteOutcome.OK } };
+  const newestPerToken = await db.mcpWriteAudit.findMany({
+    where: failureWhere,
+    distinct: ['tokenId'],
+    orderBy: [{ tokenId: 'asc' }, { createdAt: 'desc' }, { id: 'desc' }],
+    select: { id: true },
   });
-  const overflow = boundary
-    ? await db.mcpWriteAudit.deleteMany({
-        where: {
-          userId,
-          OR: [
-            { createdAt: { lt: boundary.createdAt } },
-            { createdAt: boundary.createdAt, id: { lte: boundary.id } },
-          ],
-        },
-      })
-    : { count: 0 };
-  return { deleted: expired.count + overflow.count };
+  const failures = await deleteBeyondNewest(
+    failureWhere,
+    maxFailureRows,
+    newestPerToken.map((row) => row.id),
+  );
+  const overflow = await deleteBeyondNewest({ userId }, maxRows);
+  return { deleted: expired.count + failures + overflow };
 }
 
 // Returns whether a row was written.
@@ -340,7 +438,8 @@ async function recordAfterTheFact(
   err: unknown,
   now: number,
 ): Promise<boolean> {
-  if (!shouldRecordRefusal(context, err, now)) return false;
+  const throttle = claimRefusalWindow(context, err, now);
+  if (throttle === false) return false;
   const code = classifyMcpWriteError(err);
   const outcome =
     code === 'missing_scope' || code === 'rate_limited'
@@ -350,6 +449,7 @@ async function recordAfterTheFact(
     await db.mcpWriteAudit.create({ data: auditRow(context, outcome, code) });
     return true;
   } catch (auditErr) {
+    if (throttle) releaseRefusalWindow(throttle);
     // Nothing was written, so the call's own answer stands; only the name of
     // the failure is logged, never the arguments.
     console.error(
@@ -387,6 +487,9 @@ export interface AuditedWrite<T> {
   // write confirmed with a preview token runs at REPEATABLE READ, so its
   // check and its write read one snapshot (lib/mcp/write-preview.ts).
   isolationLevel?: Prisma.TransactionIsolationLevel;
+  // A write that may need longer than Prisma's default transaction limits
+  // (see MCP_WRITE_TRANSACTION_TIMEOUT_MS).
+  long?: boolean;
 }
 
 // Records a dry run refused for a missing scope (see the top of the file).
@@ -441,7 +544,7 @@ export async function runAuditedMcpWrite<T>(write: AuditedWrite<T>): Promise<T> 
         }
         return result;
       },
-      write.isolationLevel ? { isolationLevel: write.isolationLevel } : undefined,
+      mcpWriteTransactionOptions({ isolationLevel: write.isolationLevel, long: write.long }),
     );
   } catch (err) {
     await recordFailure(context, err);

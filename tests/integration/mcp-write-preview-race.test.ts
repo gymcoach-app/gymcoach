@@ -7,6 +7,7 @@ import { createGymCoachMcpServer } from '@/lib/mcp/server';
 import { resetMcpWriteAuditThrottles } from '@/lib/mcp/write-audit';
 import { buildProgramFromGenerated } from '@/lib/program-generation';
 import { resetRateLimits } from '@/lib/rate-limit';
+import { lockWorkoutExercises } from '@/lib/workout-lock';
 
 // Issue #331, step 4: the window between the preview-token check and the
 // write. The check is wrapped so a test can commit a change from another
@@ -192,5 +193,67 @@ describe('MCP write preview: change committed between the token check and the wr
     expect(await db.gymEquipment.count({ where: { gymId: gym.id, name: 'Race leg press' } })).toBe(
       0,
     );
+  });
+
+  // Issue #629: add_program_exercise refuses a duplicate after a read that
+  // REPEATABLE READ does not protect: another add committed after the
+  // snapshot is invisible to it. The workout lock makes that add a conflict.
+  it('refuses an exercise another writer added to the workout after the snapshot', async () => {
+    const { user, row } = await seed('mcp-preview-race-duplicate@test.dev');
+    const legPress = await db.exercise.create({
+      data: { userId: user.id, name: 'Leg Press', muscleGroup: 'QUADS', category: 'COMPOUND' },
+    });
+    const client = await connect(user.id, 'token-preview-race-duplicate');
+    const args = {
+      workoutId: row.workoutId,
+      exercise: {
+        name: 'Leg Press',
+        muscleGroup: 'QUADS',
+        category: 'COMPOUND',
+        targetSets: 3,
+        targetRepsMin: 8,
+        targetRepsMax: 12,
+        targetRIR: 2,
+        restSec: 90,
+      },
+    };
+    const preview = await client.callTool({
+      name: 'add_program_exercise',
+      arguments: { ...args, dryRun: true },
+    });
+    expect(preview.isError, textOf(preview)).toBeFalsy();
+    const { previewToken } = preview.structuredContent as { previewToken: string };
+
+    // The app adds the same exercise right after the check, through the
+    // same lock every add to a workout takes, on another connection.
+    afterCheck.run = async () => {
+      afterCheck.run = undefined;
+      await db.$transaction(async (tx) => {
+        await lockWorkoutExercises(tx, row.workoutId);
+        await tx.programExercise.create({
+          data: {
+            workoutId: row.workoutId,
+            exerciseId: legPress.id,
+            order: 2,
+            targetSets: 3,
+            targetRepsMin: 8,
+            targetRepsMax: 12,
+            targetRIR: 2,
+            restSec: 90,
+          },
+        });
+      });
+    };
+    const confirmed = await client.callTool({
+      name: 'add_program_exercise',
+      arguments: { ...args, confirmed: true, previewToken },
+    });
+    expect(confirmed.isError).toBe(true);
+    expect(textOf(confirmed)).toContain('Preview conflict');
+    expect(
+      await db.programExercise.count({
+        where: { workoutId: row.workoutId, exerciseId: legPress.id },
+      }),
+    ).toBe(1);
   });
 });

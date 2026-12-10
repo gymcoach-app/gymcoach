@@ -3,6 +3,7 @@ import { db } from '@/lib/db';
 import { programExerciseInputSchema } from '@/lib/schemas/program-exercise';
 import { ApiError, handleApiError, parseJsonBody, requireApiUserId } from '@/lib/api';
 import { isCardioExercise } from '@/lib/cardio-target';
+import { lockWorkoutExercises } from '@/lib/workout-lock';
 
 interface Params {
   params: Promise<{ id: string }>;
@@ -66,7 +67,10 @@ export async function PUT(req: Request, props: Params) {
       data.targetInclinePct != null ||
       data.targetResistanceLevel != null;
     if (!cardio && hasMachineInput) {
-      throw new ApiError(400, 'Only a cardio exercise takes a speed, incline or resistance target.');
+      throw new ApiError(
+        400,
+        'Only a cardio exercise takes a speed, incline or resistance target.',
+      );
     }
     if (cardio && hasMachineInput && nextDurationSec == null) {
       throw new ApiError(400, 'A speed, incline or resistance target needs a duration target.');
@@ -75,52 +79,63 @@ export async function PUT(req: Request, props: Params) {
     // a stored row never holds one of them without a duration.
     const clearDistance = cardio && data.targetDurationSec === null;
 
-    // Replacing a row's exercise with one the workout already holds would
-    // create the same duplicate POST refuses (issues #379, #426): the live
-    // runner shares one set pool per exercise. Only a change of exercise is
-    // checked, so a targets-only edit still saves, including on a row whose
-    // workout already holds a duplicate from before this check.
-    const duplicate =
-      data.exerciseId !== owned.exerciseId &&
-      (await db.programExercise.findFirst({
-        where: { workoutId: owned.workoutId, exerciseId: data.exerciseId, id: { not: params.id } },
-        select: { id: true },
-      }));
-    if (duplicate) {
-      throw new ApiError(409, 'That exercise is already in this workout.');
-    }
+    const updated = await db.$transaction(async (tx) => {
+      // Replacing a row's exercise with one the workout already holds would
+      // create the same duplicate POST refuses (issues #379, #426): the live
+      // runner shares one set pool per exercise. Only a change of exercise is
+      // checked, so a targets-only edit still saves, including on a row whose
+      // workout already holds a duplicate from before this check.
+      // A change of exercise takes the workout lock first, so a concurrent add
+      // or swap to the same exercise waits and is then seen (issue #629,
+      // lib/workout-lock.ts).
+      const changesExercise = data.exerciseId !== owned.exerciseId;
+      if (changesExercise) await lockWorkoutExercises(tx, owned.workoutId);
+      const duplicate =
+        changesExercise &&
+        (await tx.programExercise.findFirst({
+          where: {
+            workoutId: owned.workoutId,
+            exerciseId: data.exerciseId,
+            id: { not: params.id },
+          },
+          select: { id: true },
+        }));
+      if (duplicate) {
+        throw new ApiError(409, 'That exercise is already in this workout.');
+      }
 
-    const updated = await db.programExercise.update({
-      where: { id: params.id, workout: { program: { userId } } },
-      data: {
-        exerciseId: data.exerciseId,
-        targetSets: data.targetSets,
-        targetRepsMin: data.targetRepsMin,
-        targetRepsMax: data.targetRepsMax,
-        targetRIR: data.targetRIR,
-        restSec: data.restSec,
-        autoregulationMode: data.autoregulationMode ?? undefined,
-        fatigueRate: data.fatigueRate,
-        loadAdjustmentPct: data.loadAdjustmentPct,
-        tempo: data.tempo ?? null,
-        notes: data.notes ?? null,
-        // Superset pairing (issue #146): absent = leave unchanged (Prisma
-        // skips undefined), null = unpair, number = (re)pair.
-        supersetGroup: data.supersetGroup,
-        targetDurationSec: cardio ? data.targetDurationSec : null,
-        targetDistanceM: cardio ? (clearDistance ? null : data.targetDistanceM) : null,
-        targetRpe: cardio ? (clearDistance ? null : data.targetRpe) : null,
-        targetHrMin: cardio ? (clearDistance ? null : data.targetHrMin) : null,
-        targetHrMax: cardio ? (clearDistance ? null : data.targetHrMax) : null,
-        targetSpeedKmh: cardio ? (clearDistance ? null : data.targetSpeedKmh) : null,
-        targetInclinePct: cardio ? (clearDistance ? null : data.targetInclinePct) : null,
-        targetResistanceLevel: cardio
-          ? clearDistance
-            ? null
-            : data.targetResistanceLevel
-          : null,
-      },
-      include: { exercise: true },
+      return tx.programExercise.update({
+        where: { id: params.id, workout: { program: { userId } } },
+        data: {
+          exerciseId: data.exerciseId,
+          targetSets: data.targetSets,
+          targetRepsMin: data.targetRepsMin,
+          targetRepsMax: data.targetRepsMax,
+          targetRIR: data.targetRIR,
+          restSec: data.restSec,
+          autoregulationMode: data.autoregulationMode ?? undefined,
+          fatigueRate: data.fatigueRate,
+          loadAdjustmentPct: data.loadAdjustmentPct,
+          tempo: data.tempo ?? null,
+          notes: data.notes ?? null,
+          // Superset pairing (issue #146): absent = leave unchanged (Prisma
+          // skips undefined), null = unpair, number = (re)pair.
+          supersetGroup: data.supersetGroup,
+          targetDurationSec: cardio ? data.targetDurationSec : null,
+          targetDistanceM: cardio ? (clearDistance ? null : data.targetDistanceM) : null,
+          targetRpe: cardio ? (clearDistance ? null : data.targetRpe) : null,
+          targetHrMin: cardio ? (clearDistance ? null : data.targetHrMin) : null,
+          targetHrMax: cardio ? (clearDistance ? null : data.targetHrMax) : null,
+          targetSpeedKmh: cardio ? (clearDistance ? null : data.targetSpeedKmh) : null,
+          targetInclinePct: cardio ? (clearDistance ? null : data.targetInclinePct) : null,
+          targetResistanceLevel: cardio
+            ? clearDistance
+              ? null
+              : data.targetResistanceLevel
+            : null,
+        },
+        include: { exercise: true },
+      });
     });
     return NextResponse.json(updated);
   } catch (err) {

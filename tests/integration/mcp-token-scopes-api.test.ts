@@ -10,6 +10,7 @@ const mockUserId = vi.mocked(getCurrentUserId);
 import { GET as listTokens, POST as createToken } from '@/app/api/mcp-tokens/route';
 import { GET as health } from '@/app/mcp/health/route';
 import { authenticateMcpRequest, generateMcpToken, hashMcpToken } from '@/lib/mcp/auth';
+import { MCP_TOKEN_CREATE_LIMIT } from '@/lib/mcp/limits';
 import { MCP_SCOPES } from '@/lib/mcp/scopes';
 import { GYMCOACH_MCP_GRANTABLE_SCOPES } from '@/lib/mcp/server';
 
@@ -52,6 +53,35 @@ const bearer = (token: string) =>
 
 beforeEach(() => {
   mockUserId.mockReset();
+});
+
+// Issue #636: creating connections is rate-limited per user, before any
+// database work, on top of the cap of ten active ones.
+describe('POST /api/mcp-tokens rate limit', () => {
+  it('refuses a creation past the hourly limit, even when old tokens were revoked', async () => {
+    const user = await makeUser('scopes-create-limit@test.dev');
+    const other = await makeUser('scopes-create-limit-other@test.dev');
+    mockUserId.mockResolvedValue(user.id);
+    for (let i = 0; i < MCP_TOKEN_CREATE_LIMIT; i++) {
+      const res = await createToken(post({ name: `Agent ${i}` }));
+      expect(res.status, `creation ${i}`).toBe(201);
+      // Revoked at once, so the cap of active tokens never answers first.
+      await db.mcpAccessToken.updateMany({
+        where: { userId: user.id, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+    }
+    const refused = await createToken(post({ name: 'One too many' }));
+    expect(refused.status).toBe(429);
+    expect((await refused.json()).error).toMatch(/Too many new MCP connections/);
+    expect(await db.mcpAccessToken.count({ where: { userId: user.id } })).toBe(
+      MCP_TOKEN_CREATE_LIMIT,
+    );
+
+    // Another user has their own budget.
+    mockUserId.mockResolvedValue(other.id);
+    expect((await createToken(post({ name: 'Mine' }))).status).toBe(201);
+  });
 });
 
 describe('POST /api/mcp-tokens scopes', () => {
