@@ -7,20 +7,9 @@ import { EffortScaleProvider } from '@/components/shared/effort-scale-provider';
 import type { PendingSet } from '@/lib/indexeddb';
 import type { IntraSetRecommendation } from '@/lib/intra-set-autoregulation';
 
-// sonner injects its stylesheet (97 rules) into the document when the module
-// loads, and the table reaches it through the live equipment weight editor.
-// jsdom matches every rule of every sheet on each getComputedStyle call, which
-// Radix, user-event and every role query make many times per test, so that
-// sheet was paid for over and over (issue #593, lesson L42). No test here
-// renders a <Toaster>, so a toast never showed anything; the mock keeps the
-// same calls without the stylesheet.
-//
 // user-event runs with `delay: null`: its default waits a timer turn between
 // pointer actions, and on a loaded machine every turn is a wait for the CPU
 // on top of the work itself. The events and their order are the same.
-vi.mock('sonner', () => ({
-  toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
-}));
 
 const programExercise = {
   id: 'pe-1',
@@ -55,7 +44,8 @@ beforeEach(() => {
 
 it('loads the table without injecting a stylesheet into the test document', () => {
   // A module that injects CSS on import makes every getComputedStyle call of
-  // this file pay for its rules (see the sonner mock above).
+  // this file pay for its rules (issue #593). The table loads sonner, whose
+  // sheet vitest.setup.ts removes.
   expect(document.styleSheets).toHaveLength(0);
 });
 

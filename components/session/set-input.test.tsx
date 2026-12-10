@@ -8,22 +8,14 @@ import { ExerciseCard } from './exercise-card';
 import { EffortScaleProvider } from '@/components/shared/effort-scale-provider';
 import { DistanceUnitProvider } from '@/components/shared/distance-unit-provider';
 
-// sonner injects its stylesheet (97 rules) into the document when the module
-// loads, and the exercise card reaches it through its menu and the sets table.
-// jsdom matches every rule of every sheet on each getComputedStyle call, which
-// Radix, user-event and every role query make many times per test, so that
-// sheet was paid for over and over (issue #593, lesson L42). No test here
-// renders a <Toaster>, so a toast never showed anything; the mock keeps the
-// same calls without the stylesheet.
-//
 // user-event runs with `delay: null`: its default waits a timer turn between
 // pointer actions and keystrokes, and on a loaded machine every turn is a wait
 // for the CPU on top of the work itself. The events and their order are the
 // same.
-vi.mock('sonner', () => ({
-  toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
-}));
 
+// A module that injects CSS on import makes every getComputedStyle call of this
+// file pay for its rules (issue #593). The exercise card loads sonner, whose
+// sheet vitest.setup.ts removes.
 it('loads the set input and exercise card without injecting a stylesheet into the test document', () => {
   expect(document.styleSheets).toHaveLength(0);
 });

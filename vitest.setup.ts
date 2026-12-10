@@ -35,6 +35,24 @@ vi.mock('next-intl', async (importOriginal) => {
   };
 });
 
+// sonner adds a 97-rule <style> to document.head when its module loads, and
+// most component tests load it through some component that calls toast(). jsdom
+// matches every rule of every sheet on each getComputedStyle call, and for an
+// inherited property again for each ancestor, with no cache. Radix Presence,
+// floating-ui, user-event and the accessible-name walk of each role query call
+// it many times per test, so that sheet was a share of the CPU time of every
+// such test (issue #593, lesson L42). jsdom lays nothing out, and no test
+// renders a <Toaster> to check its styling, so the sheet is removed: sonner is
+// loaded here first, once per DOM test file (the test file then gets the same
+// module, or its own mock), and the <style> it added is taken out. toast() and
+// <Toaster> keep working unchanged; only their CSS is absent.
+if (typeof document !== 'undefined') {
+  await import('sonner');
+  for (const style of document.head.querySelectorAll('style')) {
+    if (style.textContent?.includes('[data-sonner-toaster]')) style.remove();
+  }
+}
+
 // A test that times out is abandoned by Vitest, but its async body keeps
 // running. A user-event instance it created then goes on typing, and since a
 // keystroke goes to whatever element has the focus, the rest of its text lands
