@@ -37,11 +37,32 @@ export interface StoredSetFields {
   isDropSet: boolean;
 }
 
+// The request fields a stored set is built from.
+export type StoredSetSource = Pick<
+  SetCreateInput,
+  | 'exerciseId'
+  | 'setNumber'
+  | 'weight'
+  | 'reps'
+  | 'rir'
+  | 'durationSec'
+  | 'distanceM'
+  | 'avgHr'
+  | 'maxHr'
+  | 'speedKmh'
+  | 'inclinePct'
+  | 'resistanceLevel'
+  | 'notes'
+  | 'isWarmup'
+  | 'isDropSet'
+>;
+
 // What the route stores for `data` on an exercise of that category. Cardio
 // sets store weight = 0 / reps = 1 by convention (the columns are NOT NULL);
 // the UI never shows them for CARDIO exercises. Duration, distance, heart rate
-// and machine settings (issue #558, slice 3) are cardio only.
-export function storedSetFields(data: SetCreateInput, isCardio: boolean): StoredSetFields {
+// and machine settings (issue #558, slice 3) are cardio only. Shared by the
+// MCP log_session tool (issue #331), so both writers store a set the same way.
+export function storedSetFields(data: StoredSetSource, isCardio: boolean): StoredSetFields {
   return {
     exerciseId: data.exerciseId,
     setNumber: data.setNumber,

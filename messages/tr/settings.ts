@@ -276,6 +276,11 @@ export const settings = {
         description:
           'Güncel vücut ağırlığın gibi profil özelliklerini güncelleme.',
       },
+      sessionsWrite: {
+        name: 'Antrenman geçmişi',
+        description:
+          'Geçmiş antrenmanları egzersizleri ve setleriyle kaydetme. Kayıtlı antrenmanlar asla düzenlenmez veya silinmez.',
+      },
     },
     readyTitle: "ChatGPT bağlayıcı URL'si hazır",
     readyDescription:

@@ -5,7 +5,8 @@ import { generateMcpToken, hashMcpToken, visibleMcpTokenPrefix } from '@/lib/mcp
 import { legacyCanWriteFor, mcpScopeSetSchema, parseStoredMcpScopes } from '@/lib/mcp/scopes';
 import { GYMCOACH_MCP_GRANTABLE_SCOPES } from '@/lib/mcp/server';
 
-// A scope that enables no tool yet (sessions:write) is refused, not stored:
+// A scope that enables no tool yet (sessions:write was one until log_session
+// shipped) is refused, not stored:
 // otherwise a token created today would gain the tools of that scope the day
 // they ship, without anyone having seen what they are.
 const grantableScopeSetSchema = mcpScopeSetSchema.refine(

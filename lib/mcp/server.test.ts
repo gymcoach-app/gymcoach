@@ -7,7 +7,11 @@ import {
   GYMCOACH_MCP_PREVIEW_TOOLS,
   GYMCOACH_MCP_TOOL_NAMES,
 } from './server';
-import { MCP_MAX_TOOL_INPUT_ELEMENTS, MCP_SESSION_LIST_MAX_LIMIT } from './limits';
+import {
+  MCP_LOG_SESSION_MAX_EXERCISES,
+  MCP_MAX_TOOL_INPUT_ELEMENTS,
+  MCP_SESSION_LIST_MAX_LIMIT,
+} from './limits';
 import { MCP_LEGACY_WRITE_SCOPES } from '@/lib/mcp/scopes';
 import { MCP_WRITE_AUDIT_LIST_MAX_LIMIT } from './write-audit';
 
@@ -188,6 +192,23 @@ describe('GymCoach MCP server', () => {
     });
     expect(byName.get('get_session')?.inputSchema).toMatchObject({ required: ['sessionId'] });
     expect(GYMCOACH_MCP_INSTRUCTIONS).toMatch(/list_sessions .* get_session/);
+    // log_session (issue #331, step 6): a confirmed, non-destructive and
+    // idempotent write (the importKey), with dryRun, capped in size.
+    expect(byName.get('log_session')?.annotations).toMatchObject({
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    });
+    expect(byName.get('log_session')?.inputSchema).toMatchObject({
+      required: expect.arrayContaining(['importKey', 'startedAt', 'durationMin', 'exercises']),
+      properties: {
+        exercises: { type: 'array', maxItems: MCP_LOG_SESSION_MAX_EXERCISES },
+        dryRun: { type: 'boolean' },
+      },
+    });
+    expect(GYMCOACH_MCP_INSTRUCTIONS).toMatch(/log_session with one importKey per workout/);
+    expect(GYMCOACH_MCP_INSTRUCTIONS).toMatch(/never edited or deleted through MCP/);
     // Write audit log (issue #331): a read tool, no confirmation, capped page.
     expect(byName.get('list_mcp_audit')?.annotations).toMatchObject({
       readOnlyHint: true,
@@ -226,7 +247,7 @@ describe('GymCoach MCP server', () => {
           read: ['preview_historical_equipment_backfill', 'list_historical_equipment_backfills'],
           write: ['apply_historical_equipment_backfill', 'undo_historical_equipment_backfill'],
         },
-        sessions: { read: ['list_sessions', 'get_session'] },
+        sessions: { read: ['list_sessions', 'get_session'], write: ['log_session'] },
         writeAudit: { read: ['list_mcp_audit'] },
         programs: {
           read: ['list_programs', 'get_program'],
@@ -262,7 +283,7 @@ describe('GymCoach MCP server', () => {
       ...(group.write ?? []).map((name) => ({ name, write: true })),
     ]);
     const groupedNames = grouped.map((entry) => entry.name);
-    expect(groupedNames).toHaveLength(27);
+    expect(groupedNames).toHaveLength(28);
     // No tool sits in two groups, and none is listed without a group.
     expect(new Set(groupedNames).size).toBe(groupedNames.length);
     expect([...allTools].sort()).toEqual([...groupedNames].sort());
@@ -283,7 +304,7 @@ describe('GymCoach MCP server', () => {
     expect(instructions.contents[0]).toMatchObject({ text: GYMCOACH_MCP_INSTRUCTIONS });
     // Write tools are no longer program-only: the rule must name every domain.
     expect(GYMCOACH_MCP_INSTRUCTIONS).toMatch(
-      /Write tools \(programs, gym inventory, equipment history, profile properties\) change saved data/,
+      /Write tools \(programs, gym inventory, equipment history, profile properties, session logging\) change saved data/,
     );
     expect(GYMCOACH_MCP_INSTRUCTIONS).toMatch(
       /Update bodyweight only through update_user_properties/,

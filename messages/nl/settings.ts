@@ -279,6 +279,11 @@ export const settings = {
         description:
           'Profielgegevens bijwerken, zoals je huidige lichaamsgewicht.',
       },
+      sessionsWrite: {
+        name: 'Trainingsgeschiedenis',
+        description:
+          'Eerdere trainingen vastleggen met hun oefeningen en sets. Opgeslagen sessies worden nooit gewijzigd of verwijderd.',
+      },
     },
     readyTitle: 'De connector-URL voor ChatGPT is klaar',
     readyDescription:

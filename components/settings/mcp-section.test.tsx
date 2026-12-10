@@ -6,7 +6,12 @@ import type { McpScope } from '@/lib/mcp/scopes';
 import { McpSection, type McpTokenSummary } from './mcp-section';
 
 // What the settings page passes today: every scope that enables a tool.
-const GRANTABLE: McpScope[] = ['programs:write', 'equipment:write', 'profile:write'];
+const GRANTABLE: McpScope[] = [
+  'programs:write',
+  'equipment:write',
+  'profile:write',
+  'sessions:write',
+];
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -56,9 +61,7 @@ describe('McpSection', () => {
         initialTokens={[
           token({ id: 'a', name: 'Planner', scopes: ['programs:write', 'equipment:write'] }),
           token({ id: 'b', name: 'Analyst', scopes: [] }),
-          // Only a row edited by hand can hold the reserved scope: it enables
-          // nothing, so the connection is shown as what it is.
-          token({ id: 'c', name: 'Hand-made', scopes: ['sessions:write'] }),
+          token({ id: 'c', name: 'Importer', scopes: ['sessions:write'] }),
         ]}
       />,
     );
@@ -67,8 +70,8 @@ describe('McpSection', () => {
     expect(within(planner).getByText('Can change: Programs, Gym equipment')).toBeInTheDocument();
     const analyst = screen.getByText('Analyst').parentElement!;
     expect(within(analyst).getByText('Read only')).toBeInTheDocument();
-    const handMade = screen.getByText('Hand-made').parentElement!;
-    expect(within(handMade).getByText('Read only')).toBeInTheDocument();
+    const importer = screen.getByText('Importer').parentElement!;
+    expect(within(importer).getByText('Can change: Workout history')).toBeInTheDocument();
   });
 
   it('offers one switch per grantable scope, all off, and sends only the chosen scopes', async () => {
@@ -90,9 +93,8 @@ describe('McpSection', () => {
       'Programs',
       'Gym equipment',
       'Profile',
+      'Workout history',
     ]);
-    // The reserved sessions scope is not offered.
-    expect(screen.queryByRole('switch', { name: /session/i })).not.toBeInTheDocument();
     // Least privilege: nothing is granted until the user turns it on.
     for (const item of switches) expect(item).not.toBeChecked();
 

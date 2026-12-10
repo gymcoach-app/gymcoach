@@ -105,13 +105,11 @@ describe('POST /api/mcp-tokens scopes', () => {
 
   it.each([
     ['an unknown scope', { name: 'x', scopes: ['programs:write', 'admin:write'] }],
-    // Reserved: it enables no tool yet, so it cannot be granted, alone or not.
-    ['the reserved sessions:write scope', { name: 'x', scopes: ['sessions:write'] }],
     [
-      'sessions:write next to grantable scopes',
+      'an unknown scope next to every grantable one',
       {
         name: 'x',
-        scopes: ['programs:write', 'equipment:write', 'profile:write', 'sessions:write'],
+        scopes: ['programs:write', 'equipment:write', 'profile:write', 'sessions:write', 'x:write'],
       },
     ],
     ['a wildcard', { name: 'x', scopes: ['*'] }],
@@ -128,23 +126,28 @@ describe('POST /api/mcp-tokens scopes', () => {
     expect(await db.mcpAccessToken.count({ where: { userId: user.id } })).toBe(0);
   });
 
-  it('accepts every grantable scope, and no row it writes holds a reserved one', async () => {
+  it('accepts every grantable scope, sessions:write included now that log_session uses it', async () => {
     const user = await makeUser('scopes-grantable@test.dev');
     mockUserId.mockResolvedValue(user.id);
 
+    // Every scope enables a tool since session writes shipped (issue #331,
+    // step 6): none is reserved any more.
+    expect(GYMCOACH_MCP_GRANTABLE_SCOPES).toEqual([...MCP_SCOPES]);
     for (const scope of GYMCOACH_MCP_GRANTABLE_SCOPES) {
       const res = await createToken(post({ name: scope, scopes: [scope] }));
       expect(res.status, scope).toBe(201);
     }
     const all = await createToken(post({ name: 'all', scopes: GYMCOACH_MCP_GRANTABLE_SCOPES }));
     expect(all.status).toBe(201);
-    await createToken(post({ name: 'refused', scopes: ['sessions:write'] }));
 
     const rows = await db.mcpAccessToken.findMany({ where: { userId: user.id } });
     expect(rows).toHaveLength(GYMCOACH_MCP_GRANTABLE_SCOPES.length + 1);
-    const reserved = MCP_SCOPES.filter((scope) => !GYMCOACH_MCP_GRANTABLE_SCOPES.includes(scope));
-    expect(reserved).toEqual(['sessions:write']);
-    expect(await db.mcpAccessToken.count({ where: { scopes: { hasSome: reserved } } })).toBe(0);
+    const sessionsOnly = rows.find((row) => row.name === 'sessions:write');
+    expect(sessionsOnly?.scopes).toEqual(['sessions:write']);
+    // Holding sessions:write never sets the deprecated flag, so a rollback to
+    // a version that reads it cannot widen the token.
+    expect(sessionsOnly?.canWrite).toBe(false);
+    expect(rows.find((row) => row.name === 'all')?.scopes).toEqual([...MCP_SCOPES]);
   });
 
   it('refuses an unauthenticated caller', async () => {
@@ -194,20 +197,16 @@ describe('MCP authentication reads scopes, not canWrite', () => {
     expect(await res.json()).toMatchObject({ status: 'ok', canWrite: false, scopes: [] });
   });
 
-  it('does not report write access for a row that only holds the reserved scope', async () => {
-    // The API never writes such a row; this one is stored by hand.
-    const user = await makeUser('scopes-auth-reserved@test.dev');
+  it('reports write access for a token that only holds sessions:write', async () => {
+    const user = await makeUser('scopes-auth-sessions@test.dev');
     const { token } = await storeToken(user.id, { scopes: ['sessions:write'] });
 
     const res = await health(bearer(token));
     expect(await res.json()).toMatchObject({
       status: 'ok',
-      canWrite: false,
+      canWrite: true,
       scopes: ['sessions:write'],
     });
-
-    const mixed = await storeToken(user.id, { scopes: ['sessions:write', 'equipment:write'] });
-    expect(await (await health(bearer(mixed.token))).json()).toMatchObject({ canWrite: true });
   });
 
   it('drops a stored scope this version does not know', async () => {

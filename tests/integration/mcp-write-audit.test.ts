@@ -28,7 +28,12 @@ import { GET as getTokenAudit } from '@/app/api/mcp-tokens/[id]/audit/route';
 // success (same transaction as the write), refusal and failure.
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-const GRANTABLE: McpScope[] = ['programs:write', 'equipment:write', 'profile:write'];
+const GRANTABLE: McpScope[] = [
+  'programs:write',
+  'equipment:write',
+  'profile:write',
+  'sessions:write',
+];
 
 const openServers: Array<ReturnType<typeof createGymCoachMcpServer>> = [];
 const openClients: Client[] = [];
@@ -147,6 +152,12 @@ async function seed(email: string) {
       programExerciseIds: [programExercise.id],
     },
     activate_program: { programId },
+    log_session: {
+      importKey: 'audit-sheet-1',
+      startedAt: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString(),
+      durationMin: 60,
+      exercises: [{ exerciseId: cableRow.id, sets: [{ weight: 30, reps: 8 }] }],
+    },
   };
   return { user, gym, equipment, programId, calls };
 }
@@ -177,6 +188,7 @@ const SUCCESS_ORDER = [
   'add_program_exercise',
   'activate_program',
   'remove_program_exercise',
+  'log_session',
 ];
 
 async function auditRows(userId: string) {

@@ -276,6 +276,11 @@ export const settings = {
         description:
           'Aggiornare proprietà del profilo, come il tuo peso corporeo attuale.',
       },
+      sessionsWrite: {
+        name: 'Storico allenamenti',
+        description:
+          'Registrare allenamenti passati con i loro esercizi e serie. Le sessioni salvate non vengono mai modificate né eliminate.',
+      },
     },
     readyTitle: 'L’URL del connettore ChatGPT è pronto',
     readyDescription:

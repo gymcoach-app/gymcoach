@@ -60,12 +60,20 @@ import type { DbClient } from '@/lib/db-transaction';
 import {
   consumeMcpDryRunQuota,
   consumeMcpWriteQuota,
+  MCP_LOG_SESSION_MAX_EXERCISES,
+  MCP_LOG_SESSION_MAX_SETS,
   MCP_MAX_TOOL_INPUT_ELEMENTS,
   MCP_SESSION_LIST_DEFAULT_LIMIT,
   MCP_SESSION_LIST_MAX_LIMIT,
   MCP_SESSION_MAX_SETS,
 } from '@/lib/mcp/limits';
 import { getOwnedSession, listOwnedSessions } from '@/lib/mcp/session-reads';
+import {
+  captureSessionLog,
+  logOwnedSession,
+  logSessionInputShape,
+  type LogSessionResult,
+} from '@/lib/mcp/session-writes';
 import {
   assertPreviewStillValid,
   captureCatalogByNames,
@@ -96,7 +104,7 @@ For MCP tool discovery, inspect the complete tool list once before guessing name
 
 Before changing gym inventory, read the saved gym first, explain the proposed additions or corrections, and require explicit confirmation. Do not guess machine identity, exercise links or selectable weights from ambiguous information.
 
-Write tools (programs, gym inventory, equipment history, profile properties) change saved data. Explain the proposed change before calling a write tool. Update bodyweight only through update_user_properties: it appends a history entry and syncs the current value the rest of the app reads. Newly created programs are inactive so the trainee can review them. Activate a program only when the trainee explicitly asks. To add a session (for example a cardio day) to the program the trainee already follows, call add_workout on that program rather than creating a new program. Never delete, remove or undo saved data (a program exercise, an equipment image, a historical equipment backfill) without explicit confirmation. Program tools and the gym free-weight and equipment tools accept dryRun: true: call it first, show the trainee the exact changes it returns (nothing is saved), and once they agree repeat the call with the same arguments, confirmed: true and the returned previewToken. A preview conflict means the data changed since the preview: preview again instead of retrying blindly. Every write tool call, refused and failed ones included, is recorded in an audit log the trainee can see in Settings; list_mcp_audit reads it.`;
+Write tools (programs, gym inventory, equipment history, profile properties, session logging) change saved data. Explain the proposed change before calling a write tool. Update bodyweight only through update_user_properties: it appends a history entry and syncs the current value the rest of the app reads. Newly created programs are inactive so the trainee can review them. Activate a program only when the trainee explicitly asks. To add a session (for example a cardio day) to the program the trainee already follows, call add_workout on that program rather than creating a new program. Never delete, remove or undo saved data (a program exercise, an equipment image, a historical equipment backfill) without explicit confirmation. To log a past workout (for example from a photo of a paper sheet), call log_session with one importKey per workout: a retry with the same key returns the saved session instead of a duplicate. Use only exercises of the trainee catalog, and never invent a set the trainee did not write down. Saved sessions and sets are never edited or deleted through MCP. Program tools, log_session and the gym free-weight and equipment tools accept dryRun: true: call it first, show the trainee the exact changes it returns (nothing is saved), and once they agree repeat the call with the same arguments, confirmed: true and the returned previewToken. A preview conflict means the data changed since the preview: preview again instead of retrying blindly. Every write tool call, refused and failed ones included, is recorded in an audit log the trainee can see in Settings; list_mcp_audit reads it.`;
 
 interface ServerOptions {
   principal: McpPrincipal;
@@ -162,7 +170,8 @@ const MCP_CAPABILITY_GROUPS = {
   },
   sessions: {
     read: ['list_sessions', 'get_session'],
-    note: 'Workout history. Sessions are read-only through MCP.',
+    write: ['log_session'],
+    note: 'Workout history. Writes are append-only: log_session adds one finished past session with its sets; no tool edits or deletes a saved session or set.',
   },
   writeAudit: {
     read: ['list_mcp_audit'],
@@ -211,10 +220,11 @@ const MCP_WRITE_GROUP_SCOPES: Record<WriteGroupName, McpScope> = {
   gyms: 'equipment:write',
   equipmentHistory: 'equipment:write',
   programs: 'programs:write',
+  sessions: 'sessions:write',
 };
 
-// Scope to the exact tool names it enables. A scope no tool uses yet
-// (sessions:write) maps to an empty list.
+// Scope to the exact tool names it enables. A scope no tool uses (none today;
+// sessions:write was one until log_session shipped) maps to an empty list.
 export const GYMCOACH_MCP_SCOPE_TOOLS = Object.fromEntries(
   MCP_SCOPES.map((scope) => [
     scope,
@@ -225,9 +235,10 @@ export const GYMCOACH_MCP_SCOPE_TOOLS = Object.fromEntries(
 ) as Record<McpScope, McpWriteToolName[]>;
 
 // Scopes a token can be given today: the ones that enable at least one tool.
-// A reserved scope (sessions:write until session writes ship) is refused by
-// the token API and not offered in Settings; it opens by listing its first
-// tool in a capability group above, with nothing to change here.
+// A reserved scope (one no tool uses; sessions:write was one until
+// log_session shipped) is refused by the token API and not offered in
+// Settings; it opens by listing its first tool in a capability group above,
+// with nothing to change here.
 export const GYMCOACH_MCP_GRANTABLE_SCOPES: McpScope[] = MCP_SCOPES.filter(
   (scope) => GYMCOACH_MCP_SCOPE_TOOLS[scope].length > 0,
 );
@@ -305,6 +316,7 @@ export const GYMCOACH_MCP_PREVIEW_TOOLS = [
   'remove_program_exercise',
   'reorder_workout_exercises',
   'activate_program',
+  'log_session',
 ] as const satisfies readonly McpWriteToolName[];
 type McpPreviewToolName = (typeof GYMCOACH_MCP_PREVIEW_TOOLS)[number];
 
@@ -975,6 +987,41 @@ export function createGymCoachMcpServer({ principal, baseUrl }: ServerOptions): 
     },
     guardToolHandler(async ({ sessionId }) =>
       result(await getOwnedSession(principal.userId, sessionId)),
+    ),
+  );
+
+  server.registerTool(
+    'log_session',
+    {
+      title: 'Log a past workout session',
+      description: `Saves one finished workout that already happened, with its exercises and sets, after the trainee confirmed it (for example a workout read from a photo of a paper sheet). Append-only: it creates a new session and never changes a saved one. importKey makes it idempotent: a call whose importKey the trainee already has returns that session and saves nothing. Exercises must be in the trainee catalog (by id or exact name); sets take the same fields and bounds as in the app, cardio fields only on cardio exercises. At most ${MCP_LOG_SESSION_MAX_EXERCISES} exercises and ${MCP_LOG_SESSION_MAX_SETS} sets, one session per call. dryRun: true previews the session, its sets and any goal it would mark achieved, without saving it.`,
+      inputSchema: {
+        ...previewControls,
+        ...logSessionInputShape,
+      },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+    },
+    guardToolHandler(async (args) =>
+      previewableWrite(principal, 'log_session', args, (input) => ({
+        capture: (tx, written?: LogSessionResult) =>
+          captureSessionLog(tx, principal.userId, input, written),
+        run: (tx) => logOwnedSession(tx, principal.userId, input),
+        respond: ({ duplicate, session }) =>
+          result({
+            ok: true,
+            saved: !duplicate,
+            duplicate,
+            session,
+            next: duplicate
+              ? 'A session with this importKey was already saved: it is returned as it is and nothing was saved by this call. Use a new importKey only for a different workout.'
+              : 'Saved. Use get_session with this id to read it back.',
+          }),
+      })),
     ),
   );
 
