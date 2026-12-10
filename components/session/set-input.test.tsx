@@ -8,6 +8,26 @@ import { ExerciseCard } from './exercise-card';
 import { EffortScaleProvider } from '@/components/shared/effort-scale-provider';
 import { DistanceUnitProvider } from '@/components/shared/distance-unit-provider';
 
+// sonner injects its stylesheet (97 rules) into the document when the module
+// loads, and the exercise card reaches it through its menu and the sets table.
+// jsdom matches every rule of every sheet on each getComputedStyle call, which
+// Radix, user-event and every role query make many times per test, so that
+// sheet was paid for over and over (issue #593, lesson L42). No test here
+// renders a <Toaster>, so a toast never showed anything; the mock keeps the
+// same calls without the stylesheet.
+//
+// user-event runs with `delay: null`: its default waits a timer turn between
+// pointer actions and keystrokes, and on a loaded machine every turn is a wait
+// for the CPU on top of the work itself. The events and their order are the
+// same.
+vi.mock('sonner', () => ({
+  toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
+}));
+
+it('loads the set input and exercise card without injecting a stylesheet into the test document', () => {
+  expect(document.styleSheets).toHaveLength(0);
+});
+
 const exo: Exercise = {
   id: 'e1',
   userId: 'u',
@@ -75,7 +95,7 @@ describe('SetInput first working set', () => {
   };
 
   it('keeps the existing upstream first-set progression when no return calibration is active', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     const onSubmit = vi.fn().mockResolvedValue(undefined);
     render(
       <SetInput
@@ -96,7 +116,7 @@ describe('SetInput first working set', () => {
   });
 
   it('uses the conservative return start and RIR instead of ordinary progression after a long break', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     const onSubmit = vi.fn().mockResolvedValue(undefined);
     const returnPe = { ...pe, targetSets: 2, targetRIR: 3 };
     render(
@@ -142,7 +162,7 @@ describe('SetInput first working set', () => {
 
 describe('SetInput quick entry', () => {
   it('prefills the deterministic next-set recommendation after a completed set', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     const onSubmit = vi.fn().mockResolvedValue(undefined);
     const previousSet = {
       localId: 'l1',
@@ -196,7 +216,7 @@ describe('SetInput quick entry', () => {
   });
 
   it('fills weight, reps, and RIR from a valid shorthand', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     const { onSubmit } = renderSetInput('KG');
 
     await user.type(screen.getByLabelText('Quick entry'), '100x8@9');
@@ -208,7 +228,7 @@ describe('SetInput quick entry', () => {
   });
 
   it('keeps the RIR untouched when the shorthand has no RPE', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     const { onSubmit } = renderSetInput('KG');
 
     await user.type(screen.getByLabelText('Quick entry'), '62.5x8');
@@ -221,7 +241,7 @@ describe('SetInput quick entry', () => {
   });
 
   it('converts the shorthand weight from the display unit (lb) to kg', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     const { onSubmit } = renderSetInput('LB');
 
     await user.type(screen.getByLabelText('Quick entry'), '225x5');
@@ -233,7 +253,7 @@ describe('SetInput quick entry', () => {
   });
 
   it('shows an inline format hint on invalid non-empty input', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     renderSetInput('KG');
 
     expect(screen.queryByText(/expected format/i)).not.toBeInTheDocument();
@@ -242,7 +262,7 @@ describe('SetInput quick entry', () => {
   });
 
   it('does not touch the form values on an invalid entry', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     const { onSubmit } = renderSetInput('KG');
 
     await user.type(screen.getByLabelText('Quick entry'), 'nonsense');
@@ -298,7 +318,7 @@ describe('SetInput cardio mode', () => {
   });
 
   it('submits duration in seconds and distance in meters with weight 0 / reps 1', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     const { onSubmit } = renderCardioInput();
 
     await user.type(screen.getByLabelText(/duration/i), '12:30');
@@ -319,7 +339,7 @@ describe('SetInput cardio mode', () => {
   });
 
   it('keeps the log button disabled until the duration is valid', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     const { onSubmit } = renderCardioInput();
 
     const button = screen.getByRole('button', { name: /log the set/i });
@@ -334,7 +354,7 @@ describe('SetInput cardio mode', () => {
   });
 
   it('strength submissions carry null cardio fields (pinned)', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     const { onSubmit } = renderSetInput('KG');
 
     await user.type(screen.getByLabelText('Quick entry'), '100x8');
@@ -362,7 +382,7 @@ describe('SetInput AI parse', () => {
   });
 
   it('fills weight, reps and RIR from a strength parse, then logs on confirm', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     const fetchMock = stubFetch({ kind: 'strength', weight: 100, reps: 8, rir: 2 });
     const { onSubmit } = renderSetInput('KG');
 
@@ -387,7 +407,7 @@ describe('SetInput AI parse', () => {
   });
 
   it('converts the parsed display-unit weight to kg (lb user)', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     stubFetch({ kind: 'strength', weight: 225, reps: 5 });
     const { onSubmit } = renderSetInput('LB');
 
@@ -400,7 +420,7 @@ describe('SetInput AI parse', () => {
   });
 
   it('fills nothing and shows a hint on a null parse (never logs garbage)', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     stubFetch(null);
     const { onSubmit } = renderSetInput('KG');
 
@@ -417,7 +437,7 @@ describe('SetInput AI parse', () => {
   // Issue #571: when the provider call failed, the hint says so (translated
   // from the code) instead of blaming the text.
   it('shows the provider failure message when the parse route answers with a code', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     vi.stubGlobal(
       'fetch',
       vi.fn().mockResolvedValue({
@@ -437,7 +457,7 @@ describe('SetInput AI parse', () => {
   });
 
   it('keeps the generic hint for a failed request without a code', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     stubFetch(null, false);
     renderSetInput('KG');
 
@@ -448,7 +468,7 @@ describe('SetInput AI parse', () => {
   });
 
   it('submits the selected physical gym equipment', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     const onSubmit = vi.fn().mockResolvedValue(undefined);
     render(
       <SetInput
@@ -507,7 +527,7 @@ describe('SetInput AI parse', () => {
   });
 
   it('re-seeds the form when the same program row is replaced by another exercise', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     const onSubmit = vi.fn().mockResolvedValue(undefined);
     const perf = (weight: number) => ({
       sessionStartedAt: '2026-06-01T12:00:00.000Z',
@@ -544,7 +564,7 @@ describe('SetInput AI parse', () => {
   });
 
   it('clears a selected machine the gym no longer offers (issue #326)', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     const onSubmit = vi.fn().mockResolvedValue(undefined);
     const props = {
       programExercise: pe,
@@ -578,7 +598,7 @@ describe('SetInput AI parse', () => {
   });
 
   it('ignores a cardio parse on a strength exercise (wrong shape)', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     stubFetch({ kind: 'cardio', durationSec: 1500 });
     const { onSubmit } = renderSetInput('KG');
 
@@ -632,7 +652,12 @@ describe('SetInput effort scale (issue #390)', () => {
       within(chips)
         .getAllByRole('button')
         .map((chip) => chip.getAttribute('aria-label')),
-    ).toEqual(['RIR 0: No reps left', 'RIR 1: 1 rep left', 'RIR 2: 2 reps left', 'RIR 3: 3 reps left']);
+    ).toEqual([
+      'RIR 0: No reps left',
+      'RIR 1: 1 rep left',
+      'RIR 2: 2 reps left',
+      'RIR 3: 3 reps left',
+    ]);
     expect(within(chips).getByRole('button', { name: 'RIR 0: No reps left' })).toHaveTextContent(
       '0',
     );
@@ -681,7 +706,7 @@ describe('SetInput effort scale (issue #390)', () => {
   });
 
   it('stores the RIR behind the RPE chip the lifter picks', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     const { onSubmit } = renderWithScale('RPE');
     const chips = screen.getByTestId('effort-chips');
 
@@ -728,7 +753,7 @@ describe('SetInput cardio target prefill', () => {
   }
 
   it('starts from the duration and distance target and logs them as they are', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     const { onSubmit } = renderWithTarget({ targetDurationSec: 1200, targetDistanceM: 5000 });
 
     expect(screen.getByLabelText(/duration/i)).toHaveValue('20:00');
@@ -751,7 +776,7 @@ describe('SetInput cardio target prefill', () => {
   // Slice 2: the logger has no field for the effort or the heart rate, so
   // the intensity to hold is shown next to its inputs.
   it('shows the intensity target next to the inputs and logs the set unchanged', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     const { onSubmit } = renderWithTarget({
       targetDurationSec: 1200,
       targetDistanceM: null,
@@ -765,7 +790,13 @@ describe('SetInput cardio target prefill', () => {
 
     await user.click(screen.getByRole('button', { name: /log the set/i }));
     expect(onSubmit).toHaveBeenCalledWith(
-      expect.objectContaining({ weight: 0, reps: 1, rir: null, durationSec: 1200, distanceM: null }),
+      expect.objectContaining({
+        weight: 0,
+        reps: 1,
+        rir: null,
+        durationSec: 1200,
+        distanceM: null,
+      }),
     );
   });
 
@@ -882,7 +913,7 @@ describe('SetInput distance unit (issue #582)', () => {
   });
 
   it('labels the field in miles and stores the miles typed as meters', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     const { onSubmit } = renderInMiles();
     const distance = screen.getByLabelText('Distance (mi, optional)');
 
@@ -896,7 +927,7 @@ describe('SetInput distance unit (issue #582)', () => {
   });
 
   it('prefills a kilometer target in miles and logs it without drift', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     const { onSubmit } = renderInMiles({ targetDurationSec: 1800, targetDistanceM: 5000 });
     // 5000 m reads 3.11 mi; logging it untouched stores 5000 m, not 5005 m.
     expect(screen.getByLabelText(/distance/i)).toHaveValue(3.11);
@@ -908,7 +939,7 @@ describe('SetInput distance unit (issue #582)', () => {
   });
 
   it('converts a value typed over the prefill once', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     const { onSubmit } = renderInMiles({ targetDurationSec: 1800, targetDistanceM: 5000 });
     const distance = screen.getByLabelText(/distance/i);
     await user.clear(distance);
@@ -918,7 +949,7 @@ describe('SetInput distance unit (issue #582)', () => {
   });
 
   it('prefills the previous set of the session in miles and repeats its meters', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     const logged = [
       {
         setNumber: 1,
@@ -940,7 +971,7 @@ describe('SetInput distance unit (issue #582)', () => {
   });
 
   it('refuses a distance over the bound, quoted in miles', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     renderInMiles();
     await user.type(screen.getByLabelText(/duration/i), '40:00');
     await user.type(screen.getByLabelText(/distance/i), '622');
@@ -982,7 +1013,7 @@ describe('SetInput machine settings (issue #558, slice 3)', () => {
   const log = () => screen.getByRole('button', { name: /log the set/i });
 
   it('offers the three fields on a cardio exercise, empty without a target', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     const { onSubmit } = renderMachine();
     expect(screen.getByLabelText(SPEED)).toHaveValue('');
     expect(screen.getByLabelText(INCLINE)).toHaveValue('');
@@ -1008,7 +1039,7 @@ describe('SetInput machine settings (issue #558, slice 3)', () => {
   });
 
   it('starts from the target of the row and logs the settings with the set', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     const { onSubmit } = renderMachine({
       targetDurationSec: 1200,
       targetSpeedKmh: 5,
@@ -1032,7 +1063,7 @@ describe('SetInput machine settings (issue #558, slice 3)', () => {
   });
 
   it('logs what was typed over the target, a decline and a level included', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     const { onSubmit } = renderMachine({
       targetDurationSec: 900,
       targetSpeedKmh: 5,
@@ -1050,7 +1081,7 @@ describe('SetInput machine settings (issue #558, slice 3)', () => {
   });
 
   it('logs no setting for a field emptied by the user', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     const { onSubmit } = renderMachine({
       targetDurationSec: 900,
       targetResistanceLevel: 6,
@@ -1062,7 +1093,7 @@ describe('SetInput machine settings (issue #558, slice 3)', () => {
   });
 
   it('repeats the settings of the previous cardio set of the session', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     const logged = [
       {
         setNumber: 1,
@@ -1091,7 +1122,7 @@ describe('SetInput machine settings (issue #558, slice 3)', () => {
   });
 
   it('types the speed in mph for a miles user and stores km/h without drift', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     const { onSubmit } = renderMachine({ targetDurationSec: 1200, targetSpeedKmh: 5 }, [], 'mi');
     // 5 km/h reads 3.11 mph; logging it untouched stores 5, not 5.01.
     const speed = screen.getByLabelText('Speed (mph)');
@@ -1114,7 +1145,7 @@ describe('SetInput machine settings (issue #558, slice 3)', () => {
     ['a level that is not whole', LEVEL, '6.5'],
     ['text in a field', SPEED, 'fast'],
   ])('refuses %s and does not log', async (_name, label, value) => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     const { onSubmit } = renderMachine({ targetDurationSec: 1200 });
     await user.type(screen.getByLabelText(label), value);
     expect(

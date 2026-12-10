@@ -7,6 +7,21 @@ import { EffortScaleProvider } from '@/components/shared/effort-scale-provider';
 import type { PendingSet } from '@/lib/indexeddb';
 import type { IntraSetRecommendation } from '@/lib/intra-set-autoregulation';
 
+// sonner injects its stylesheet (97 rules) into the document when the module
+// loads, and the table reaches it through the live equipment weight editor.
+// jsdom matches every rule of every sheet on each getComputedStyle call, which
+// Radix, user-event and every role query make many times per test, so that
+// sheet was paid for over and over (issue #593, lesson L42). No test here
+// renders a <Toaster>, so a toast never showed anything; the mock keeps the
+// same calls without the stylesheet.
+//
+// user-event runs with `delay: null`: its default waits a timer turn between
+// pointer actions, and on a loaded machine every turn is a wait for the CPU
+// on top of the work itself. The events and their order are the same.
+vi.mock('sonner', () => ({
+  toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
+}));
+
 const programExercise = {
   id: 'pe-1',
   exerciseId: 'exercise-1',
@@ -38,9 +53,15 @@ beforeEach(() => {
   window.localStorage.clear();
 });
 
+it('loads the table without injecting a stylesheet into the test document', () => {
+  // A module that injects CSS on import makes every getComputedStyle call of
+  // this file pay for its rules (see the sonner mock above).
+  expect(document.styleSheets).toHaveLength(0);
+});
+
 describe('EditableSetsTable', () => {
   it('switches calculated columns and persists the selection', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     render(
       <EditableSetsTable
         programExercise={programExercise}
@@ -91,7 +112,7 @@ describe('EditableSetsTable', () => {
     expect(screen.getByTestId('completed-set-1-metric-10RM')).toHaveTextContent('100');
   });
   it('edits and confirms the active set row through value pickers', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     const onSubmit = vi.fn().mockResolvedValue(undefined);
     render(
       <EditableSetsTable
@@ -136,7 +157,7 @@ describe('EditableSetsTable', () => {
   });
 
   it('submits the selected gym equipment and carries it to the next set', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     const onSubmit = vi.fn().mockResolvedValue(undefined);
     const firstSet = {
       localId: 'local-equipment-1',
@@ -210,7 +231,7 @@ describe('EditableSetsTable', () => {
   });
 
   it('keeps a logged set on its own equipment when another item is selected for the next set', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     const onUpdateSet = vi.fn().mockResolvedValue(undefined);
     const loggedSet = {
       localId: 'local-own-equipment',
@@ -292,7 +313,7 @@ describe('EditableSetsTable', () => {
   });
 
   it('follows the selected machine in the picker for a barbell exercise, without a plate preview', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     render(
       <EditableSetsTable
         programExercise={programExercise}
@@ -779,7 +800,7 @@ describe('EditableSetsTable', () => {
   });
 
   it('autosaves edits to a completed set and keeps the row stable on failure', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     const completedSet = {
       localId: 'local-edit',
       sessionId: 'session-1',
@@ -888,7 +909,7 @@ describe('EditableSetsTable effort scale (issue #390)', () => {
   });
 
   it('offers RPE 5 to 10 and submits the RIR behind the picked value', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     const { onSubmit } = renderTable('RPE');
 
     await user.click(screen.getByRole('combobox', { name: 'Set 1 perceived exertion' }));
