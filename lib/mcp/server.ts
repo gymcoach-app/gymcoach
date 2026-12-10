@@ -306,8 +306,15 @@ function auditedWrite<T>(
     authorize: () => requireWrite(principal, tool),
     run,
     isolationLevel,
+    long: GYMCOACH_MCP_LONG_WRITE_TOOLS.has(tool),
   });
 }
+
+// The write tools whose transaction gets the longer limits of
+// MCP_WRITE_TRANSACTION_TIMEOUT_MS (an image of up to 5 MB, a whole session);
+// every other one keeps Prisma's defaults (review of #637).
+export const GYMCOACH_MCP_LONG_WRITE_TOOLS: ReadonlySet<McpWriteToolName> =
+  new Set<McpWriteToolName>(['set_gym_equipment_image', 'log_session']);
 
 // Write tools that accept dryRun: true (issue #331, step 4). The capability
 // index lists them, and the unit test pins this list to the tools whose
@@ -406,7 +413,9 @@ async function previewableWrite<Args extends PreviewControlArgs, T>(
       await recordRefusedMcpDryRun({ principal, tool, scope: scopeForWriteTool(tool), args }, err);
       throw err;
     }
-    const preview = await runMcpDryRun(write, token);
+    const preview = await runMcpDryRun(write, token, {
+      long: GYMCOACH_MCP_LONG_WRITE_TOOLS.has(tool),
+    });
     return result({
       dryRun: true,
       saved: false,

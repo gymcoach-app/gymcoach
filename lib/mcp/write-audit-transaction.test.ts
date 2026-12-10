@@ -30,6 +30,7 @@ import {
   runAuditedMcpWrite,
 } from './write-audit';
 import { runMcpDryRun } from './write-preview';
+import { GYMCOACH_MCP_LONG_WRITE_TOOLS } from './server';
 
 const principal = { tokenId: 'token-tx', userId: 'user-tx', scopes: [] };
 
@@ -45,37 +46,60 @@ describe('MCP write transaction limits', () => {
     expect(MCP_WRITE_TRANSACTION_TIMEOUT_MS).toBeLessThanOrEqual(60_000);
   });
 
-  it('applies them to an audited write, with its isolation level when it has one', async () => {
-    for (const isolationLevel of [undefined, Prisma.TransactionIsolationLevel.RepeatableRead]) {
-      mocks.transaction.mockClear();
-      const output = await runAuditedMcpWrite({
-        principal,
-        tool: 'set_gym_equipment_image',
-        scope: 'equipment:write',
-        args: {},
-        authorize: () => {},
-        run: async () => 'saved',
-        isolationLevel,
-      });
-      expect(output).toBe('saved');
-      expect(mocks.transaction).toHaveBeenCalledTimes(1);
-      expect(mocks.transaction.mock.calls[0]![1]).toEqual({
-        maxWait: MCP_WRITE_TRANSACTION_MAX_WAIT_MS,
-        timeout: MCP_WRITE_TRANSACTION_TIMEOUT_MS,
-        ...(isolationLevel ? { isolationLevel } : {}),
-      });
+  it('applies them to a long audited write only, with its isolation level when it has one', async () => {
+    for (const long of [false, true]) {
+      for (const isolationLevel of [undefined, Prisma.TransactionIsolationLevel.RepeatableRead]) {
+        mocks.transaction.mockClear();
+        const output = await runAuditedMcpWrite({
+          principal,
+          tool: 'set_gym_equipment_image',
+          scope: 'equipment:write',
+          args: {},
+          authorize: () => {},
+          run: async () => 'saved',
+          isolationLevel,
+          long,
+        });
+        expect(output).toBe('saved');
+        expect(mocks.transaction).toHaveBeenCalledTimes(1);
+        expect(mocks.transaction.mock.calls[0]![1]).toEqual({
+          ...(long
+            ? {
+                maxWait: MCP_WRITE_TRANSACTION_MAX_WAIT_MS,
+                timeout: MCP_WRITE_TRANSACTION_TIMEOUT_MS,
+              }
+            : {}),
+          ...(isolationLevel ? { isolationLevel } : {}),
+        });
+      }
     }
   });
 
-  it('applies them to a dry run', async () => {
-    const preview = await runMcpDryRun({ capture: async () => ({}), run: async () => null }, () =>
-      'f'.repeat(64),
-    );
-    expect(preview.changes).toEqual([]);
-    expect(mocks.transaction.mock.calls[0]![1]).toEqual({
-      maxWait: MCP_WRITE_TRANSACTION_MAX_WAIT_MS,
-      timeout: MCP_WRITE_TRANSACTION_TIMEOUT_MS,
-    });
+  it('applies them to a long dry run only', async () => {
+    for (const long of [false, true]) {
+      mocks.transaction.mockClear();
+      const preview = await runMcpDryRun(
+        { capture: async () => ({}), run: async () => null },
+        () => 'f'.repeat(64),
+        { long },
+      );
+      expect(preview.changes).toEqual([]);
+      expect(mocks.transaction.mock.calls[0]![1]).toEqual(
+        long
+          ? {
+              maxWait: MCP_WRITE_TRANSACTION_MAX_WAIT_MS,
+              timeout: MCP_WRITE_TRANSACTION_TIMEOUT_MS,
+            }
+          : {},
+      );
+    }
+  });
+
+  it('are given to the image upload and log_session only', () => {
+    expect([...GYMCOACH_MCP_LONG_WRITE_TOOLS].sort()).toEqual([
+      'log_session',
+      'set_gym_equipment_image',
+    ]);
   });
 });
 

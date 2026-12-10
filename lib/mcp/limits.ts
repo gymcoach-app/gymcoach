@@ -115,7 +115,12 @@ export const MCP_LOG_SESSION_DAILY_WINDOW_MS = 24 * 60 * 60_000;
 // The same day, per account, whatever the number of tokens (issue #636): ten
 // sessions:write tokens no longer give a user ten day budgets. One token's day
 // plus room for a second connection's few calls, and still under 10,000 sets
-// a day for the account.
+// a day for the account. It is shared by every token of the account, so a
+// leaked sessions:write token can spend it and block log_session from the
+// trainee's other connections until the window ends; revoking that token
+// does not reset it (the bucket is in memory and per account; a reset on
+// revoke would hand a second leaked token a fresh day). Read and other write
+// tools are not affected.
 export const MCP_LOG_SESSION_USER_DAILY_LIMIT = 60;
 
 // Consumes one log_session call from the token's minute and day windows, or

@@ -236,14 +236,18 @@ class DryRunRollback extends Error {
 export async function runMcpDryRun<T>(
   write: PreviewableWrite<T>,
   token: (before: PreviewSnapshot) => string,
+  options: { long?: boolean } = {},
 ): Promise<WritePreview> {
   try {
-    await db.$transaction(async (tx) => {
-      const before = await write.capture(tx);
-      const written = await write.run(tx);
-      const after = await write.capture(tx, written);
-      throw new DryRunRollback(before, after);
-    }, mcpWriteTransactionOptions());
+    await db.$transaction(
+      async (tx) => {
+        const before = await write.capture(tx);
+        const written = await write.run(tx);
+        const after = await write.capture(tx, written);
+        throw new DryRunRollback(before, after);
+      },
+      mcpWriteTransactionOptions({ long: options.long }),
+    );
   } catch (err) {
     if (!(err instanceof DryRunRollback)) throw err;
     const changes = withPlaceholderIds(diffPreviewSnapshots(err.before, err.after));

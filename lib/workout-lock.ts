@@ -16,6 +16,10 @@ import type { Prisma } from '@/lib/prisma-client';
 //   a row committed since; the rewrite of a row another writer rewrote after
 //   that snapshot fails with a serialization error instead, which the MCP
 //   layer reports as a preview conflict.
+// The other side of the same rule: any write to this row (a rename, a day
+// change, another add) committed after a confirming call's snapshot voids
+// that call's preview, even when it did not touch the workout's exercises.
+// That is a preview conflict the agent can resolve by previewing again.
 // Call it inside the transaction that also runs the check and the write, after
 // the ownership check of the workout.
 export async function lockWorkoutExercises(
