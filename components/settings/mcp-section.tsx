@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useFormatter, useTranslations } from 'next-intl';
 import { Copy, History, KeyRound, Loader2, Plug, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -264,18 +264,24 @@ function McpTokenActivity({ tokenId }: { tokenId: string }) {
     | { kind: 'loaded'; entries: McpAuditEntry[] }
   >({ kind: 'idle' });
 
+  // Number of the latest load. Hiding and showing again quickly starts a new
+  // load while an older one is still pending; only the latest may set the
+  // state, so a slow earlier answer never replaces a newer one (issue #623).
+  const loadId = useRef(0);
+
   async function toggle() {
     const next = !open;
     setOpen(next);
+    const id = ++loadId.current;
     if (!next) return;
     setState({ kind: 'loading' });
     try {
       const res = await fetch(`/api/mcp-tokens/${encodeURIComponent(tokenId)}/audit`);
       if (!res.ok) throw new Error('audit');
       const body = (await res.json()) as { entries?: McpAuditEntry[] };
-      setState({ kind: 'loaded', entries: body.entries ?? [] });
+      if (id === loadId.current) setState({ kind: 'loaded', entries: body.entries ?? [] });
     } catch {
-      setState({ kind: 'error' });
+      if (id === loadId.current) setState({ kind: 'error' });
     }
   }
 

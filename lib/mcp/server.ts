@@ -60,6 +60,7 @@ import type { DbClient } from '@/lib/db-transaction';
 import {
   consumeMcpDryRunQuota,
   consumeMcpLogSessionQuota,
+  consumeMcpLogSessionUserQuota,
   consumeMcpWriteQuota,
   MCP_LOG_SESSION_MAX_EXERCISES,
   MCP_LOG_SESSION_MAX_SETS,
@@ -95,6 +96,7 @@ import {
   type PreviewSnapshot,
 } from '@/lib/mcp/write-preview';
 import { updateUserProperties } from '@/lib/user-properties';
+import { lockWorkoutExercises } from '@/lib/workout-lock';
 import { MCP_SCOPES, type McpScope } from '@/lib/mcp/scopes';
 
 export const GYMCOACH_MCP_INSTRUCTIONS = `GymCoach stores the trainee's profile, gyms, equipment, programs, workout history, sets, RIR, goals and recovery signals.
@@ -279,8 +281,11 @@ function requireWrite(principal: McpPrincipal, tool: McpWriteToolName) {
   // all (issue #376).
   consumeMcpWriteQuota(principal.tokenId);
   // One log_session call writes a whole session: its own, tighter budget on
-  // top of the shared one (issue #632).
-  if (tool === 'log_session') consumeMcpLogSessionQuota(principal.tokenId);
+  // top of the shared one (issue #632), per token and per account (#636).
+  if (tool === 'log_session') {
+    consumeMcpLogSessionQuota(principal.tokenId);
+    consumeMcpLogSessionUserQuota(principal.userId);
+  }
 }
 
 // Every write tool runs through this: the scope and limit check, then the
@@ -1234,6 +1239,10 @@ export function createGymCoachMcpServer({ principal, baseUrl }: ServerOptions): 
               select: { id: true },
             });
             if (!workout) throw new Error('Workout not found.');
+            // The duplicate check below is a read: the lock makes a concurrent
+            // add to this workout wait, or, on a call confirmed with a preview
+            // token, end in a preview conflict (issue #629).
+            await lockWorkoutExercises(tx, workoutId);
 
             // One transaction (the audited write's): a refused row (duplicate, or
             // a cardio target on a strength exercise) also rolls back an exercise

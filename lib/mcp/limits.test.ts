@@ -7,10 +7,12 @@ import {
   MCP_LOG_SESSION_MAX_SETS,
   MCP_LOG_SESSION_RATE_LIMIT,
   MCP_LOG_SESSION_RATE_WINDOW_MS,
+  MCP_LOG_SESSION_USER_DAILY_LIMIT,
   MCP_MAX_BODY_BYTES,
   MCP_WRITE_RATE_LIMIT,
   MCP_WRITE_RATE_WINDOW_MS,
   consumeMcpLogSessionQuota,
+  consumeMcpLogSessionUserQuota,
   consumeMcpWriteQuota,
   readMcpBody,
 } from './limits';
@@ -175,5 +177,36 @@ describe('consumeMcpLogSessionQuota', () => {
       if (i % MCP_LOG_SESSION_RATE_LIMIT === 0) later += MCP_LOG_SESSION_RATE_WINDOW_MS;
       expect(() => consumeMcpLogSessionQuota('token-a', later)).not.toThrow();
     }
+  });
+});
+
+// Issue #636: the day budget also holds per account, so a user with many
+// sessions:write tokens does not get one day budget per token.
+describe('consumeMcpLogSessionUserQuota', () => {
+  it('keeps an account under 10,000 logged sets a day, above one token day', () => {
+    expect(MCP_LOG_SESSION_USER_DAILY_LIMIT).toBeGreaterThanOrEqual(MCP_LOG_SESSION_DAILY_LIMIT);
+    expect(MCP_LOG_SESSION_USER_DAILY_LIMIT * MCP_LOG_SESSION_MAX_SETS).toBeLessThanOrEqual(10_000);
+  });
+
+  it('refuses the account past its day limit, whatever token the calls came from', () => {
+    let now = 1_000_000;
+    for (let i = 0; i < MCP_LOG_SESSION_USER_DAILY_LIMIT; i++) {
+      // A new token every few calls: each stays far under its own budgets.
+      const token = `token-${Math.floor(i / 5)}`;
+      if (i > 0 && i % MCP_LOG_SESSION_RATE_LIMIT === 0) now += MCP_LOG_SESSION_RATE_WINDOW_MS;
+      expect(() => consumeMcpLogSessionQuota(token, now)).not.toThrow();
+      expect(() => consumeMcpLogSessionUserQuota('user-a', now)).not.toThrow();
+    }
+    expect(() => consumeMcpLogSessionQuota('token-fresh', now)).not.toThrow();
+    expect(() => consumeMcpLogSessionUserQuota('user-a', now)).toThrow(
+      new RegExp(
+        `GymCoach account \\(at most ${MCP_LOG_SESSION_USER_DAILY_LIMIT} per day, all MCP connections together\\)`,
+      ),
+    );
+    // Another account has its own day; the window renews after a day.
+    expect(() => consumeMcpLogSessionUserQuota('user-b', now)).not.toThrow();
+    expect(() =>
+      consumeMcpLogSessionUserQuota('user-a', 1_000_000 + MCP_LOG_SESSION_DAILY_WINDOW_MS),
+    ).not.toThrow();
   });
 });

@@ -113,4 +113,19 @@ describe('POST program-exercises - duplicate refusal (issue #379)', () => {
     expect(res.status).toBe(404);
     expect(await db.programExercise.count({ where: { workoutId: workout.id } })).toBe(1);
   });
+
+  // Issue #629: the check and the insert run under the workout lock, so two
+  // concurrent submits of one exercise leave one row, not two.
+  it('keeps one row when two submits of the same exercise race', async () => {
+    const { user, bench, workout } = await seed('duplicate-race@test.dev');
+    actAs(user.id);
+
+    const responses = await Promise.all(
+      Array.from({ length: 4 }, () => post(workout.id, { exerciseId: bench.id, ...targets })),
+    );
+    expect(responses.map((response) => response.status).sort()).toEqual([201, 409, 409, 409]);
+    expect(
+      await db.programExercise.count({ where: { workoutId: workout.id, exerciseId: bench.id } }),
+    ).toBe(1);
+  });
 });

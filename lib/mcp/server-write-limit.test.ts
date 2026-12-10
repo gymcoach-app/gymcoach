@@ -3,9 +3,11 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import {
   consumeMcpDryRunQuota,
   consumeMcpLogSessionQuota,
+  consumeMcpLogSessionUserQuota,
   consumeMcpWriteQuota,
   MCP_DRY_RUN_RATE_LIMIT,
   MCP_LOG_SESSION_RATE_LIMIT,
+  MCP_LOG_SESSION_USER_DAILY_LIMIT,
   MCP_WRITE_RATE_LIMIT,
 } from '@/lib/mcp/limits';
 import { resetRateLimits } from '@/lib/rate-limit';
@@ -68,6 +70,28 @@ describe('MCP write limit coverage', () => {
     for (let i = 1; i < MCP_WRITE_RATE_LIMIT; i++) {
       expect(() => consumeMcpWriteQuota(tokenId)).not.toThrow();
     }
+    // ...and only those: the refused call did spend its unit (issue #636).
+    expect(() => consumeMcpWriteQuota(tokenId)).toThrow(/Too many write calls/);
+  });
+
+  // Issue #636: the log_session day budget also holds per account, across
+  // every token of the user.
+  it('refuses log_session once the account day budget is spent, from any token', async () => {
+    const server = createGymCoachMcpServer({
+      principal: {
+        tokenId: 'token-log-session-user-limit',
+        userId: 'user-day',
+        scopes: MCP_SCOPES,
+      },
+      baseUrl: 'https://gymcoach.example',
+    });
+    for (let i = 0; i < MCP_LOG_SESSION_USER_DAILY_LIMIT; i++) {
+      consumeMcpLogSessionUserQuota('user-day');
+    }
+    const tools = registeredTools(server);
+    await expect(tools.log_session!.handler({}, {})).rejects.toThrow(
+      /Too many log_session calls for this GymCoach account/,
+    );
   });
 
   it('marks every tool with an explicit readOnlyHint, so none escapes the filter above', () => {

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { ApiError } from '@/lib/api';
 import { db } from '@/lib/db';
-import { canonicalJson } from '@/lib/mcp/write-audit';
+import { canonicalJson, mcpWriteTransactionOptions } from '@/lib/mcp/write-audit';
 import { isTransactionWriteConflict } from '@/lib/tx-conflict';
 import { Prisma } from '@/prisma/generated/client';
 
@@ -243,7 +243,7 @@ export async function runMcpDryRun<T>(
       const written = await write.run(tx);
       const after = await write.capture(tx, written);
       throw new DryRunRollback(before, after);
-    });
+    }, mcpWriteTransactionOptions());
   } catch (err) {
     if (!(err instanceof DryRunRollback)) throw err;
     const changes = withPlaceholderIds(diffPreviewSnapshots(err.before, err.after));
