@@ -185,7 +185,8 @@ changes on.
    ```
 
    `createdAt` is the time the record is written, read from the clock (`date -u
-   +%Y-%m-%dT%H:%M:%SZ`), never a placeholder or a rounded guess (lesson L68).
+   +%Y-%m-%dT%H:%M:%SZ`), never a placeholder or a rounded guess (lesson L68);
+   `record.ts` refuses a `createdAt` more than 5 minutes ahead of its clock.
    Give the reviewer the schema's words (lesson L70): `verdict` is `ready` or
    `needs-changes`, `line` is a positive integer or `null`, and a finding has only
    `severity`, `file`, `line` and `claim`. A `claim` over 500 characters is rejected by

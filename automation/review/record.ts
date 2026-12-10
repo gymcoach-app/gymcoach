@@ -17,6 +17,10 @@ import { type StructuredReview, structuredReviewSchema } from '@/automation/revi
 // was updated: the record is posted as it is, pinned to the head and base the
 // reviewer read, and the merge gate decides with git whether it carries over
 // to the live head (base-update.ts). Never rewrite a record's SHAs instead.
+// It also refuses a record whose createdAt is later than the local clock plus
+// a small skew (lesson L68: a placeholder like 12:00:00Z posted at 10:44).
+// That check lives here, on the posting path only, not in the schema: the
+// merge gate and the carry-over still read records posted before it.
 // Exit codes: 0 posted (or valid on --dry-run), 1 refused,
 // 2 usage error, 3 gh or network error.
 
@@ -66,7 +70,13 @@ export type RecordRefusal =
   | 'pr-not-open'
   | 'head-mismatch'
   | 'base-mismatch'
-  | 'not-maintainer';
+  | 'not-maintainer'
+  | 'created-in-future'
+  | 'created-at-unreadable';
+
+// How far a record's createdAt may run ahead of the local clock: room for
+// clock skew between the reviewer's machine and this one, not for a guess.
+export const CREATED_AT_SKEW_MS = 5 * 60 * 1000;
 
 // Pure: whether a validated record may be posted on the live PR by the
 // authenticated gh account (matched by numeric user id, like the gate). With
@@ -78,9 +88,24 @@ export function checkRecord(
   live: PullState,
   account: { login: string; id: number },
   maintainers: readonly Maintainer[],
-  { headMoved = false }: { headMoved?: boolean } = {},
+  { headMoved = false, now = Date.now() }: { headMoved?: boolean; now?: number } = {},
 ): { code: RecordRefusal; detail: string }[] {
   const refusals: { code: RecordRefusal; detail: string }[] = [];
+  const created = Date.parse(review.createdAt);
+  const fromClock = 'set it from the clock when the record is written: date -u +%Y-%m-%dT%H:%M:%SZ (lesson L68)';
+  if (Number.isNaN(created)) {
+    // Fail closed: the schema's datetime check should rule this out, but a
+    // value Date.parse cannot read would otherwise skip the clock check.
+    refusals.push({
+      code: 'created-at-unreadable',
+      detail: `createdAt ${review.createdAt} cannot be read as a time; ${fromClock}`,
+    });
+  } else if (created > now + CREATED_AT_SKEW_MS) {
+    refusals.push({
+      code: 'created-in-future',
+      detail: `createdAt ${review.createdAt} is ${Math.round((created - now) / 60000)} min ahead of the clock (${new Date(now).toISOString()}); ${fromClock}`,
+    });
+  }
   if (review.pr !== pr) {
     refusals.push({ code: 'wrong-pr', detail: `record is for PR #${review.pr}, not #${pr}` });
   }
@@ -125,7 +150,9 @@ function run(argv: string[]): number {
   }
   const live = fetchPull(args.pr).pull;
   const account = gh<{ login: string; id: number }>(['user']);
-  const refusals = checkRecord(parsed.data, args.pr, live, account, MAINTAINERS, args);
+  const refusals = checkRecord(parsed.data, args.pr, live, account, MAINTAINERS, {
+    headMoved: args.headMoved,
+  });
   for (const r of refusals) console.error(`${r.code}: ${r.detail}`);
   if (refusals.length) return 1;
   if (parsed.data.headSha !== live.headSha || parsed.data.baseSha !== live.baseSha) {

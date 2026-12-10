@@ -421,8 +421,9 @@ anything that takes deliberate effort to hide.
   files API, to plan the reviewers before the gate runs; for a PR of ours it also follows
   the PR body's links and names the external requests it implements.
 - `review/record.ts` - posts a record after validating it and checking that its head
-  and base are the PR's live head and base and that `gh` is a maintainer account.
-  `--dry-run` prints the comment. `--head-moved` posts a record whose head or base is
+  and base are the PR's live head and base and that `gh` is a maintainer account; it
+  also refuses a `createdAt` more than 5 minutes ahead of the local clock (lesson L68),
+  a check on posting only, so records already posted still count. `--dry-run` prints the comment. `--head-moved` posts a record whose head or base is
   no longer live, unchanged (a review that finished after a branch update): the gate
   decides with git whether it carries over. Exit codes as for `merge.ts`.
 
