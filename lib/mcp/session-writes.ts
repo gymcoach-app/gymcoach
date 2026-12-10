@@ -11,6 +11,7 @@ import { setInputSchema, validateSetForCategory } from '@/lib/schemas/set';
 import { storedSetFields } from '@/lib/set-idempotency';
 import { resolveSetEquipmentSnapshot } from '@/lib/set-equipment';
 import {
+  IMPORT_KEY_PATTERN,
   MCP_IMPORT_KEY_MAX_CHARS,
   MCP_LOG_SESSION_MAX_EXERCISES,
   MCP_LOG_SESSION_MAX_SETS,
@@ -79,8 +80,6 @@ export const logSessionExerciseSchema = z
   .refine((entry) => (entry.exerciseId === undefined) !== (entry.name === undefined), {
     message: 'Give exactly one of exerciseId or name.',
   });
-
-export const IMPORT_KEY_PATTERN = /^[A-Za-z0-9._:/-]+$/;
 
 // The arguments of log_session (without the preview controls).
 export const logSessionInputShape = {
@@ -154,16 +153,18 @@ async function readCatalog(tx: Prisma.TransactionClient, userId: string): Promis
   });
 }
 
-// The catalog row of each entry, matched by id, else by name the way the
-// program save matches it (exact name, else without case or outer spaces).
+// The catalog row of each entry, matched by id, else by exact name (case and
+// outer spaces ignored). Never by a near-duplicate spelling ("Push-ups" for
+// "Push-up"): the tool's contract is an exact name, and a sheet's exercise
+// that only looks like a catalog one is refused, not guessed (issue #632).
 // undefined for an entry the catalog does not hold.
-function matchEntries(
+export function matchEntries(
   catalog: readonly CatalogRow[],
   entries: readonly { exerciseId?: string; name?: string }[],
 ): (CatalogRow | undefined)[] {
   const byId = new Map(catalog.map((row) => [row.id, row]));
   const byName = new Map(catalog.map((row) => [row.name, row]));
-  const spelling = catalogNameLookup(catalog);
+  const spelling = catalogNameLookup(catalog, { nearDuplicates: false });
   return entries.map((entry) => {
     if (entry.exerciseId !== undefined) return byId.get(entry.exerciseId);
     const name = entry.name === undefined ? null : spelling(entry.name);
@@ -370,9 +371,14 @@ export async function logOwnedSession(
 
 // What log_session can change, for the preview and its token: the session of
 // this importKey (none before a first import) and its sets, the goals of the
-// exercises it names, and the catalog rows it reads (their category decides
-// how a set is stored). `written` is the result of the dry run's write, so
-// the after image finds the new session by id.
+// exercises it names, and the rows it only reads, so a change to one of them
+// between the preview and the confirmed call is a conflict too (issue #632):
+// the catalog rows (their category decides how a set is stored), the user's
+// active gym when gymId is omitted and the gym the session goes to, the
+// workout and its exercise list (the block of a repeated exercise), the
+// equipment items the sets name (their snapshot), and the bodyweight (the goal
+// re-derivation of a bodyweight exercise). `written` is the result of the dry
+// run's write, so the after image finds the new session by id.
 export async function captureSessionLog(
   tx: Prisma.TransactionClient,
   userId: string,
@@ -384,6 +390,11 @@ export async function captureSessionLog(
   addPreviewRows(snapshot, 'set', []);
   addPreviewRows(snapshot, 'exerciseGoal', []);
   addPreviewRows(snapshot, 'exercise', []);
+  addPreviewRows(snapshot, 'user', []);
+  addPreviewRows(snapshot, 'gym', []);
+  addPreviewRows(snapshot, 'workout', []);
+  addPreviewRows(snapshot, 'programExercise', []);
+  addPreviewRows(snapshot, 'gymEquipment', []);
   const match: Prisma.SessionWhereInput[] = [{ importKey: input.importKey }];
   if (written) match.push({ id: written.session.id });
   const sessions = await tx.session.findMany({
@@ -450,9 +461,88 @@ export async function captureSessionLog(
   addPreviewRows(snapshot, 'exerciseGoal', goals);
   // Never changed by the write, so never in the diff: in the before image
   // only for the preview token.
-  return addPreviewRows(
+  addPreviewRows(
     snapshot,
     'exercise',
     catalog.filter((row) => exerciseIds.includes(row.id)),
   );
+  return captureSessionLogReads(tx, userId, input, snapshot);
+}
+
+// The rows log_session only reads, for the preview token (see above). Each
+// read is scoped to the user, as the write's own reads are.
+async function captureSessionLogReads(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  input: LogSessionInput,
+  snapshot: PreviewSnapshot,
+): Promise<PreviewSnapshot> {
+  const user = await tx.user.findUnique({
+    where: { id: userId },
+    select: { id: true, activeGymId: true, bodyweight: true },
+  });
+  if (user) {
+    // The active gym only matters when the call leaves gymId out.
+    const { activeGymId: _activeGymId, ...rest } = user;
+    addPreviewRows(snapshot, 'user', [input.gymId === undefined ? user : rest]);
+  }
+  const gymId = input.gymId === undefined ? (user?.activeGymId ?? null) : input.gymId;
+  if (gymId) {
+    addPreviewRows(
+      snapshot,
+      'gym',
+      await tx.gym.findMany({ where: { id: gymId, userId }, select: { id: true } }),
+    );
+  }
+  if (input.workoutId) {
+    addPreviewRows(
+      snapshot,
+      'workout',
+      await tx.workout.findMany({
+        where: { id: input.workoutId, program: { userId } },
+        select: { id: true, programId: true },
+      }),
+    );
+    addPreviewRows(
+      snapshot,
+      'programExercise',
+      await tx.programExercise.findMany({
+        where: { workoutId: input.workoutId, workout: { program: { userId } } },
+        orderBy: { id: 'asc' },
+        select: { id: true, workoutId: true, exerciseId: true },
+      }),
+    );
+  }
+  const equipmentIds = [
+    ...new Set(
+      input.exercises.flatMap((entry) =>
+        entry.sets.flatMap((set) => (set.gymEquipmentId ? [set.gymEquipmentId] : [])),
+      ),
+    ),
+  ].sort();
+  if (equipmentIds.length > 0) {
+    const equipment = await tx.gymEquipment.findMany({
+      where: { id: { in: equipmentIds }, gym: { userId } },
+      orderBy: { id: 'asc' },
+      select: {
+        id: true,
+        gymId: true,
+        name: true,
+        equipmentType: true,
+        manufacturer: true,
+        modelName: true,
+        weightOptions: true,
+        exerciseLinks: { orderBy: { exerciseId: 'asc' }, select: { exerciseId: true } },
+      },
+    });
+    addPreviewRows(
+      snapshot,
+      'gymEquipment',
+      equipment.map(({ exerciseLinks, ...row }) => ({
+        ...row,
+        exerciseIds: exerciseLinks.map((link) => link.exerciseId),
+      })),
+    );
+  }
+  return snapshot;
 }

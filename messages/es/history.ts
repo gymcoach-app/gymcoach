@@ -10,6 +10,7 @@ export const history = {
   firstSession: 'Registra tu primera sesión',
   freeSession: 'Sesión libre',
   cardio: 'Cardio',
+  loggedByAgent: 'Registrada por un agente de IA',
   volumeShort: '{weight} vol.',
   minutes: '{count} min',
   filters: {

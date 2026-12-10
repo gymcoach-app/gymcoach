@@ -7,6 +7,7 @@ export const history = {
   firstSession: 'Log your first session',
   freeSession: 'Free session',
   cardio: 'Cardio',
+  loggedByAgent: 'Logged by an AI agent',
   volumeShort: '{weight} vol.',
   minutes: '{count} min',
   filters: {

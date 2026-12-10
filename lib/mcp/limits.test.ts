@@ -2,9 +2,15 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { resetRateLimits } from '@/lib/rate-limit';
 import {
+  MCP_LOG_SESSION_DAILY_LIMIT,
+  MCP_LOG_SESSION_DAILY_WINDOW_MS,
+  MCP_LOG_SESSION_MAX_SETS,
+  MCP_LOG_SESSION_RATE_LIMIT,
+  MCP_LOG_SESSION_RATE_WINDOW_MS,
   MCP_MAX_BODY_BYTES,
   MCP_WRITE_RATE_LIMIT,
   MCP_WRITE_RATE_WINDOW_MS,
+  consumeMcpLogSessionQuota,
   consumeMcpWriteQuota,
   readMcpBody,
 } from './limits';
@@ -120,5 +126,54 @@ describe('consumeMcpWriteQuota', () => {
     const now = 1_000_000;
     for (let i = 0; i < MCP_WRITE_RATE_LIMIT; i++) consumeMcpWriteQuota('token-a', now);
     expect(() => consumeMcpWriteQuota('token-a', now + MCP_WRITE_RATE_WINDOW_MS)).not.toThrow();
+  });
+});
+
+// Issue #632: log_session has its own, tighter budget, per minute and per day.
+describe('consumeMcpLogSessionQuota', () => {
+  it('is far tighter than the shared write budget, per minute and per day', () => {
+    expect(MCP_LOG_SESSION_RATE_LIMIT).toBeLessThan(MCP_WRITE_RATE_LIMIT);
+    // A leaked token writes at most this many sets a day through log_session.
+    expect(MCP_LOG_SESSION_DAILY_LIMIT * MCP_LOG_SESSION_MAX_SETS).toBeLessThanOrEqual(10_000);
+  });
+
+  it('refuses the call past the minute limit with a retry hint', () => {
+    const now = 1_000_000;
+    for (let i = 0; i < MCP_LOG_SESSION_RATE_LIMIT; i++) {
+      expect(() => consumeMcpLogSessionQuota('token-a', now)).not.toThrow();
+    }
+    expect(() => consumeMcpLogSessionQuota('token-a', now)).toThrow(
+      `Too many log_session calls for this GymCoach MCP token (at most ${MCP_LOG_SESSION_RATE_LIMIT} per minute). Retry in 60s.`,
+    );
+    expect(() => consumeMcpLogSessionQuota('token-b', now)).not.toThrow();
+  });
+
+  it('refuses the call past the day limit even when each minute stays under its own', () => {
+    let now = 1_000_000;
+    for (let i = 0; i < MCP_LOG_SESSION_DAILY_LIMIT; i++) {
+      if (i > 0 && i % MCP_LOG_SESSION_RATE_LIMIT === 0) now += MCP_LOG_SESSION_RATE_WINDOW_MS;
+      expect(() => consumeMcpLogSessionQuota('token-a', now)).not.toThrow();
+    }
+    now += MCP_LOG_SESSION_RATE_WINDOW_MS;
+    expect(() => consumeMcpLogSessionQuota('token-a', now)).toThrow(
+      new RegExp(`at most ${MCP_LOG_SESSION_DAILY_LIMIT} per day`),
+    );
+    expect(() =>
+      consumeMcpLogSessionQuota('token-a', 1_000_000 + MCP_LOG_SESSION_DAILY_WINDOW_MS),
+    ).not.toThrow();
+  });
+
+  it('does not spend the day budget on a call the minute limit refuses', () => {
+    const now = 1_000_000;
+    for (let i = 0; i < MCP_LOG_SESSION_RATE_LIMIT; i++) consumeMcpLogSessionQuota('token-a', now);
+    for (let i = 0; i < 100; i++) {
+      expect(() => consumeMcpLogSessionQuota('token-a', now)).toThrow(/per minute/);
+    }
+    // The day still holds every call but the first minute's.
+    let later = now;
+    for (let i = MCP_LOG_SESSION_RATE_LIMIT; i < MCP_LOG_SESSION_DAILY_LIMIT; i++) {
+      if (i % MCP_LOG_SESSION_RATE_LIMIT === 0) later += MCP_LOG_SESSION_RATE_WINDOW_MS;
+      expect(() => consumeMcpLogSessionQuota('token-a', later)).not.toThrow();
+    }
   });
 });

@@ -152,6 +152,9 @@ export default async function HistoryPage(props: { searchParams: Promise<SearchP
           ? formatDuration(cardioDurationSec || (durationMin ?? 0) * 60)
           : null,
       cardioHeartRateLabel: isCardio && cardioAvgHr != null ? `${cardioAvgHr} bpm` : null,
+      // Logged through MCP log_session (issue #632): only that path sets an
+      // importKey, so a bad import is easy to spot and delete.
+      loggedByAgent: session.importKey != null,
     };
   });
 

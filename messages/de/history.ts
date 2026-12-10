@@ -10,6 +10,7 @@ export const history = {
   firstSession: 'Erste Einheit loggen',
   freeSession: 'Freie Einheit',
   cardio: 'Kardio',
+  loggedByAgent: 'Von einem KI-Agenten eingetragen',
   volumeShort: '{weight} Vol.',
   minutes: '{count} Min',
   filters: {

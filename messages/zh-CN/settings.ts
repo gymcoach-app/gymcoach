@@ -245,7 +245,7 @@ export const settings = {
       sessionsWrite: {
         name: '训练记录',
         description:
-          '记录过去的训练及其动作和组数。已保存的训练不会被修改或删除。',
+          '记录过去的训练及其动作和组数。已保存的训练不会被修改或删除。记录的组数会计入你的个人纪录、目标和教练建议。',
       },
     },
     readyTitle: 'ChatGPT 连接地址已就绪',

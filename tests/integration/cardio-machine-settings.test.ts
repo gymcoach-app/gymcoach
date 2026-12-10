@@ -945,7 +945,7 @@ describe('backup - machine settings (issue #558)', () => {
     const source = await seedBackupUser('machine-backup-a@test.dev');
     const dump = await exportOf(source.user.id);
 
-    expect(dump.version).toBe(16);
+    expect(dump.version).toBe(17);
     expect(
       rowsOf(dump).map((r) => [
         r.exerciseName,
@@ -1010,7 +1010,7 @@ describe('backup - machine settings (issue #558)', () => {
   it('refuses a backup of a newer format version', async () => {
     const source = await seedBackupUser('machine-backup-newer@test.dev');
     const dump = await exportOf(source.user.id);
-    dump.version = 17;
+    dump.version = 18;
 
     expect((await restore(source.user.id, dump)).status).toBe(400);
     expect(await restoredRows(source.user.id)).toEqual(seededRows);

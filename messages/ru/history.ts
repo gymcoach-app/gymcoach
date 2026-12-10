@@ -10,6 +10,7 @@ export const history = {
   firstSession: 'Записать первую тренировку',
   freeSession: 'Свободная тренировка',
   cardio: 'Кардио',
+  loggedByAgent: 'Записана ИИ-агентом',
   volumeShort: 'объём {weight}',
   minutes: '{count} мин',
   filters: {

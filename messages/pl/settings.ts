@@ -281,7 +281,7 @@ export const settings = {
       sessionsWrite: {
         name: 'Historia treningów',
         description:
-          'Zapisywanie minionych treningów z ich ćwiczeniami i seriami. Zapisane sesje nigdy nie są zmieniane ani usuwane.',
+          'Zapisywanie minionych treningów z ich ćwiczeniami i seriami. Zapisane sesje nigdy nie są zmieniane ani usuwane. Zapisane serie liczą się do Twoich rekordów, celów i porad trenera.',
       },
     },
     readyTitle: 'Adres URL konektora ChatGPT jest gotowy',

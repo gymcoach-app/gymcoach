@@ -35,6 +35,8 @@ The public URL must use HTTPS. A local or LAN URL is not suitable for ChatGPT.
 - Each token may make at most 60 write calls per minute (all write tools
   together; reads are not limited). A call past the limit returns a tool error
   with the seconds to wait. The limiter is in memory, per server process.
+  `log_session`, which writes a whole session per call, also has its own
+  budget: at most 10 calls a minute and 50 a day per token.
 - `/mcp` refuses a request body larger than 8 MiB with `413`, counted on the
   bytes received, before the request is parsed.
 - Every write tool call is recorded in an append-only audit log, refused and
@@ -191,11 +193,14 @@ and photographed, with its exercises and sets, in one call.
 - **Ownership.** The workout and the gym must be the trainee's (another
   user's ID reads as not found or invalid), and exercises must be in the
   trainee's catalog, by ID or by exact name (case and outer spaces ignored).
-  An unknown name is refused: `log_session` never creates an exercise. An
+  An unknown name is refused, and so is another spelling of a catalog name
+  ("Push-ups" for "Push-up"): `log_session` never guesses or creates an
+  exercise. An
   equipment item that is not the trainee's, not in the session's gym or not
   linked to the exercise is dropped from the set, as in the app.
 - **Size.** One session per call, at most 30 exercises, 150 sets in all and
-  50 sets of one exercise (per block of a workout that repeats it).
+  50 sets of one exercise (per block of a workout that repeats it); at most
+  10 calls a minute and 50 a day per token.
 - **Preview.** `dryRun: true` returns the session, its sets and any goal it
   would mark achieved, without saving; confirm with `confirmed: true` and the
   `previewToken` (see [Preview before writing](#preview-before-writing)). A

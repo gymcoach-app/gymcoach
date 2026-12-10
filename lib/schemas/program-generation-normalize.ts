@@ -340,9 +340,14 @@ export interface NormalizeOptions {
 // generation path uses to classify an exercise and to give it the catalog's
 // spelling (issue #617), and the one their save uses to reuse a catalog
 // exercise, so a near-duplicate the model wrote never becomes a second one.
+// nearDuplicates: false drops the third tier, for a caller whose contract is
+// an exact name (MCP log_session, issue #632): "Push-ups" then matches no
+// "Push-up" and the caller refuses it.
 export function catalogNameLookup(
   catalog: readonly { name: string }[],
+  options: { nearDuplicates?: boolean } = {},
 ): (name: string) => string | null {
+  const nearDuplicates = options.nearDuplicates ?? true;
   const exact = new Set(catalog.map((e) => e.name));
   const folded = new Map<string, string>();
   const loose = new Map<string, string>();
@@ -356,6 +361,7 @@ export function catalogNameLookup(
     if (exact.has(name)) return name;
     const byCase = folded.get(foldName(name));
     if (byCase !== undefined) return byCase;
+    if (!nearDuplicates) return null;
     const looseKey = looseExerciseKey(name);
     return looseKey === '' ? null : (loose.get(looseKey) ?? null);
   };

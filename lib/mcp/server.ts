@@ -59,6 +59,7 @@ import {
 import type { DbClient } from '@/lib/db-transaction';
 import {
   consumeMcpDryRunQuota,
+  consumeMcpLogSessionQuota,
   consumeMcpWriteQuota,
   MCP_LOG_SESSION_MAX_EXERCISES,
   MCP_LOG_SESSION_MAX_SETS,
@@ -277,6 +278,9 @@ function requireWrite(principal: McpPrincipal, tool: McpWriteToolName) {
   // Every write tool calls this once, so the per-token write limit covers them
   // all (issue #376).
   consumeMcpWriteQuota(principal.tokenId);
+  // One log_session call writes a whole session: its own, tighter budget on
+  // top of the shared one (issue #632).
+  if (tool === 'log_session') consumeMcpLogSessionQuota(principal.tokenId);
 }
 
 // Every write tool runs through this: the scope and limit check, then the

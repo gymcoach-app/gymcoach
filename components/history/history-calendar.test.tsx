@@ -78,6 +78,23 @@ describe('HistoryCalendar', () => {
     expect(navigation.replace).not.toHaveBeenCalled();
   });
 
+  // Issue #632: a session saved by an AI agent (MCP log_session) carries a
+  // badge, so a bad import is easy to spot; other sessions carry none.
+  it('marks a session logged by an AI agent, and only that one', () => {
+    render(
+      <HistoryCalendar
+        monthKey="2026-09"
+        initialDay="2026-09-12"
+        sessions={[{ ...sessions[0]!, loggedByAgent: true }, sessions[1]!]}
+        timeZone={browserZone}
+      />,
+    );
+
+    const badges = screen.getAllByText('Logged by an AI agent');
+    expect(badges).toHaveLength(1);
+    expect(screen.getByRole('link', { name: /Upper body/i })).toContainElement(badges[0]!);
+  });
+
   it('hands the browser timezone to the server once when the URL has none', () => {
     navigation.query = 'month=2026-09';
     render(

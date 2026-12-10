@@ -282,7 +282,7 @@ export const settings = {
       sessionsWrite: {
         name: 'Trainingsgeschiedenis',
         description:
-          'Eerdere trainingen vastleggen met hun oefeningen en sets. Opgeslagen sessies worden nooit gewijzigd of verwijderd.',
+          'Eerdere trainingen vastleggen met hun oefeningen en sets. Opgeslagen sessies worden nooit gewijzigd of verwijderd. Vastgelegde sets tellen mee voor je records, doelen en het advies van de coach.',
       },
     },
     readyTitle: 'De connector-URL voor ChatGPT is klaar',

@@ -9,6 +9,7 @@ export const history = {
   firstSession: '记录第一次训练',
   freeSession: '自由训练',
   cardio: '有氧运动',
+  loggedByAgent: '由 AI 智能体记录',
   volumeShort: '{weight} 训练容量',
   minutes: '{count} 分钟',
   filters: {

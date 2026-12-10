@@ -2,8 +2,10 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   consumeMcpDryRunQuota,
+  consumeMcpLogSessionQuota,
   consumeMcpWriteQuota,
   MCP_DRY_RUN_RATE_LIMIT,
+  MCP_LOG_SESSION_RATE_LIMIT,
   MCP_WRITE_RATE_LIMIT,
 } from '@/lib/mcp/limits';
 import { resetRateLimits } from '@/lib/rate-limit';
@@ -46,6 +48,25 @@ describe('MCP write limit coverage', () => {
 
     for (const [name, tool] of writeTools) {
       await expect(tool.handler({}, {}), name).rejects.toThrow(/Too many write calls/);
+    }
+  });
+
+  // Issue #632: one log_session call writes a whole session, so it also
+  // spends its own, tighter budget; the other write tools never touch it.
+  it('refuses log_session once its own budget is spent, leaving the shared write budget', async () => {
+    const tokenId = 'token-log-session-limit';
+    const server = createGymCoachMcpServer({
+      principal: { tokenId, userId: 'user-1', scopes: MCP_SCOPES },
+      baseUrl: 'https://gymcoach.example',
+    });
+    for (let i = 0; i < MCP_LOG_SESSION_RATE_LIMIT; i++) consumeMcpLogSessionQuota(tokenId);
+
+    const tools = registeredTools(server);
+    await expect(tools.log_session!.handler({}, {})).rejects.toThrow(/Too many log_session calls/);
+    // The shared write budget is checked first and spent once by the refused
+    // call; the rest of it stays for the other write tools.
+    for (let i = 1; i < MCP_WRITE_RATE_LIMIT; i++) {
+      expect(() => consumeMcpWriteQuota(tokenId)).not.toThrow();
     }
   });
 

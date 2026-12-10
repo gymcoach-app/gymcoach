@@ -50,6 +50,7 @@ import {
   MAX_GYM_EQUIPMENT_PER_GYM,
   decodeGymEquipmentImage,
 } from '@/lib/gym-equipment';
+import { IMPORT_KEY_PATTERN, MCP_IMPORT_KEY_MAX_CHARS } from '@/lib/mcp/limits';
 
 // ============================================================
 // Backup / Import JSON (LOT 11, completed by issue #168)
@@ -83,6 +84,9 @@ import {
 //   attached watch recording.
 // - Set.watchAvgHr / watchMaxHr (v13, issue #576): the heart rate of a set
 //   read from that recording.
+// - Session.importKey (v17, issue #632): the key of a session an agent logged
+//   through MCP log_session, so a retried import after a restore returns the
+//   restored session instead of writing a duplicate.
 // - Saved Gym profiles plus physical GymEquipment, equipment-to-exercise links,
 //   and uploaded/external equipment images.
 // - CoachSession, ExerciseGoal, BodyweightEntry, ReadinessCheckin,
@@ -95,7 +99,7 @@ import {
 // - Program.createdAt / Program.updatedAt and Exercise.createdAt (server-side
 //   bookkeeping with no user-facing meaning; reset to the import time).
 
-const VERSION = 16;
+const VERSION = 17;
 
 // Hard cap on the import body size, enforced while reading the stream (the
 // Content-Length header is attacker-controlled). Generous: a decade of daily
@@ -325,6 +329,9 @@ export async function GET() {
         avgHr: s.avgHr,
         maxHr: s.maxHr,
         hrTrack: s.hrTrack,
+        // New in v17 (issue #632): the MCP log_session key (null for a
+        // session logged any other way); absent from older backups.
+        importKey: s.importKey,
         exercises: s.exercises.flatMap((row) => {
           const exerciseName = exercises.find((e) => e.id === row.exerciseId)?.name;
           return exerciseName
@@ -594,6 +601,15 @@ const importSchema = z.object({
         avgHr: sessionAvgHrSchema.nullable().optional(),
         maxHr: sessionMaxHrSchema.nullable().optional(),
         hrTrack: sessionHrTrackSchema.nullable().optional(),
+        // v17 (issue #632): the MCP log_session key, under the tool's own
+        // bounds; absent in older backups (read as none).
+        importKey: z
+          .string()
+          .min(1)
+          .max(MCP_IMPORT_KEY_MAX_CHARS)
+          .regex(IMPORT_KEY_PATTERN)
+          .nullable()
+          .optional(),
         exercises: z
           .array(
             z.object({
@@ -1052,8 +1068,16 @@ export async function POST(req: Request) {
           include: { workouts: true },
         });
         const programByName = new Map(programs.map((p) => [p.name, p]));
+        // An importKey is unique per user (the database index): the purge
+        // above removed every session of the user, so only a key repeated
+        // inside the file could collide. A hand-edited file that repeats one
+        // keeps it on its first session only, instead of aborting the restore.
+        const restoredImportKeys = new Set<string>();
 
         for (const s of payload.sessions) {
+          const importKey =
+            s.importKey && !restoredImportKeys.has(s.importKey) ? s.importKey : null;
+          if (importKey) restoredImportKeys.add(importKey);
           const program = s.programName ? programByName.get(s.programName) : null;
           const workout = s.workoutName
             ? program?.workouts.find((w) => w.name === s.workoutName)
@@ -1072,6 +1096,7 @@ export async function POST(req: Request) {
               avgHr: s.avgHr ?? null,
               maxHr: s.maxHr ?? null,
               ...(s.hrTrack ? { hrTrack: s.hrTrack as Prisma.InputJsonValue } : {}),
+              importKey,
             },
           });
           const setRows = s.sets.flatMap((set) => {

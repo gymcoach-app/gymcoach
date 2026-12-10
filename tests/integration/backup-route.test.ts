@@ -325,7 +325,7 @@ describe('GET /api/backup - export completeness (issue #168)', () => {
     expect(res.status).toBe(200);
     const dump = await res.json();
 
-    expect(dump.version).toBe(16);
+    expect(dump.version).toBe(17);
     expect(dump.profile).toMatchObject({
       displayName: 'Julien',
       bodyweight: 82.5,
@@ -779,7 +779,7 @@ describe('POST /api/backup - malformed and oversized input (issue #168)', () => 
     await db.set.update({ where: { id: set.id }, data: { watchAvgHr: 131, watchMaxHr: 152 } });
     actAs(user.id);
     const dump = await (await getBackup()).json();
-    expect(dump.version).toBe(16);
+    expect(dump.version).toBe(17);
     const exportedSets = dump.sessions.flatMap(
       (s: { sets: Array<{ watchAvgHr: number | null; watchMaxHr: number | null }> }) => s.sets,
     );
@@ -808,6 +808,71 @@ describe('POST /api/backup - malformed and oversized input (issue #168)', () => 
       reps: set.reps,
     });
     expect(comparable(await (await getBackup()).json())).toEqual(comparable(dump));
+  });
+
+  // Issue #632 (v17): the importKey of a session an agent logged through MCP
+  // log_session rides along, so a retried import after a restore finds it.
+  it('round-trips the MCP importKey, and restoring twice keeps one session per key', async () => {
+    const user = await seedFullUser('import-key-source@test.dev');
+    const first = await db.session.findFirstOrThrow({
+      where: { userId: user.id },
+      orderBy: { startedAt: 'asc' },
+    });
+    await db.session.update({ where: { id: first.id }, data: { importKey: 'sheet-2026-12-01' } });
+    actAs(user.id);
+    const dump = await (await getBackup()).json();
+    expect(dump.version).toBe(17);
+    expect(
+      dump.sessions.filter((s: { importKey: string | null }) => s.importKey === 'sheet-2026-12-01'),
+    ).toHaveLength(1);
+
+    const target = await db.user.create({
+      data: { email: 'import-key-target@test.dev', passwordHash: 'x' },
+    });
+    actAs(target.id);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const res = await postBackup(jsonReq({ payload: dump, confirmReplace: true }));
+      expect(res.status).toBe(200);
+    }
+    const restored = await db.session.findMany({
+      where: { userId: target.id, importKey: 'sheet-2026-12-01' },
+    });
+    expect(restored).toHaveLength(1);
+    expect(restored[0]!.startedAt).toEqual(first.startedAt);
+    // The source account keeps its own session: the key is unique per user.
+    expect(
+      await db.session.count({ where: { userId: user.id, importKey: 'sheet-2026-12-01' } }),
+    ).toBe(1);
+    expect(comparable(await (await getBackup()).json())).toEqual(comparable(dump));
+  });
+
+  it('keeps a repeated importKey on the first session only instead of failing the restore (issue #632)', async () => {
+    const user = await seedFullUser('import-key-dup@test.dev');
+    actAs(user.id);
+    const dump = await (await getBackup()).json();
+    const [session] = dump.sessions as Array<{ startedAt: string; importKey: string | null }>;
+    session!.importKey = 'sheet-dup';
+    dump.sessions.push({
+      ...session!,
+      startedAt: new Date(new Date(session!.startedAt).getTime() - 86_400_000).toISOString(),
+    });
+    const res = await postBackup(jsonReq({ payload: dump, confirmReplace: true }));
+    expect(res.status).toBe(200);
+    const keyed = await db.session.findMany({ where: { userId: user.id, importKey: 'sheet-dup' } });
+    expect(keyed).toHaveLength(1);
+    expect(keyed[0]!.startedAt.toISOString()).toBe(session!.startedAt);
+    expect(await db.session.count({ where: { userId: user.id } })).toBe(dump.sessions.length);
+  });
+
+  it('rejects an importKey outside the log_session bounds, existing data untouched (issue #632)', async () => {
+    const user = await seedFullUser('import-key-bad@test.dev');
+    actAs(user.id);
+    const dump = await (await getBackup()).json();
+    const before = await db.session.count({ where: { userId: user.id } });
+    dump.sessions[0].importKey = 'has spaces';
+    const res = await postBackup(jsonReq({ payload: dump, confirmReplace: true }));
+    expect(res.status).toBe(400);
+    expect(await db.session.count({ where: { userId: user.id } })).toBe(before);
   });
 
   it('still imports a version 12 backup without the per-set heart rate (issue #576)', async () => {

@@ -283,7 +283,7 @@ export const settings = {
       sessionsWrite: {
         name: 'Trainingsverlauf',
         description:
-          'Vergangene Workouts mit ihren Übungen und Sätzen eintragen. Gespeicherte Einheiten werden nie geändert oder gelöscht.',
+          'Vergangene Workouts mit ihren Übungen und Sätzen eintragen. Gespeicherte Einheiten werden nie geändert oder gelöscht. Eingetragene Sätze zählen für deine Rekorde, Ziele und die Empfehlungen des Coachs.',
       },
     },
     readyTitle: 'ChatGPT-Connector-URL ist fertig',
