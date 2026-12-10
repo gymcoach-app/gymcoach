@@ -9,6 +9,7 @@ export const history = {
   firstSession: 'İlk seansını kaydet',
   freeSession: 'Serbest seans',
   cardio: 'Kardiyo',
+  loggedByAgent: 'Yapay zekâ ajanıyla kaydedildi',
   volumeShort: '{weight} hacim',
   minutes: '{count} dk',
   filters: {

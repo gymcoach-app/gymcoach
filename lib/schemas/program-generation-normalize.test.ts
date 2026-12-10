@@ -874,6 +874,17 @@ describe('normalizeGeneratedProgram: cardio prescriptions', () => {
       expect(lookup('Push ups')).toBe('Push-ups');
     });
 
+    // Issue #632: an exact-name caller (MCP log_session) turns the
+    // near-duplicate tier off; the exact and case tiers still match.
+    it('skips the near-duplicate tier when nearDuplicates is false', () => {
+      const lookup = catalogNameLookup([{ name: 'Push-up' }], { nearDuplicates: false });
+      expect(lookup('Push-up')).toBe('Push-up');
+      expect(lookup(' push-UP ')).toBe('Push-up');
+      expect(lookup('Push-ups')).toBeNull();
+      expect(lookup('Pushup')).toBeNull();
+      expect(catalogNameLookup([{ name: 'Push-up' }])('Push-ups')).toBe('Push-up');
+    });
+
     it('puts each word in the singular and joins the words', () => {
       expect(looseExerciseKey('Push-Ups')).toBe('pushup');
       expect(looseExerciseKey('Bench press')).toBe('benchpress');

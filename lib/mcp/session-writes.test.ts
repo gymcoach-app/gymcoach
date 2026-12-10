@@ -6,7 +6,12 @@ import {
   MCP_LOG_SESSION_MAX_SETS,
   MCP_LOG_SESSION_MAX_SETS_PER_EXERCISE,
 } from './limits';
-import { logSessionExerciseSchema, logSessionInputShape, spreadSetTimes } from './session-writes';
+import {
+  logSessionExerciseSchema,
+  logSessionInputShape,
+  matchEntries,
+  spreadSetTimes,
+} from './session-writes';
 
 const input = z.object(logSessionInputShape);
 const valid = {
@@ -104,5 +109,30 @@ describe('log_session input', () => {
     expect(
       logSessionExerciseSchema.safeParse({ name: 'Rower', sets: [{ durationSec: 600 }] }).success,
     ).toBe(true);
+  });
+});
+
+// Issue #632: log_session takes an exact name (case and outer spaces aside),
+// never the near-duplicate tier the program paths use since #633.
+describe('matchEntries', () => {
+  const catalog = [
+    { id: 'ex-push', name: 'Push-up', category: 'COMPOUND' as const },
+    { id: 'ex-squat', name: 'Back Squat', category: 'COMPOUND' as const },
+  ];
+
+  it('matches by id, by exact name and by name without case or outer spaces', () => {
+    expect(
+      matchEntries(catalog, [
+        { exerciseId: 'ex-squat' },
+        { name: 'Push-up' },
+        { name: '  back squat ' },
+      ]).map((row) => row?.id),
+    ).toEqual(['ex-squat', 'ex-push', 'ex-squat']);
+  });
+
+  it('matches no near-duplicate spelling of a catalog name', () => {
+    expect(
+      matchEntries(catalog, [{ name: 'Push-ups' }, { name: 'Pushup' }, { name: 'Back Squats' }]),
+    ).toEqual([undefined, undefined, undefined]);
   });
 });

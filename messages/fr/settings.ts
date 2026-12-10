@@ -277,7 +277,7 @@ export const settings = {
       sessionsWrite: {
         name: 'Historique des séances',
         description:
-          'Enregistrer des séances passées avec leurs exercices et leurs séries. Les séances enregistrées ne sont jamais modifiées ni supprimées.',
+          'Enregistrer des séances passées avec leurs exercices et leurs séries. Les séances enregistrées ne sont jamais modifiées ni supprimées. Les séries enregistrées comptent pour vos records, vos objectifs et les conseils du coach.',
       },
     },
     readyTitle: 'L’URL du connecteur ChatGPT est prête',

@@ -251,6 +251,13 @@ export const LEGACY_GENERATED_SESSIONS_SINCE = new Date('2026-12-07T00:00:00.000
 // The adopted workouts keep no draft id, so pruning, which only deletes
 // workouts carrying one, never touches them: only workouts a Start saves
 // from now on are pruned.
+// Known limit: these are signs, not proof, since #610 left no marker. A
+// program the user made by hand after 2026-12-07 with that exact name, the
+// phase "General", no description, no end date, inactive, and only
+// weekday-less workouts of which one was started, cannot be told apart and
+// is adopted: "Plan today" then appends its workouts to it. That takes a
+// program matching every value #610 gave its own; renaming it keeps it
+// apart.
 export async function findLegacyGeneratedSessionsProgram(
   tx: Prisma.TransactionClient,
   userId: string,

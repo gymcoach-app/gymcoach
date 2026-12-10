@@ -9,6 +9,7 @@ export const history = {
   firstSession: 'Log je eerste sessie',
   freeSession: 'Vrije sessie',
   cardio: 'Cardio',
+  loggedByAgent: 'Vastgelegd door een AI-agent',
   volumeShort: '{weight} vol.',
   minutes: '{count} min',
   filters: {

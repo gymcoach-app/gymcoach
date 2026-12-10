@@ -271,7 +271,7 @@ export const settings = {
       sessionsWrite: {
         name: 'Workout history',
         description:
-          'Log past workouts with their exercises and sets. Saved sessions are never edited or deleted.',
+          'Log past workouts with their exercises and sets. Saved sessions are never edited or deleted. Logged sets count toward your records, goals and coach advice.',
       },
     },
     readyTitle: 'ChatGPT connector URL is ready',

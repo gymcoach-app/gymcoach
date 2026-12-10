@@ -279,7 +279,7 @@ export const settings = {
       sessionsWrite: {
         name: 'Antrenman geçmişi',
         description:
-          'Geçmiş antrenmanları egzersizleri ve setleriyle kaydetme. Kayıtlı antrenmanlar asla düzenlenmez veya silinmez.',
+          'Geçmiş antrenmanları egzersizleri ve setleriyle kaydetme. Kayıtlı antrenmanlar asla düzenlenmez veya silinmez. Kaydedilen setler rekorlarınıza, hedeflerinize ve koç önerilerine dahil edilir.',
       },
     },
     readyTitle: "ChatGPT bağlayıcı URL'si hazır",

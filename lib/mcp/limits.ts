@@ -50,6 +50,8 @@ export const MCP_LOG_SESSION_MAX_EXERCISES = 30;
 export const MCP_LOG_SESSION_MAX_SETS = 150;
 export const MCP_LOG_SESSION_MAX_SETS_PER_EXERCISE = 50;
 export const MCP_IMPORT_KEY_MAX_CHARS = 100;
+// The characters of an importKey; the backup restore checks the same bounds.
+export const IMPORT_KEY_PATTERN = /^[A-Za-z0-9._:/-]+$/;
 
 export type McpBodyResult =
   | { ok: true; body: Uint8Array<ArrayBuffer> }
@@ -86,6 +88,50 @@ export function consumeMcpWriteQuota(tokenId: string, now: number = Date.now()):
       `Too many write calls for this GymCoach MCP token. Retry in ${retryAfterSec}s.`,
       retryAfterSec * 1000,
     );
+  }
+}
+
+// log_session per token (issue #632): its own, tighter budget on top of the
+// shared write budget, as one call can write a whole session of up to
+// MCP_LOG_SESSION_MAX_SETS sets. A lifter logs a few workouts a day; an agent
+// importing a notebook of paper sheets (and correcting a refused call or two)
+// is still served at 10 a minute and 50 a day, while a leaked sessions:write
+// token can no longer append tens of thousands of fake sessions a day (at most
+// 50 sessions, 7,500 sets). Confirmed calls only: a dry run spends the
+// dry-run budget, and a retry of a saved importKey spends this one too (it is
+// counted before the database is read).
+export const MCP_LOG_SESSION_RATE_LIMIT = 10;
+export const MCP_LOG_SESSION_RATE_WINDOW_MS = 60_000;
+export const MCP_LOG_SESSION_DAILY_LIMIT = 50;
+export const MCP_LOG_SESSION_DAILY_WINDOW_MS = 24 * 60 * 60_000;
+
+// Consumes one log_session call from the token's minute and day windows, or
+// throws the refusal the tool returns to the client. The minute window is
+// checked first, so an agent retrying too fast does not burn the day budget.
+export function consumeMcpLogSessionQuota(tokenId: string, now: number = Date.now()): void {
+  const windows = [
+    [
+      `mcp-log-session:${tokenId}`,
+      MCP_LOG_SESSION_RATE_LIMIT,
+      MCP_LOG_SESSION_RATE_WINDOW_MS,
+      'per minute',
+    ],
+    [
+      `mcp-log-session-day:${tokenId}`,
+      MCP_LOG_SESSION_DAILY_LIMIT,
+      MCP_LOG_SESSION_DAILY_WINDOW_MS,
+      'per day',
+    ],
+  ] as const;
+  for (const [key, limit, windowMs, period] of windows) {
+    const { ok, retryAfterSec } = rateLimit(key, limit, windowMs, now);
+    if (!ok) {
+      throw new McpWriteRefusal(
+        'rate_limited',
+        `Too many log_session calls for this GymCoach MCP token (at most ${limit} ${period}). Retry in ${retryAfterSec}s.`,
+        retryAfterSec * 1000,
+      );
+    }
   }
 }
 

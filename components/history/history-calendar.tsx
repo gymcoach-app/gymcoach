@@ -29,6 +29,8 @@ export interface HistoryCalendarSession {
   cardioDistanceLabel: string | null;
   cardioDurationLabel: string | null;
   cardioHeartRateLabel: string | null;
+  // Saved by an AI agent through MCP log_session (the session has an importKey).
+  loggedByAgent?: boolean;
 }
 
 interface Props {
@@ -301,6 +303,9 @@ export function HistoryCalendar({
                           <div className="mt-2 flex flex-wrap gap-1.5 text-xs">
                             {session.programName && (
                               <Badge variant="secondary">{session.programName}</Badge>
+                            )}
+                            {session.loggedByAgent && (
+                              <Badge variant="outline">{history('loggedByAgent')}</Badge>
                             )}
                             {session.cardioDistanceLabel && (
                               <Badge variant="outline">{session.cardioDistanceLabel}</Badge>

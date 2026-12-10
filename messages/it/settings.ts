@@ -279,7 +279,7 @@ export const settings = {
       sessionsWrite: {
         name: 'Storico allenamenti',
         description:
-          'Registrare allenamenti passati con i loro esercizi e serie. Le sessioni salvate non vengono mai modificate né eliminate.',
+          'Registrare allenamenti passati con i loro esercizi e serie. Le sessioni salvate non vengono mai modificate né eliminate. Le serie registrate contano per i tuoi record, obiettivi e consigli del coach.',
       },
     },
     readyTitle: 'L’URL del connettore ChatGPT è pronto',

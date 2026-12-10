@@ -403,13 +403,17 @@ export async function startTodayWorkout(
 // draft, and drafts are capped at 20 a day: the same cap never stops one.
 export const TODAY_STARTS_PER_DAY = 20;
 
-// ApiError 429 when the user's generated sessions program already started
-// TODAY_STARTS_PER_DAY sessions in the last 24 hours. Counted in the
-// database, under the generated-sessions lock, so it holds across restarts
-// and concurrent Starts. Deleting those sessions frees the budget, but then
-// nothing keeps their workouts from being pruned, so the program stays
-// bounded either way. Only a first Start is counted against it: a replay
-// saves nothing.
+// ApiError 429 when TODAY_STARTS_PER_DAY sessions or more were started on
+// the user's generated sessions program in the last 24 hours. It counts every
+// session of that program started in the window, not only the ones a first
+// Start created: a session started again on a saved generated workout (from
+// its program, or logged as a past session against it) counts too. No lifter
+// starts 20 sessions a day there, so the wider count never stops one.
+// Counted in the database, under the generated-sessions lock, so it holds
+// across restarts and concurrent Starts. Deleting those sessions frees the
+// budget, but then nothing keeps their workouts from being pruned, so the
+// program stays bounded either way. Only a first Start is checked against
+// it: a replay saves nothing.
 async function requireStartBudget(
   tx: Prisma.TransactionClient,
   userId: string,

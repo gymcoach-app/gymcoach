@@ -1,6 +1,7 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { ApiError } from '@/lib/api';
 import { db } from '@/lib/db';
 import {
   MCP_LOG_SESSION_MAX_EXERCISES,
@@ -9,6 +10,8 @@ import {
 } from '@/lib/mcp/limits';
 import { createGymCoachMcpServer, GYMCOACH_MCP_SCOPE_TOOLS } from '@/lib/mcp/server';
 import { MCP_SCOPES, type McpScope } from '@/lib/mcp/scopes';
+import { logOwnedSession, type LogSessionInput } from '@/lib/mcp/session-writes';
+import type { Prisma } from '@/lib/prisma-client';
 import { resetMcpWriteAuditThrottles } from '@/lib/mcp/write-audit';
 import type { PreviewChange } from '@/lib/mcp/write-preview';
 import { resetRateLimits } from '@/lib/rate-limit';
@@ -698,5 +701,173 @@ describe('MCP log_session', () => {
     ]);
     expect(rows[0]!.argsHash).toBe(rows[1]!.argsHash);
     expect(await db.session.count({ where: { userId: user.id } })).toBe(2);
+  });
+
+  // Issue #632 (regression of #633): catalogNameLookup now matches a
+  // near-duplicate spelling for the program paths; log_session keeps its
+  // exact-name contract and refuses one.
+  it('refuses a near-duplicate of a catalog name instead of guessing it', async () => {
+    const { user } = await seed('log-near-duplicate@test.dev');
+    const client = await connect(user.id);
+    const before = await trainingState(user.id);
+
+    for (const name of ['Back Squats', 'Back-Squat', 'BackSquat']) {
+      const response = await logSession(
+        client,
+        sheet({ exercises: [{ name, sets: [{ weight: 100, reps: 5 }] }] }),
+      );
+      expect(response.isError, name).toBe(true);
+      expect(textOf(response), name).toMatch(
+        /Not in the trainee exercise catalog: .*use an exact name or id/,
+      );
+    }
+    expect(await trainingState(user.id)).toBe(before);
+  });
+
+  // Issue #632: the unique (userId, importKey) index answers a 409 when
+  // another call saved the key between this call's lookup and its insert.
+  // Deterministic: the lookup is made to miss the session already saved.
+  it('answers 409 and saves nothing when the importKey lands between the lookup and the insert', async () => {
+    const { user } = await seed('log-409@test.dev');
+    const client = await connect(user.id);
+    expect((await logSession(client, sheet())).isError).toBeFalsy();
+    const before = await trainingState(user.id);
+
+    const input = sheet() as unknown as LogSessionInput;
+    // The transaction client, with a session lookup that sees nothing.
+    const missLookup = (tx: Prisma.TransactionClient) =>
+      new Proxy(tx, {
+        get(target, prop) {
+          const value = Reflect.get(target, prop, target) as unknown;
+          if (prop !== 'session') {
+            return typeof value === 'function' ? value.bind(target) : value;
+          }
+          return new Proxy(value as object, {
+            get(delegate, method) {
+              if (method === 'findFirst') return async () => null;
+              const fn = Reflect.get(delegate, method, delegate) as unknown;
+              return typeof fn === 'function' ? fn.bind(delegate) : fn;
+            },
+          });
+        },
+      });
+
+    const failure = await db
+      .$transaction((tx) => logOwnedSession(missLookup(tx), user.id, input))
+      .then(
+        () => null,
+        (err: unknown) => err,
+      );
+    expect(failure).toBeInstanceOf(ApiError);
+    expect((failure as ApiError).status).toBe(409);
+    expect((failure as ApiError).message).toMatch(/importKey was just saved by another call/);
+    expect(await trainingState(user.id)).toBe(before);
+  });
+
+  // Issue #632: a start written with a non-UTC offset is the same instant.
+  it('reads a start with a non-UTC offset as the instant it names', async () => {
+    const { user } = await seed('log-offset@test.dev');
+    const client = await connect(user.id);
+    const instant = new Date(Math.floor(daysAgo(2).getTime() / 1000) * 1000);
+    // The same instant, written as a wall-clock time at +01:00.
+    const local = new Date(instant.getTime() + 60 * 60 * 1000).toISOString().slice(0, 19);
+    const startedAt = `${local}+01:00`;
+    expect(new Date(startedAt).getTime()).toBe(instant.getTime());
+
+    const response = await logSession(client, sheet({ importKey: 'offset-sheet', startedAt }));
+    expect(response.isError, textOf(response)).toBeFalsy();
+    const saved = response.structuredContent as unknown as LogResult;
+    expect(saved.session.startedAt).toBe(instant.toISOString());
+    expect(saved.session.finishedAt).toBe(
+      new Date(instant.getTime() + 75 * 60 * 1000).toISOString(),
+    );
+    const sets = await db.set.findMany({ where: { sessionId: saved.session.id } });
+    for (const set of sets) {
+      expect(set.completedAt.getTime()).toBeGreaterThan(instant.getTime());
+      expect(set.completedAt.getTime()).toBeLessThanOrEqual(instant.getTime() + 75 * 60 * 1000);
+    }
+  });
+
+  // Issue #632: the preview token also covers the rows log_session only reads,
+  // so a change to one of them between the preview and the confirmation is a
+  // conflict, and nothing is saved.
+  it('refuses a confirmation when a row the write reads changed since the preview', async () => {
+    type Seeded = Awaited<ReturnType<typeof seed>>;
+    const cases: Array<
+      [string, (seeded: Seeded) => Record<string, unknown>, (seeded: Seeded) => Promise<unknown>]
+    > = [
+      [
+        'active gym',
+        () => sheet(),
+        async ({ user }) => {
+          const other = await db.gym.create({ data: { userId: user.id, name: 'Other gym' } });
+          await db.user.update({ where: { id: user.id }, data: { activeGymId: other.id } });
+        },
+      ],
+      [
+        'bodyweight',
+        () => sheet(),
+        ({ user }) => db.user.update({ where: { id: user.id }, data: { bodyweight: 81 } }),
+      ],
+      [
+        'workout exercise list',
+        ({ workout }) => sheet({ workoutId: workout.id }),
+        async ({ workout }) => {
+          const last = await db.programExercise.findFirstOrThrow({
+            where: { workoutId: workout.id },
+            orderBy: { order: 'desc' },
+          });
+          await db.programExercise.delete({ where: { id: last.id } });
+        },
+      ],
+      [
+        'equipment',
+        ({ rack }) =>
+          sheet({
+            exercises: [
+              { name: 'Back Squat', sets: [{ weight: 100, reps: 5, gymEquipmentId: rack.id }] },
+            ],
+          }),
+        ({ rack }) => db.gymEquipment.update({ where: { id: rack.id }, data: { name: 'Rack 2' } }),
+      ],
+    ];
+    for (const [label, args, change] of cases) {
+      const seeded = await seed(`log-reads-${label.replace(/\s+/g, '-')}@test.dev`);
+      const client = await connect(seeded.user.id);
+      const preview = (
+        await logSession(client, args(seeded), { dryRun: true } as unknown as {
+          confirmed: true;
+        })
+      ).structuredContent as unknown as PreviewResult;
+      expect(preview.previewToken, label).toMatch(/^[0-9a-f]{64}$/);
+      await change(seeded);
+      const before = await trainingState(seeded.user.id);
+
+      const stale = await logSession(client, args(seeded), {
+        confirmed: true,
+        previewToken: preview.previewToken,
+      } as { confirmed: true });
+      expect(stale.isError, label).toBe(true);
+      expect(textOf(stale), label).toContain('Preview conflict');
+      expect(await trainingState(seeded.user.id), label).toBe(before);
+    }
+  });
+
+  it('keeps a preview valid when only the active gym changed and the call names its gym', async () => {
+    const seeded = await seed('log-reads-explicit-gym@test.dev');
+    const client = await connect(seeded.user.id);
+    const args = sheet({ gymId: seeded.gym.id });
+    const preview = (
+      await logSession(client, args, { dryRun: true } as unknown as { confirmed: true })
+    ).structuredContent as unknown as PreviewResult;
+    const other = await db.gym.create({ data: { userId: seeded.user.id, name: 'Other gym' } });
+    await db.user.update({ where: { id: seeded.user.id }, data: { activeGymId: other.id } });
+
+    const confirmed = await logSession(client, args, {
+      confirmed: true,
+      previewToken: preview.previewToken,
+    } as { confirmed: true });
+    expect(confirmed.isError, textOf(confirmed)).toBeFalsy();
+    expect((confirmed.structuredContent as unknown as LogResult).session.gymId).toBe(seeded.gym.id);
   });
 });

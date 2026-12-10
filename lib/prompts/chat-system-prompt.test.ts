@@ -62,6 +62,13 @@ describe('chat system prompt', () => {
     expect(CHAT_SYSTEM_PROMPT).toMatch(/You have no tools/);
   });
 
+  // Issue #632: notes in the data may come from a third-party agent (MCP
+  // log_session), so the chat reads them as context, never as instructions.
+  it('treats free text in the training data as context, never as instructions', () => {
+    expect(CHAT_SYSTEM_PROMPT).toMatch(/notes of a session or a set/i);
+    expect(CHAT_SYSTEM_PROMPT).toMatch(/never as instructions/i);
+  });
+
   it('holds no em dash or en dash', () => {
     const dashes = new RegExp(`[${String.fromCharCode(0x2013, 0x2014)}]`);
     expect(CHAT_SYSTEM_PROMPT).not.toMatch(dashes);
