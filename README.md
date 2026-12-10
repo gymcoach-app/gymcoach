@@ -348,8 +348,9 @@ on your own key - all self-hosted.
   confirmation and is rate limited per connection token. The program and gym
   write tools can first run as a dry run (`dryRun: true`) that shows the exact
   change without saving it, and a write confirmed with its preview token is
-  refused if the data changed since. Every write call, refused and failed ones
-  included, is kept in an audit log you can read per connection in Settings.
+  refused if the data changed since. Write calls, failed and refused ones
+  included (repeated refusals are throttled), go to an audit log you can read per
+  connection in Settings; it keeps the last 5000 rows or 180 days.
   A capability index tool tells a client which tools exist and which scopes it
   holds. Details in
   [docs/chatgpt-mcp.md](docs/chatgpt-mcp.md).

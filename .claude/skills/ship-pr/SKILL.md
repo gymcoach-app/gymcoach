@@ -374,9 +374,11 @@ changes on.
    run `npx tsx automation/review/authorize.ts <pr> --paths '<paths or dir/**>' --words
    "<their words, verbatim>" --date <YYYY-MM-DD>` and run the gate again. Never record
    words the operator did not write, never stretch an older or broader answer to cover
-   this PR. An answer whose own scope names a plan (for #331: "scope chosen: Whole #331
-   plan + #616") covers each PR of that plan: record it on each one, verbatim, with the
-   option the operator picked from a question quoted as part of the words (lesson L75). Other refusals: `external-request-unresolved` (an issue of ours labelled
+   this PR. A plan-level answer counts as "for this PR" only when the question it answered
+   named the plan's steps and the paths (for #331, the option the operator selected:
+   "Whole #331 plan + #616"); then record it on each PR of that plan, verbatim, the
+   selected option quoted as part of the words, and nothing wider. Otherwise ask again for
+   this PR (lesson L75, rule 2 of "External issues" in `10-external-contributions.md`). Other refusals: `external-request-unresolved` (an issue of ours labelled
    `adopted` names no source: add the `Adopted from #n` line), `external-request-unverified`
    (GitHub could not answer, or the paths are unknown: run the gate again). The shared
    account means this check prevents slips, not forgery.

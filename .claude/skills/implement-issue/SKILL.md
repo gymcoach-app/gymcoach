@@ -102,7 +102,8 @@ for repo conventions; this skill assumes them.
    L23). It needs Docker running, or a Postgres already listening on :5434; otherwise it stops
    with instructions. `migrate deploy` never re-applies a migration it has recorded, so
    after editing an unmerged migration in place (lesson L72) reset the shared test DB
-   before the next `--full`: with no other gate running, `docker compose -f
+   before the next `--full`, under the lock the gates hold so it cannot wipe a running
+   one: `flock "${TMPDIR:-/tmp}/gymcoach-test-infra.lock" docker compose -f
    docker-compose.test.yml down` (its data is tmpfs; the next run starts and migrates a
    fresh one). Otherwise the gate tests the old shape and says nothing.
    **The merge gate requires the full tier** (#596): unless the diff is docs-only (every

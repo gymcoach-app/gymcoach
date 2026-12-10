@@ -200,8 +200,11 @@ bypassed", was caught.
 Parallel tracks share the session's scratchpad and the machine (2026-11-24, lessons L63 and
 L65). Give each agent its own scratch subdirectory in the brief (a file prefix was not
 enough: on 2026-12-08/09 parallel agents still collided on `gate1.log` and `pr-body.md`,
-lesson L71), and read a gate's verdict from the ledger `verify` line whose `headSha` is
-the head in question, never from a log file another agent may have written. Queue the full
+lesson L71), and read a gate's verdict from the ledger `verify` line whose `treeSha`
+equals `git rev-parse <head>^{tree}`, never from a log file another agent may have
+written. Not its `headSha`: the gate runs before the commit, so that is the parent, which
+parallel tracks branched from the same `origin/main` share (`automation/publish/local-gate.ts`:
+the tree is the evidence). Queue the full
 gates and run them one at a time, pinned (`implement-issue`, step 5). At most three tracks
 gate in one wave (lesson L74): four gating at once on 12 cores produced timeouts in
 component tests none of them touched. A track agent returns only after its gate has exited,

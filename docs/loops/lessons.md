@@ -1256,8 +1256,10 @@ Format per entry: trigger/evidence, the lesson (actionable), and **Status** = `g
   `pr-body.md`, as L65 had seen before with `pr-body.md` alone. A log another agent
   overwrote says nothing about your own run.
 - **Lesson:** every agent gets its own scratch subdirectory, named in its brief. A gate's
-  verdict is read from the ledger `verify` line whose `headSha` is the head in question
-  (its `exit` and steps), never from a log file in a shared place.
+  verdict is read from the ledger `verify` line whose `treeSha` equals
+  `git rev-parse <head>^{tree}` (its `exit` and steps), never from a log file in a shared
+  place. Not by `headSha`: the gate runs before the commit, so that field holds the parent,
+  shared by every track branched from the same `origin/main`.
 - **Status:** graduated -> `06-orchestration.md` (the paragraph on parallel tracks, which
   replaced L65's file prefix with a directory).
 
@@ -1299,16 +1301,19 @@ Format per entry: trigger/evidence, the lesson (actionable), and **Status** = `g
 
 ### L75 - An operator answer scoped to a plan is recorded verbatim on every PR of that plan
 - **Trigger:** 2026-12-08/09, #331 (an external author's request, SHAREN). The operator
-  answered once for the whole plan; the answer included a choice he picked from a
+  answered once for the whole plan; the answer included a choice they picked from a
   question the loop asked. `authorize.ts` recorded the same words on #618, #619, #621 and
   #626: "tu peux conrriger ce que t'as vu | scope chosen: Whole #331 plan + #616 | Ok pour
   ta proposiiton" (French: you can fix what you saw; OK for your proposal), dated
   2026-12-08, for `lib/mcp/**`, `prisma/schema.prisma`, `prisma/migrations/**`,
   `app/api/mcp-tokens/**` and `messages/**`. #615 (#558, mattordev) has its own: "ok pour
   558 tranche 4." (OK for #558 slice 4) for `lib/prompts/**` and `lib/llm/**`.
-- **Lesson:** an answer whose own scope names a plan covers each PR of that plan; it is
-  recorded on each, verbatim, the picked option included, never paraphrased or widened to
-  paths or PRs outside that scope.
+- **Lesson:** rule 2 of "External issues" (`10-external-contributions.md`) still holds:
+  record only what the operator said, for this PR and these paths. A plan-level answer
+  meets it only when the question it answered named the plan's steps (so each PR) and the
+  paths; then it is recorded on each PR of that plan, verbatim, the option the operator
+  selected quoted as they selected it, never paraphrased or widened to other paths or PRs.
+  Any other answer about a plan is broader than one PR: ask again, per PR.
 - **Status:** graduated -> `ship-pr` step 5 (the external-request paragraph).
 
 ### L76 - A wave of parallel PRs merges one at a time, each after an `update-branch`
