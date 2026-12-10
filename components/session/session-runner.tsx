@@ -807,6 +807,12 @@ export function SessionRunner({
         await db.pendingSets.update(set.localId, original);
         throw new Error(persisted?.lastError ?? 'set update rejected');
       }
+      if (updateState === 'refused') {
+        // The set is saved, but the server refused these values (issue #628):
+        // the row already holds what the server kept, so it is not restored,
+        // and the user is told the edit was not applied.
+        throw new Error(persisted?.lastError ?? 'set update rejected');
+      }
       if (updateState === 'synced') {
         toast.success(t('setUpdated'));
       } else {

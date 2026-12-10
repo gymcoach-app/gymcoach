@@ -118,3 +118,29 @@ export function isSameKeyedSet(
     return existing[key] === incoming[key];
   });
 }
+
+// Whether `existing`, recorded under a client key, is the set the request
+// `data` with that key would have recorded (issue #628). The comparison reads
+// only the stored set and the request, never the current state of the
+// exercise or the workout: either may have been edited between the first send
+// and its replay. The block is already checked that way (blockFitsRequest).
+// The exercise category is too: it is read from the request itself. The
+// route records a set with a duration only on a cardio exercise (a cardio set
+// requires one, a strength set may not carry one), so a request with a
+// duration can only ever have been stored as cardio, and one without as
+// strength. A strength set turned cardio since (or the reverse) is then still
+// recognized. Only that one normalization is tried: the cardio one blanks the
+// strength fields (weight 0, reps 1, no RIR), so trying it on a strength
+// request would match a stored 0 kg x 1 set against any weight and reps.
+export function isReplayOf(
+  existing: KeyedSet,
+  data: StoredSetSource & { block?: number | null },
+  serverNumbered: boolean,
+): boolean {
+  const recordedAsCardio = data.durationSec != null;
+  return isSameKeyedSet(
+    existing,
+    { ...storedSetFields(data, recordedAsCardio), block: data.block ?? null },
+    serverNumbered,
+  );
+}
