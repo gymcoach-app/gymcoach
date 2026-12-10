@@ -55,6 +55,12 @@ export const MCP_WRITE_AUDIT_MAX_AGE_DAYS = 180;
 // calls never evict an OK row while the user has fewer than MAX_ROWS -
 // MAX_FAILURE_ROWS newer OK rows, and each of those is a write the log shows.
 export const MCP_WRITE_AUDIT_MAX_FAILURE_ROWS = 1000;
+// Of those, the newest failure row of each live (unrevoked) token is kept
+// even past the failure cap, at most this many rows per user (issue #640). A
+// user has at most 10 live tokens (app/api/mcp-tokens/route.ts); the cap is
+// the backstop if that limit ever moves. Either way the spared rows can never
+// grow toward MAX_ROWS and push OK rows out.
+export const MCP_WRITE_AUDIT_MAX_SPARED_FAILURE_ROWS = 20;
 // A user's rows are pruned at most this often (per server process), after
 // any call that wrote one of their rows (OK, REFUSED or ERROR), so the prune
 // costs one indexed delete pair per user and minute, not per call.
@@ -399,34 +405,62 @@ async function deleteBeyondNewest(
   return count;
 }
 
+// The ids of the newest REFUSED or ERROR row of each of the user's unrevoked
+// tokens, newest first, at most `limit`. One indexed lookup per live token
+// (the (tokenId, createdAt) index), so it never loads the user's failure rows.
+// A revoked token's rows are not spared: it can make no more calls, and
+// sparing them would let a stream of short-lived tokens grow the spared rows
+// (issue #640).
+async function newestFailurePerLiveToken(userId: string, limit: number): Promise<string[]> {
+  if (limit <= 0) return [];
+  const rows = await db.$queryRaw<Array<{ id: string }>>`
+    SELECT newest.id
+    FROM "McpAccessToken" AS token
+    CROSS JOIN LATERAL (
+      SELECT audit.id, audit."createdAt"
+      FROM "McpWriteAudit" AS audit
+      WHERE audit."tokenId" = token.id
+        AND audit."userId" = ${userId}
+        AND audit.outcome <> 'OK'
+      ORDER BY audit."createdAt" DESC, audit.id DESC
+      LIMIT 1
+    ) AS newest
+    WHERE token."userId" = ${userId} AND token."revokedAt" IS NULL
+    ORDER BY newest."createdAt" DESC, newest.id DESC
+    LIMIT ${limit}`;
+  return rows.map((row) => row.id);
+}
+
 // Deletes a user's rows older than maxAgeDays, the REFUSED and ERROR rows past
 // the newest maxFailureRows of them, then every row past the newest maxRows.
 // The failure cap is per account, so one token's flood of failing calls could
 // push every other token's failures out; the newest REFUSED or ERROR row of
-// each token is therefore spared by that cap (review of #637). It is still
-// subject to the age limit and to the total cap.
+// each unrevoked token (at most maxSparedFailureRows of them) is therefore
+// spared by that cap (review of #637, issue #640). It is still subject to the
+// age limit and to the total cap.
 export async function pruneMcpWriteAudit(
   userId: string,
-  options: { now?: Date; maxRows?: number; maxFailureRows?: number; maxAgeDays?: number } = {},
+  options: {
+    now?: Date;
+    maxRows?: number;
+    maxFailureRows?: number;
+    maxSparedFailureRows?: number;
+    maxAgeDays?: number;
+  } = {},
 ): Promise<{ deleted: number }> {
   const maxRows = options.maxRows ?? MCP_WRITE_AUDIT_MAX_ROWS;
   const maxFailureRows = options.maxFailureRows ?? MCP_WRITE_AUDIT_MAX_FAILURE_ROWS;
+  const maxSpared = options.maxSparedFailureRows ?? MCP_WRITE_AUDIT_MAX_SPARED_FAILURE_ROWS;
   const cutoff = expiryCutoff(options.now ?? new Date(), options.maxAgeDays);
 
   const expired = await db.mcpWriteAudit.deleteMany({
     where: { userId, createdAt: { lt: cutoff } },
   });
   const failureWhere = { userId, outcome: { not: McpWriteOutcome.OK } };
-  const newestPerToken = await db.mcpWriteAudit.findMany({
-    where: failureWhere,
-    distinct: ['tokenId'],
-    orderBy: [{ tokenId: 'asc' }, { createdAt: 'desc' }, { id: 'desc' }],
-    select: { id: true },
-  });
   const failures = await deleteBeyondNewest(
     failureWhere,
     maxFailureRows,
-    newestPerToken.map((row) => row.id),
+    await newestFailurePerLiveToken(userId, maxSpared),
   );
   const overflow = await deleteBeyondNewest({ userId }, maxRows);
   return { deleted: expired.count + failures + overflow };
