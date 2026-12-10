@@ -242,6 +242,11 @@ export const settings = {
         description:
           '更新个人资料属性，例如当前体重。',
       },
+      sessionsWrite: {
+        name: '训练记录',
+        description:
+          '记录过去的训练及其动作和组数。已保存的训练不会被修改或删除。',
+      },
     },
     readyTitle: 'ChatGPT 连接地址已就绪',
     readyDescription:

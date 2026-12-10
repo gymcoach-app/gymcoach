@@ -280,6 +280,11 @@ export const settings = {
         description:
           'Profileigenschaften wie dein aktuelles Körpergewicht aktualisieren.',
       },
+      sessionsWrite: {
+        name: 'Trainingsverlauf',
+        description:
+          'Vergangene Workouts mit ihren Übungen und Sätzen eintragen. Gespeicherte Einheiten werden nie geändert oder gelöscht.',
+      },
     },
     readyTitle: 'ChatGPT-Connector-URL ist fertig',
     readyDescription:

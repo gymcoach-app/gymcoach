@@ -268,6 +268,11 @@ export const settings = {
         description:
           'Update profile properties such as your current bodyweight.',
       },
+      sessionsWrite: {
+        name: 'Workout history',
+        description:
+          'Log past workouts with their exercises and sets. Saved sessions are never edited or deleted.',
+      },
     },
     readyTitle: 'ChatGPT connector URL is ready',
     readyDescription:

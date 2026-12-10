@@ -19,7 +19,12 @@ import { resetRateLimits } from '@/lib/rate-limit';
 // confirming call may send the previewToken back and is refused with a
 // conflict when the previewed state changed.
 
-const GRANTABLE: McpScope[] = ['programs:write', 'equipment:write', 'profile:write'];
+const GRANTABLE: McpScope[] = [
+  'programs:write',
+  'equipment:write',
+  'profile:write',
+  'sessions:write',
+];
 
 const openServers: Array<ReturnType<typeof createGymCoachMcpServer>> = [];
 const openClients: Client[] = [];
@@ -147,6 +152,16 @@ async function seed(email: string) {
     ['add_program_exercise', { workoutId: workout.id, exercise: { ...squat, name: 'Leg Press' } }],
     ['activate_program', { programId }],
     ['remove_program_exercise', { programExerciseId: second!.id }],
+    [
+      'log_session',
+      {
+        importKey: 'preview-sheet-1',
+        startedAt: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString(),
+        durationMin: 45,
+        workoutId: workout.id,
+        exercises: [{ name: 'back squat', sets: [{ weight: 100, reps: 5, rir: 2 }] }],
+      },
+    ],
   ];
   return {
     user,
@@ -174,6 +189,8 @@ async function userState(userId: string) {
     links,
     configs,
     audit,
+    sessions,
+    sets,
   ] = await Promise.all([
     db.user.findUniqueOrThrow({ where: { id: userId } }),
     db.program.findMany({ where: { userId }, orderBy: { id: 'asc' } }),
@@ -191,6 +208,8 @@ async function userState(userId: string) {
     }),
     db.gymExerciseConfig.findMany({ where: { gym: { userId } }, orderBy: { id: 'asc' } }),
     db.mcpWriteAudit.findMany({ where: { userId }, orderBy: { id: 'asc' } }),
+    db.session.findMany({ where: { userId }, orderBy: { id: 'asc' } }),
+    db.set.findMany({ where: { session: { userId } }, orderBy: { id: 'asc' } }),
   ]);
   return JSON.stringify({
     user,
@@ -203,6 +222,8 @@ async function userState(userId: string) {
     links,
     configs,
     audit,
+    sessions,
+    sets,
   });
 }
 
@@ -377,6 +398,7 @@ describe('MCP write preview (dryRun)', () => {
       targetSets: 5,
     });
     expect(await db.program.count({ where: { userId: user.id, name: 'New program' } })).toBe(1);
+    expect(await db.session.count({ where: { userId: user.id } })).toBe(1);
     const audit = await db.mcpWriteAudit.findMany({ where: { userId: user.id } });
     // One OK row per confirmed call; the dry runs left none.
     expect(audit).toHaveLength(calls.length);

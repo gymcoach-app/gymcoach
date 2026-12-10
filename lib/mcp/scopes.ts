@@ -8,9 +8,10 @@ import { z } from 'zod';
 // - programs:write   program authoring tools
 // - equipment:write  gym inventory tools and the historical equipment backfill
 // - profile:write    update_user_properties (bodyweight)
-// - sessions:write   reserved for session and set writes; no tool uses it yet,
-//                    so it cannot be granted (see GYMCOACH_MCP_GRANTABLE_SCOPES
-//                    in lib/mcp/server.ts)
+// - sessions:write   log_session, the append-only session and set write. It
+//                    was reserved, and not grantable, until that tool shipped
+//                    (a scope is grantable once a tool uses it, see
+//                    GYMCOACH_MCP_GRANTABLE_SCOPES in lib/mcp/server.ts)
 //
 // Adding a scope here never widens an existing token: a token only holds what
 // was granted when it was created, or what the 20261208120000 migration

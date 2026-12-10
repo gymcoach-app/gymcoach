@@ -40,6 +40,17 @@ export const MCP_SESSION_NOTES_MAX_CHARS = 2000;
 export const MCP_SET_NOTES_MAX_CHARS = 500;
 export const MCP_NAME_MAX_CHARS = 120;
 
+// Session writes (issue #331). log_session writes exactly one session per
+// call (no batch: one confirmation covers one workout), with at most this
+// many exercises and sets. A long session logged in the app holds a few dozen
+// sets; 150 leaves room for a full paper sheet without letting one call write
+// an unbounded history. An exercise holds at most 50 sets, the bound of a set
+// number everywhere else in the app (setInputSchema).
+export const MCP_LOG_SESSION_MAX_EXERCISES = 30;
+export const MCP_LOG_SESSION_MAX_SETS = 150;
+export const MCP_LOG_SESSION_MAX_SETS_PER_EXERCISE = 50;
+export const MCP_IMPORT_KEY_MAX_CHARS = 100;
+
 export type McpBodyResult =
   | { ok: true; body: Uint8Array<ArrayBuffer> }
   | { ok: false; status: 400 | 413 };
