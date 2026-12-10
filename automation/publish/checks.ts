@@ -32,3 +32,12 @@ export const MAINTAINERS: readonly Maintainer[] = [
   { login: 'JulienAu', id: 16043912 },
   { login: 'Julien-Au', id: 288004433 },
 ];
+
+// The loop's git identity (the author email of its commits). GitHub links this
+// noreply address to an unrelated account that happens to own the `GymCoach`
+// login, so a commit is matched on the email itself, never on that account.
+// Used only to keep the loop's own commits from lowering a maintainer PR's
+// trust tier (commit-authors.ts, #521); an author email is not proof of
+// identity, so this list can only make the gate stricter than the PR author's
+// tier alone, never looser.
+export const LOOP_COMMIT_EMAILS: readonly string[] = ['gymcoach@users.noreply.github.com'];

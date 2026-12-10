@@ -32,6 +32,48 @@ export interface LensRoutingInput {
   // (docs/loops/10-external-contributions.md) then asks for both security
   // lenses on a group A diff, so they are required, not advisory.
   externalRequest?: boolean;
+  // The commits of the approved range whose author is not a maintainer (#521,
+  // automation/publish/commit-authors.ts). The least trusted of these and
+  // `tier` decides, so a maintainer PR that carries an external contributor's
+  // commits (an integration or fixup branch) is routed as an external PR.
+  externalCommits?: readonly ExternalCommit[];
+}
+
+// A commit of the approved range whose author is not a maintainer.
+export interface ExternalCommit {
+  sha: string;
+  // The GitHub login the commit is attributed to, or its author email when
+  // GitHub links no account.
+  author: string;
+  tier: TrustTier;
+}
+
+const TIER_RANK: Record<TrustTier, number> = { maintainer: 2, vetted: 1, unvetted: 0 };
+
+// The least trusted of the given tiers: the one the rules apply.
+export function leastTrusted(first: TrustTier, ...rest: readonly TrustTier[]): TrustTier {
+  return rest.reduce((a, b) => (TIER_RANK[b] < TIER_RANK[a] ? b : a), first);
+}
+
+// The tier the rules apply to a PR: its author's, lowered by the author of any
+// commit it carries.
+export function effectiveTier(tier: TrustTier, externalCommits: readonly ExternalCommit[] = []) {
+  return leastTrusted(tier, ...externalCommits.map((c) => c.tier));
+}
+
+// Why a PR is routed as external: its author, its commits, or both. The
+// commits are named only when they lower the tier below the author's.
+function externalWhy(tier: TrustTier, externalCommits: readonly ExternalCommit[]): string {
+  const parts: string[] = [];
+  if (tier !== 'maintainer') parts.push(`the author is not a maintainer (tier ${tier})`);
+  if (effectiveTier(tier, externalCommits) !== tier) {
+    parts.push(`it carries commits by non-maintainers (${summariseCommits(externalCommits)})`);
+  }
+  return parts.join('; ');
+}
+
+function summariseCommits(commits: readonly ExternalCommit[]): string {
+  return summarise(commits.map((c) => `${c.sha.slice(0, 12)} by ${c.author}, tier ${c.tier}`));
 }
 
 // Hard-block group A (docs/loops/10-external-contributions.md, "Group A -
@@ -147,8 +189,11 @@ export function requiredLenses({
   files,
   tier,
   externalRequest = false,
+  externalCommits = [],
 }: LensRoutingInput): LensRequirement[] {
-  const external = tier !== 'maintainer';
+  const external = effectiveTier(tier, externalCommits) !== 'maintainer';
+  // Only commits make it external: say so wherever the author alone is named.
+  const byCommits = external && tier === 'maintainer';
   const out: LensRequirement[] = [
     {
       rule: 'base',
@@ -164,7 +209,7 @@ export function requiredLenses({
     // issues"); the loop's other work on these paths is governed by the
     // charter, so for a maintainer both lenses are otherwise advisory.
     const required = external || externalRequest;
-    const reason = `touches group A paths (${summarise(groupA)})${external ? '' : externalRequest ? '; implements an external request (rule 2 of "External issues")' : '; advisory for a maintainer'}`;
+    const reason = `touches group A paths (${summarise(groupA)})${byCommits ? `; ${externalWhy(tier, externalCommits)}` : external ? '' : externalRequest ? '; implements an external request (rule 2 of "External issues")' : '; advisory for a maintainer'}`;
     out.push(
       { rule: 'group-a-security', anyOf: ['security'], reason, advisory: !required },
       { rule: 'group-a-threat-model', anyOf: ['threat-model'], reason, advisory: !required },
@@ -174,7 +219,7 @@ export function requiredLenses({
     out.push({
       rule: 'external-security',
       anyOf: ['security'],
-      reason: `the author is not a maintainer (tier ${tier})`,
+      reason: externalWhy(tier, externalCommits),
       advisory: false,
     });
   }
@@ -191,11 +236,33 @@ export function requiredLenses({
     out.push({
       rule: 'translation-quality',
       anyOf: ['translation-quality'],
-      reason: `changes translated catalogs (${locales.sort().join(', ')})${external ? '' : '; advisory for a maintainer'}`,
+      reason: `changes translated catalogs (${locales.sort().join(', ')})${byCommits ? `; ${externalWhy(tier, externalCommits)}` : external ? '' : '; advisory for a maintainer'}`,
       advisory: !external,
     });
   }
   return out;
+}
+
+// Group B is human-merge only for external work, whatever the reviews say
+// ("Group B" in docs/loops/10-external-contributions.md; vetted status does not
+// soften it). The gate refuses such a PR outright (#521): no lens can cover it.
+// External means the author or any commit of the approved range is not a
+// maintainer. Null when the rule does not apply.
+export function externalGroupB({
+  files,
+  tier,
+  externalCommits = [],
+}: Pick<LensRoutingInput, 'files' | 'tier' | 'externalCommits'>): {
+  paths: string[];
+  reason: string;
+} | null {
+  if (effectiveTier(tier, externalCommits) === 'maintainer') return null;
+  const groupB = files.filter(isGroupB);
+  if (groupB.length === 0) return null;
+  return {
+    paths: groupB,
+    reason: `touches group B paths (${summarise(groupB)}) and ${externalWhy(tier, externalCommits)}: group B is human-merge only for external work (docs/loops/10-external-contributions.md), a human merges it`,
+  };
 }
 
 export interface LensCoverage {
@@ -231,7 +298,7 @@ export function trustTier(
   return vetted.includes(author.login) ? 'vetted' : 'unvetted';
 }
 
-function summarise(paths: string[]): string {
+function summarise(paths: readonly string[]): string {
   const shown = paths.slice(0, 3).join(', ');
   return paths.length > 3 ? `${shown} and ${paths.length - 3} more` : shown;
 }
@@ -254,9 +321,17 @@ async function cli() {
   }
   // Loaded here, not at the top: merge.ts imports the gate, which imports
   // this module.
-  const { MAINTAINERS } = await import('@/automation/publish/checks');
-  const { fetchPull, fetchChangedFiles, fetchRequestItem, readVettedLogins } =
-    await import('@/automation/publish/merge');
+  const { MAINTAINERS, LOOP_COMMIT_EMAILS } = await import('@/automation/publish/checks');
+  const {
+    fetchPull,
+    fetchChangedFiles,
+    fetchRequestItem,
+    readVettedLogins,
+    fetchBaseTip,
+    fetchComparePage,
+    commitAuthorLines,
+  } = await import('@/automation/publish/merge');
+  const { commitAuthorEvidence } = await import('@/automation/publish/commit-authors');
   const { collectExternalRequests } = await import('@/automation/publish/external-request-collect');
   const { describeRequest } = await import('@/automation/publish/external-request');
   const { implementsExternalRequest } = await import('@/automation/publish/gate');
@@ -267,10 +342,25 @@ async function cli() {
     console.error(`Could not read every changed file of PR #${pr}; the gate would refuse.`);
     process.exit(1);
   }
-  const tier = trustTier(live.author, MAINTAINERS, readVettedLogins());
+  const vetted = readVettedLogins();
+  const tier = trustTier(live.author, MAINTAINERS, vetted);
   console.log(
     `PR #${pr} by ${live.author?.login ?? 'unknown'} (tier ${tier}), ${files.length} file(s)`,
   );
+  // The live head's commits, as the gate will read the approved head's (#521).
+  const commits = commitAuthorEvidence(
+    fetchComparePage,
+    fetchBaseTip(),
+    live.pull.headSha,
+    MAINTAINERS,
+    vetted,
+    LOOP_COMMIT_EMAILS,
+  );
+  for (const line of commitAuthorLines(commits)) console.log(line);
+  if (commits.error !== null) console.log('The gate would refuse: the commit authors are unknown.');
+  const externalCommits = commits.external ?? [];
+  const groupB = externalGroupB({ files, tier, externalCommits });
+  if (groupB) console.log(`The gate will refuse: ${groupB.reason}.`);
   // Our own PR implementing an external request needs both security lenses
   // on group A paths (rule 2 of "External issues"), as the gate will require.
   const requests =
@@ -280,7 +370,7 @@ async function cli() {
   if (requests?.error) console.log(`Could not follow the linked issues: ${requests.error}`);
   for (const r of requests?.external ?? []) console.log(`External request: ${describeRequest(r)}`);
   const externalRequest = requests !== null && implementsExternalRequest(requests);
-  for (const r of requiredLenses({ files, tier, externalRequest })) {
+  for (const r of requiredLenses({ files, tier, externalRequest, externalCommits })) {
     const kind = r.advisory ? 'advisory' : 'required';
     console.log(`- ${kind} ${r.rule}: one of [${r.anyOf.join(', ')}] - ${r.reason}`);
   }
