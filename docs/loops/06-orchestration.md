@@ -157,6 +157,11 @@ reverted forward, re-shipped as PR #279).
   PR's pass 2) goes out in batches of at most three: dispatch three, then the fourth after
   a completion notification; or the operator raises `GYMCOACH_MAX_SUBAGENTS` for that
   session. `GYMCOACH_SESSION_TOKEN_BUDGET` bounds a run's subagent token spend.
+  **A usage limit fails a wave at once** (lesson L80, 2026-12-10): agents that fail
+  without a `SubagentStop` keep their dispatch slots until their transcripts have been
+  silent for `GYMCOACH_SUBAGENT_IDLE_MINUTES` (60). Count them as held, re-dispatch the
+  stopped tracks on the fallback model as slots free up, and check each failed track's
+  branch and gate before reusing it.
   **A tick that generates load never runs beside a tick that gates** (lesson L69): busy
   loops, stress runs or repeated test runs that reproduce a timeout are a heavy job the
   slot count does not see. Schedule them when no gate runs, start no gate until they
@@ -204,7 +209,11 @@ lesson L71), and read a gate's verdict from the ledger `verify` line whose `tree
 equals `git rev-parse <head>^{tree}`, never from a log file another agent may have
 written. Not its `headSha`: the gate runs before the commit, so that is the parent, which
 parallel tracks branched from the same `origin/main` share (`automation/publish/local-gate.ts`:
-the tree is the evidence). Queue the full
+the tree is the evidence). Only a line with `treeChanged: false` carries a `treeSha`. A
+worktree that links the main checkout's `node_modules` records the commit's tree plus that
+symlink, a different SHA from `git rev-parse <head>^{tree}`; the merge gate accepts that
+one extra root entry (`local-gate.ts`, unless the diff touches `package.json` or the
+lockfile), so match such a line by the gate's own check, not by string equality. Queue the full
 gates and run them one at a time, pinned (`implement-issue`, step 5). At most three tracks
 gate in one wave (lesson L74): four gating at once on 12 cores produced timeouts in
 component tests none of them touched. A track agent returns only after its gate has exited,
@@ -212,5 +221,8 @@ and reports the ledger line; a gate left interrupted (no exit code) is no verdic
 orchestrator runs the full gate itself on that head before the merge (lesson L77). Merge a
 wave one PR at a time: after each merge, the next PR is base-stale, so update its branch
 (`update-branch`, no hand edit); that pure base update carries its review records and its
-local gate line, and only CI runs again (lesson L76). A waiter that polls `pgrep -f <pattern>` matches its own
+local gate line, and only CI runs again (lesson L76). That carry-over is about the diff,
+not its meaning: when a PR merged in between calls a function the next PR changes (or the
+reverse), a correctness reviewer reads that interaction on the updated head before the
+merge (lesson L79, #633 and #631). A waiter that polls `pgrep -f <pattern>` matches its own
 command line; bracket one character of the pattern (`verif[y]`) or wait on a PID.

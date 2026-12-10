@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- MCP session logging: a connection with the new **Workout history** permission
+  (`sessions:write`) can save a past workout, for example one read from a photo
+  of a paper sheet, with its exercises and sets in one `log_session` call. It is
+  append-only (no MCP tool edits or deletes a saved session or set), idempotent
+  on an `importKey` chosen per workout so a retried import never duplicates,
+  checked by the same rules as logging a past workout in the app, limited to
+  one session of at most 150 sets per call, previewable with `dryRun: true` and
+  audited. Existing connections do not gain it (#331).
 - The AI writes cardio in cardio terms. A generated program and a session from
   "Plan today for me" give a cardio exercise a duration and, when they fit, a
   distance, a speed, an incline, a resistance level and an RPE, instead of
@@ -414,6 +422,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An offline set replayed after its exercise changed category is recognized as
+  the set already saved instead of being refused as a conflict, and a queued set
+  whose session was finished before it synced no longer stays marked as failed
+  when the server already holds it (#628).
+- A backup now carries the "Plan today for me" generated sessions program
+  marker and the draft id of each generated workout (backup format 18), so after
+  a restore Plan today keeps saving into that program and its old generated
+  workouts are still pruned instead of becoming permanent. Older backups restore
+  as before (#611).
 - Cardio written by the AI is held to tighter rules. "Plan today for me", which
   saves without a review, now removes and lists a cardio effort outside RPE 3 to
   6, a speed above 30 km/h, an incline outside -5% to 15%, and cardio minutes
@@ -691,6 +708,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- "Plan today for me" tells the AI what your gym says of each exercise:
+  confirmed (the gym has what it needs), bodyweight, or unknown (a machine or
+  cable exercise a gym saved from the settings cannot rule out), and the AI and
+  the demo draft build the session from the confirmed and bodyweight ones first.
+  An exercise name the AI writes another way than your catalog ("Push-ups" for
+  "Push-up", "Bench presses" for "Bench press") now reuses your exercise in Plan
+  today and in the program generator instead of creating a second one. The Plan
+  today prompt asks for the cardio ranges GymCoach keeps (RPE 3 to 6, up to
+  30 km/h, an incline from -5% to 15%) and says a cardio duration is per set. A
+  "Generated sessions" program made by the first version of Plan today is
+  adopted as the generated program on your next Start when it still looks
+  exactly as Plan today left it, and Start saves at most 20 new sessions a day.
+  A coach note on a cardio exercise no longer carries a "Target: N kg" load
+  (#611, #624).
 - "Plan today for me" shows the drafted session before anything is saved: its
   exercises, and the values the AI got out of range and GymCoach moved, as the
   program generator lists them. Start saves and starts it in one step, and a
@@ -771,6 +802,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- MCP `log_session` hardening: each connection may log at most 10 sessions a
+  minute and 50 a day on top of the shared write limit; it matches an exercise
+  only by its exact name (case and outer spaces ignored), refusing a
+  near-duplicate spelling ("Push-ups" for "Push-up") that Plan today and the
+  program generator now accept, instead of guessing it; and its preview now also covers the active
+  gym, the workout's exercise list, the equipment and the bodyweight it reads,
+  so a change to one of them before the confirmation is a conflict. The coach
+  and the chat read session and set notes, which an agent may have written, as
+  context and never as instructions. The **Workout history** permission says
+  that logged sets count toward records, goals and coach advice, History marks
+  a session logged by an AI agent, and a backup now keeps the `importKey` of
+  such a session, so a retried import after a restore finds it (#632).
 - A sign-in or sign-up form submitted before the page had finished loading
   (slow phone, slow network) was sent as a page request with the email and the
   password readable (URL-encoded) in the URL: `/login?email=...&password=...`.

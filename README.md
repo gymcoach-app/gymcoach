@@ -281,7 +281,10 @@ on your own key - all self-hosted.
   it. You see the draft before anything is saved: Start saves and starts it in
   one step (a retried Start never saves a second workout), Regenerate asks for
   another. An exercise the gym cannot offer is refused by the server, not only
-  asked of the model, and nothing is saved then.
+  asked of the model, and nothing is saved then. The coach is told which
+  exercises the gym is sure to have and builds the session from those and
+  bodyweight work first, and an exercise it spells another way than your
+  catalog ("Push-ups" for "Push-up") reuses yours instead of adding a twin.
 - **Explainable by design** - a "What your coach sees" card shows the exact
   structured context the AI receives.
 - **Your provider** - Anthropic SDK, any OpenRouter model, or any
@@ -344,13 +347,19 @@ on your own key - all self-hosted.
   connection gets its own write scopes: programs (create or edit them,
   reordering a workout's exercises included), gym equipment (free weights,
   equipment and its photos, and the equipment on past sets with an audited
-  undo) and profile (your current bodyweight). Every write asks for
-  confirmation and is rate limited per connection token. The program and gym
-  write tools can first run as a dry run (`dryRun: true`) that shows the exact
-  change without saving it, and a write confirmed with its preview token is
-  refused if the data changed since. Write calls, failed and refused ones
-  included (repeated refusals are throttled), go to an audit log you can read per
-  connection in Settings; it keeps the last 5000 rows or 180 days.
+  undo), profile (your current bodyweight) and workout history: an agent can
+  log a past workout, for example one read from a photo of a paper sheet, as
+  one new session with its sets (`log_session`, append-only, safe to retry,
+  checked by the same rules as logging a past workout in the app, at most 10
+  sessions a minute and 50 a day per connection). History marks a session an
+  agent logged. Every write asks for
+  confirmation and is rate limited per connection token. The program, gym
+  and session write tools can first run as a dry run (`dryRun: true`) that
+  shows the exact change without saving it, and a write confirmed with its
+  preview token is refused if the data changed since. Write calls, failed and
+  refused ones included (repeated refusals are throttled), go to an audit log
+  you can read per connection in Settings; it keeps your last 5000 rows or
+  180 days, across all your connections.
   A capability index tool tells a client which tools exist and which scopes it
   holds. Details in
   [docs/chatgpt-mcp.md](docs/chatgpt-mcp.md).
@@ -359,6 +368,8 @@ on your own key - all self-hosted.
   GymCoach's own history CSV (a spreadsheet with the same columns works too;
   dry-run preview, duplicate-safe, cardio included), from an Apple Health
   export or a Strava archive, and export everything back to CSV or TCX anytime.
+  A JSON backup in Settings exports your whole account and restores it,
+  Plan today's generated program included.
 
 ## Stack
 
@@ -648,8 +659,9 @@ than CI reaching in to a small VPS.
       generated programs kept when a value is slightly out of range
 - [x] Plan today's session from muscle recovery and the gym you are in, with
       a preview before it starts
-- [x] MCP session reads, per-domain write scopes, a write audit log and a
-      dry-run preview before writing (steps 2 to 5 of #331)
+- [x] MCP session reads, per-domain write scopes, a write audit log, a
+      dry-run preview before writing and append-only session logging (the
+      #331 plan, steps 2 to 6)
 
 ## Contributing
 

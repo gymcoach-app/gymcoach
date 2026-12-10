@@ -1211,6 +1211,11 @@ Format per entry: trigger/evidence, the lesson (actionable), and **Status** = `g
   values in a skill are shapes, not values to copy.
 - **Status:** graduated -> `ship-pr` step 4 (the sentence after the example record). The
   14 records stay as posted: a posted record is never edited.
+- **Recurrence (2026-12-10):** the correctness record on #633 (head `bf688ce`) says
+  `createdAt` `2026-12-10T12:00:00.000Z`; GitHub posted its comment at 10:44:47 UTC. The
+  prose rule did not hold for that reviewer; a check in `automation/review/record.ts` that
+  refuses a `createdAt` later than the clock is the code form still owed (not in this
+  docs-only PR).
 
 ### L69 - A tick that generates load never runs beside a tick that gates
 - **Trigger:** 2026-12-08, #613 (#593 part 4) and #612 (#558 slice 3). To reproduce the
@@ -1259,7 +1264,12 @@ Format per entry: trigger/evidence, the lesson (actionable), and **Status** = `g
   verdict is read from the ledger `verify` line whose `treeSha` equals
   `git rev-parse <head>^{tree}` (its `exit` and steps), never from a log file in a shared
   place. Not by `headSha`: the gate runs before the commit, so that field holds the parent,
-  shared by every track branched from the same `origin/main`.
+  shared by every track branched from the same `origin/main`. Only a line with
+  `treeChanged: false` carries a `treeSha`, and in a worktree that links the main
+  checkout's `node_modules` the recorded tree is the commit's tree plus that symlink, so it
+  differs from `git rev-parse <head>^{tree}`; `automation/publish/local-gate.ts` accepts
+  exactly that one extra root entry (not when the diff touches `package.json` or the
+  lockfile).
 - **Status:** graduated -> `06-orchestration.md` (the paragraph on parallel tracks, which
   replaced L65's file prefix with a directory).
 
@@ -1271,8 +1281,10 @@ Format per entry: trigger/evidence, the lesson (actionable), and **Status** = `g
   so the test DB kept the old column shape and the gate gave no sign of it; the migration
   had to be reset on the shared test DB by hand (orchestrator's observation).
 - **Lesson:** after editing a migration that `main` does not have yet, reset the shared test
-  DB before the next `--full` (with no other gate running: `docker compose -f
-  docker-compose.test.yml down`; the data is tmpfs and the next run migrates a fresh one).
+  DB before the next `--full`, under the lock the gates hold so it cannot wipe a running
+  one: `flock "${TMPDIR:-/tmp}/gymcoach-test-infra.lock" docker compose -f
+  docker-compose.test.yml down` (the data is tmpfs; the next run starts and migrates a
+  fresh one).
 - **Status:** graduated -> `implement-issue` step 5.
 
 ### L73 - A review claim over 500 characters is rejected: cap claims at 450
@@ -1302,7 +1314,8 @@ Format per entry: trigger/evidence, the lesson (actionable), and **Status** = `g
 ### L75 - An operator answer scoped to a plan is recorded verbatim on every PR of that plan
 - **Trigger:** 2026-12-08/09, #331 (an external author's request, SHAREN). The operator
   answered once for the whole plan; the answer included a choice they picked from a
-  question the loop asked. `authorize.ts` recorded the same words on #618, #619, #621 and
+  question the loop asked, and that question named the plan's steps and the paths they
+  touch. `authorize.ts` recorded the same words on #618, #619, #621 and
   #626: "tu peux conrriger ce que t'as vu | scope chosen: Whole #331 plan + #616 | Ok pour
   ta proposiiton" (French: you can fix what you saw; OK for your proposal), dated
   2026-12-08, for `lib/mcp/**`, `prisma/schema.prisma`, `prisma/migrations/**`,
@@ -1338,3 +1351,79 @@ Format per entry: trigger/evidence, the lesson (actionable), and **Status** = `g
   line. A gate left without an exit code is no verdict; the orchestrator runs the full gate
   on that head before merging.
 - **Status:** graduated -> `06-orchestration.md` (parallel tracks paragraph).
+
+### L78 - A branch resumed after its PR was squash-merged re-adds that PR's changelog fragment
+- **Trigger:** 2026-12-10, #633 (follow-ups to #627 for #611). The branch carried #627's own
+  commits (`806f9fb` to `d073f1e`), which `main` holds only as one squash commit. Its merge
+  of `origin/main` (`f6a9b85`) conflicted in four files (`app/api/coach/today/start/route.ts`,
+  `lib/program-generation.ts`, `lib/today-workout.ts`,
+  `tests/integration/coach-today-route.test.ts`), and the fragment
+  `changelog.d/611-plan-today-preview.md`, which the #630 write-up had folded and deleted on
+  `main`, came back: relative to the merge base, `main` never had it and the branch added
+  it, so git keeps it. The merge deleted it by hand, so #633's diff against `main` holds
+  only its own fragment (`611-plan-today-availability.md`).
+- **Lesson:** a follow-up after a squash merge starts from a fresh branch off `origin/main`.
+  When it continues the old branch instead, merge `origin/main` first, delete every
+  fragment the merge brings back that `main` no longer has, and check that
+  `gh pr diff <n> --name-only` lists only the follow-up's files before review: a re-added
+  fragment would be folded into `CHANGELOG.md` a second time.
+- **Status:** graduated -> `implement-issue` step 3 (the changelog fragment paragraph).
+
+### L79 - A clean merge of `main` can still change what the PR does: review the callers it brings in
+- **Trigger:** 2026-12-10, #633 and #631. #631 (`log_session`) merged at 10:40 UTC and
+  matched exercise names with `catalogNameLookup`, promising exact names. #633 widened that
+  function with a near-duplicate tier ("Push-ups" for "Push-up") and claimed "the MCP tools
+  and their dry-run preview keep the exact-name rule", which was true before #631 existed.
+  The `update-branch` merge `bf688ce` (10:40:58) had no conflict, yet it made MCP
+  `log_session` accept near-duplicates silently. The fresh correctness review on
+  `bf688ce` caught it (minor: the claim, the code comment and the refusal text "use an
+  exact name" all disagreed with the behaviour, and no test covered it). #633 merged at
+  10:45 with that minor open; #635 restored the exact rule (`nearDuplicates: false` in
+  `matchEntries`, tests at three levels) at 12:16 UTC.
+- **Lesson:** a carried record proves the PR's diff did not change, not that it still fits
+  `main`. When a sibling merged since the review calls a function the PR changes (or the
+  PR calls one the sibling changed), the merge is a semantic update: list the PR's changed
+  exported functions, grep the new base's diff for their callers, and have a correctness
+  reviewer read that interaction on the new head before the merge. A minor finding that
+  changes a security contract (here an MCP write accepting input it promised to refuse)
+  is fixed before the merge or in the next PR of the wave, and the changelog says which.
+- **Status:** graduated -> `ship-pr` step 4 (after the pure base update rule) and
+  `06-orchestration.md` (parallel tracks paragraph, next to L76).
+
+### L80 - A usage limit fails a wave at once, and the failed agents keep their dispatch slots
+- **Trigger:** 2026-12-10, orchestrator's observation. The development model (Fable) hit
+  its usage limit in the middle of the wave; its running agents failed, and, failing
+  without a `SubagentStop`, they kept their places under `GYMCOACH_MAX_SUBAGENTS` until
+  their transcripts had been silent for `GYMCOACH_SUBAGENT_IDLE_MINUTES` (60), so the
+  session could dispatch fewer agents for up to an hour. The ledger records an `agent`
+  line only for a finished subagent: the 21 agents with lines that day all ran Opus 5.5,
+  none Fable.
+- **Lesson:** when a usage limit stops agents, count each failed one as a held slot for up
+  to an hour, re-dispatch the stopped tracks on the fallback model (Opus 5.5) only as
+  slots free up, and treat a dispatch refusal as "wait" (never a retry loop). A session
+  that must run at full width again sooner is restarted with a lower
+  `GYMCOACH_SUBAGENT_IDLE_MINUTES`. The failed agents' branches are checked before reuse:
+  a track may have stopped mid-edit or mid-gate (an interrupted gate is no verdict, L77).
+- **Status:** graduated -> `06-orchestration.md` ("Concurrency is capped" item). The
+  60-minute hold itself stays an accepted risk, documented in `automation/README.md`
+  ("Local limits"): a shorter window would free the slot of a live agent waiting on a
+  heavy-work slot.
+
+### L81 - Two review catches: a match under either reading is as loose as the looser one, and a throttle reserves before it awaits
+- **Trigger:** 2026-12-10. On #634 (offline set replays) `isReplayOf` accepted a request if
+  it matched the stored set read as strength or as cardio; the correctness review
+  (`needs-changes` on `ecd911b`) probed a stored 0 kg x 1 strength set, which equals the
+  cardio reading of any strength request without cardio fields: a replay of 20 kg x 8
+  answered 200, the edit was never applied and the row was marked synced. The fix
+  (`9a8f744`) picks one reading from the request (cardio only when `durationSec` is set).
+  On #637 (open) the security review (`needs-changes` on `1504bda`) found that the refusal
+  throttle checked its window, awaited the audit insert and only then opened the window,
+  so parallel refused calls all passed and each wrote a row; the round-1 fix (`13e9deb`)
+  claims the window before the await and releases it only if the insert fails, with a
+  test of 10 parallel calls.
+- **Lesson:** for an equivalence check that tries several normalizations, test degenerate
+  stored values (zero, one, null) against every reading, and choose the reading from the
+  request when a field decides it. For any limit, throttle or reservation, the state that
+  blocks the next caller is written before the first `await`; a test fires the calls in
+  parallel (`Promise.all`), not one after another.
+- **Status:** graduated -> `ship-pr` step 4 (review questions, after L64's sentence).

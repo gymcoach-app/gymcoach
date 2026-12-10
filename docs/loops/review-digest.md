@@ -1321,3 +1321,43 @@ they change.
 **Trust the gate (lower risk):** #618 (two read-only MCP tools, owner-scoped; the
 `add_program_exercise` fix reuses the generator's helpers), #622 (test measurement only),
 the message catalogs (not checked by native speakers), the docs and skill sentences here.
+
+## 2026-12-10 - #631 to #638: MCP session logging, Plan today and offline sets closed out, backup v18
+
+Merged: **#631**, **#633**, **#634**, **#635**, **#638**. In this PR: changelog fold, README
+(MCP session logging, Plan today, JSON backup), lessons L78 to L81 and the skill sentences
+they change, and the #630 review minors.
+
+**Read first:**
+
+1. **#631 and #635 - an outside agent can now write your history.** `gh pr diff 631`:
+   `lib/mcp/session-writes.ts` (one session per call, ownership of every id, no exercise
+   ever created, the `importKey` idempotency and its race on the unique index),
+   `lib/past-session.ts` (now shared with `POST /api/sessions/past`), the `sessions:write`
+   gate in `lib/mcp/scopes.ts` (legacy write tokens never get it) and the migration
+   `20261210120000_add_session_import_key`. Then `gh pr diff 635`: the per-token
+   `log_session` budget in `lib/mcp/limits.ts`, the exact-name rule restored in
+   `matchEntries`, and the one-sentence guards in `lib/prompts/coach-system-prompt.ts` and
+   `chat-system-prompt.ts` that make agent-written notes data, not instructions.
+2. **#633 merged into #631 - the semantic conflict.** `gh pr diff 633`, then
+   `lib/schemas/program-generation-normalize.ts` (`looseExerciseKey`, the third tier of
+   `catalogNameLookup`) next to `matchEntries` in `lib/mcp/session-writes.ts`: between
+   10:45 and 12:16 UTC `main` let `log_session` log "Push-ups" onto "Push-up". The option
+   `nearDuplicates: false` is the only thing that keeps MCP exact (lesson L79).
+3. **#634 - when a replay is a replay.** `gh pr diff 634`: `isReplayOf` in
+   `lib/set-idempotency.ts` (one reading chosen from the request; the first version
+   accepted any strength edit over a stored 0 kg x 1 set) and the 409-then-400 branch of
+   `lib/sync.ts` that marks a row synced with the server's values (lesson L81).
+4. **#638 and #635 - what a restore rebuilds.** `gh pr diff 638`: the v18 import schema in
+   `app/api/backup/route.ts` (`kind`, `draftId`, the first-marker and first-draft-id rules
+   for hand-edited files) and #635's `importKey` restore in the same file. A wrong restore
+   can make a generated workout prunable or an imported session duplicable.
+5. **#633 - Plan today.** The legacy program adoption heuristic in
+   `lib/program-generation.ts` (`findLegacyGeneratedSessionsProgram`) and the 20-a-day
+   Start cap in `lib/today-workout.ts`: an adopted program's workouts carry no draft id, so
+   pruning never deletes them.
+
+**Trust the gate (lower risk):** the availability ordering in
+`lib/today-workout-context.ts` and the demo draft, the History badge, the eleven message
+catalogs (not checked by native speakers), the version-pin moves in the backup tests, the
+docs and skill sentences here.
