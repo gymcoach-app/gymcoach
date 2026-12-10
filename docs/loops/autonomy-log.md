@@ -4179,3 +4179,87 @@ cardio row now reads "20 min · 5 km/h · 2% incline · RPE 5"; the script has n
 it), the history session page, the settings page, and the session start page with Plan
 today. The recorded session clip still predates free switching, RPE and the free session
 (past its staleness cap).
+
+## 2026-12-08 to 2026-12-09 - The MCP plan of #331 steps 2 to 5, #558 closed, Plan today preview, offline set dedupe: nine PRs
+
+**Context.** Since the last write-up (#614, merged 2026-12-08 10:57 UTC): nine
+loop-authored PRs, all merged by the maintainer account, from #615 (14:34 UTC on
+2026-12-08) to #627 (15:41 UTC on 2026-12-09). **#615** closes #558 (slice 4: the program
+generator, Plan today and the coach write cardio in cardio terms; @mattordev's request is
+done after four slices). **#618** (step 2 of the #331 plan: `list_sessions` and
+`get_session`; also closes #616, `add_program_exercise` dropping cardio targets), **#619**
+(step 3: per-domain write scopes, migration `20261208120000_add_mcp_token_scopes`),
+**#621** (step 4: the MCP write audit log) and **#626** (step 5: `dryRun` and a preview
+token on ten write tools) implement the plan agreed on #331 with @SHAREN on 2026-12-08;
+step 6 (session and set writes behind `sessions:write`) is in progress. **#620** closes
+#617 (cardio plausibility for Plan today, catalog matching). **#622** fixes the CPU cost
+ratio flake #619's runs had met (#593). **#625** is the next slice of #496 (an idempotency
+key on offline set sends). **#627** is a slice of #611 (Plan today shows its draft before
+Start). No revert, no external PR in the window.
+
+**Operator authorizations.** Five PRs carry one, posted with `automation/review/authorize.ts`.
+#615 (#558, mattordev), paths `lib/prompts/**` and `lib/llm/**`: "ok pour 558 tranche 4."
+(OK for #558 slice 4). #618, #619, #621 and #626 (#331, SHAREN), paths `lib/mcp/**`,
+`prisma/schema.prisma`, `prisma/migrations/**`, `app/api/mcp-tokens/**` and `messages/**`,
+the same words on all four: "tu peux conrriger ce que t'as vu | scope chosen: Whole #331
+plan + #616 | Ok pour ta proposiiton" (you can fix what you saw; the option he picked from
+the loop's question; OK for your proposal), dated 2026-12-08 (lesson L75). #620, #625 and
+#627 implement maintainer issues and need none.
+
+**Trust policy at merge.** Rollback tags at the pre-merge `main`, checked on the remote:
+`autonomy-baseline-2026-12-08-615` (`82a094b`), `-2026-12-08-618` (`02fa350`),
+`-2026-12-08-619` (`01bc01e`), `-2026-12-09-621` (`91eb153`), `-2026-12-09-625`
+(`5960390`), `-2026-12-09-626` (`1e53614`) and `-2026-12-09-627` (`b55c6c1`); none for #620
+and #622. Review records: 35, 8 of them `needs-changes`, every one followed by ready
+records on the fixed head. #615: 6 (two stops on `661e494`: one bad cardio value in the
+coach's adjustments dropped them all, and the model's label rather than the catalog decided
+what is cardio). #618: 3, all ready. #619: 4 (one stop on `2e6317e`: `sessions:write` was
+grantable before any tool used it, so tokens would have gained session writes silently).
+#620: 2 (one stop on `1c32cd1`: cardio minutes were counted once per exercise, not per
+set). #621: 4 (two stops on `4ed0ede`, both lenses: missing-scope refusals were audited
+with no throttle and pruned only after a successful write). #622: 2. #625: 4. #626: 6 (one
+stop on `725f29b`: a dry run of an equipment relink misreported the links it changes).
+#627: 4 (one stop on `806f9fb`, two majors: a conflict with #620, and Start would have
+skipped #620's cardio plausibility rule).
+
+**Green gate.** Ledger `verify` lines from the #614 merge to the #627 merge: 30. One is a
+default-tier run on an unpushed write-up head (`73aac44`, red at the unit tier). The other
+29 are `--full`: 20 green, 6 red, 3 interrupted (no exit code). Every merged PR has a green
+`--full` line on the tree of its reviewed head: #615 `0c00c4a`, #618 `dffae11`, #619
+`30e2a8f`, #620 `4d049d3`, #621 `3f45b12`, #622 `8169031`, #625 `ae5bb32`, #626 `64005b9`,
+#627 `30d4025`. The red runs: #621 five (`5fbf2b7` twice, `4ed0ede` three times, then green
+on `4ed0ede`), #627 one (`20e01f5`, integration, then green on the fixup `30d4025`). The
+interrupted runs: #620 `9386bfc` and `4d049d3` (lesson L77) and #622 `748f95e`. #620, #621,
+#625 and #627 merged at a head that adds only merges of `main` after the gated one (lesson
+L76).
+
+**Still open.**
+- #331: step 6, session and set writes behind `sessions:write`, in progress.
+- #496: open after #625; #628 holds the follow-ups of #625's reviews.
+- #611: open after #627 (preview, marked program, demo marker shipped).
+- Follow-ups filed in the window: #623 (MCP write audit, from #621), #624 (the Plan today
+  prompt still states wider cardio ranges than the code caps of #620, a `lib/prompts`
+  change left out of #620), #628 (offline set idempotency, from #625) and #629 (MCP
+  dry-run preview, from #626). #616 and #617 were filed and closed in the window.
+- #593: #622 fixed one of its flakes; the issue stays open.
+
+**One metric.** 9 PRs merged, 0 abandoned, 0 reverted. Token spend: the ledger has 57
+agent lines for 52 agents in the window: 3 Fable 5.2 agents (472 responses, 652,293 output
+tokens; no list price in `automation/usage/prices.ts`) and 49 Opus 5.5 agents at about
+$117.43 at API list prices. 32 lines carry a PR in `prRefs` (#615 6, #618 3, #619 4, #620
+1, #625 5, #626 8, #627 5) and 25 carry none, so the split per PR is partial. The orchestrating session has no session line in the
+window, so its share and cost per accepted change are not computed.
+
+**Lessons.** L71 to L77 (new): a scratch directory per agent and verdicts read from the
+ledger by head SHA; reset the shared test DB after editing an unmerged migration (#619);
+claims capped at 450 characters; at most three gating tracks, and a timeout-only red in
+untouched tests treated as load until an idle run says otherwise; an operator answer scoped
+to a plan recorded verbatim on each of its PRs; a wave merged one PR at a time with an
+`update-branch` between; a track agent returns only after its gate exits. -> `06-orchestration.md`,
+`implement-issue` step 5, `ship-pr` steps 4 and 5.
+
+**Media.** No re-shoot in this PR. The Plan today preview is on `/session/new` and the MCP
+scopes and "Recent calls" are on the settings page; no screenshot or clip captures either.
+Owed, as before plus this batch: the settings page (MCP scopes and recent calls), the session start page
+with the Plan today preview, the program editor with cardio rows, `print-sheet.png`, and the
+recorded session clip (past its staleness cap).
