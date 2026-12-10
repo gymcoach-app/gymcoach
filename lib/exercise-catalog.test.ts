@@ -1,11 +1,23 @@
 import { describe, it, expect } from 'vitest';
 import { MuscleGroup, ExerciseCategory, EquipmentType } from '@/lib/prisma-client';
+import { looseExerciseKey } from '@/lib/schemas/program-generation-normalize';
 import { EXERCISE_CATALOG } from './exercise-catalog';
 
 describe('EXERCISE_CATALOG', () => {
   it('has unique exercise names', () => {
     const names = EXERCISE_CATALOG.map((e) => e.name);
     expect(new Set(names).size).toBe(names.length);
+  });
+
+  // Issue #611: a generated name is matched to the catalog by this key, so
+  // two built-in exercises sharing it would make one unreachable.
+  it('has no two names that are one exercise written two ways', () => {
+    const byKey = new Map<string, string[]>();
+    for (const { name } of EXERCISE_CATALOG) {
+      const key = looseExerciseKey(name);
+      byKey.set(key, [...(byKey.get(key) ?? []), name]);
+    }
+    expect([...byKey.values()].filter((names) => names.length > 1)).toEqual([]);
   });
 
   it('every entry has a name, a positive rest time, and a valid muscle group and category', () => {

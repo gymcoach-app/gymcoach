@@ -88,7 +88,7 @@ export function demoTodayWorkout(userText: string): string {
     : []
   ).flatMap((entry: unknown) => {
     if (!isRecord(entry)) return [];
-    const { name, muscleGroup, category, equipmentType } = entry;
+    const { name, muscleGroup, category, equipmentType, availability } = entry;
     if (typeof name !== 'string' || typeof muscleGroup !== 'string') return [];
     if (typeof category !== 'string' || category === 'CARDIO') return [];
     return [
@@ -97,6 +97,9 @@ export function demoTodayWorkout(userText: string): string {
         muscleGroup,
         category,
         ...(typeof equipmentType === 'string' ? { equipmentType } : {}),
+        // Only the context's "unknown" marks an exercise the gym may not
+        // have (issue #611); without a gym nothing carries it.
+        unsure: availability === 'unknown',
       },
     ];
   });
@@ -114,18 +117,23 @@ export function demoTodayWorkout(userText: string): string {
   const candidates = fresh.length > 0 ? fresh : pool;
 
   // About nine minutes an exercise; one per muscle group first (the list comes
-  // freshest first), then a second pass to fill the time.
+  // freshest first), then a second pass to fill the time. The exercises the
+  // gym confirms (or bodyweight ones) are picked first; one the gym may not
+  // have only fills what they leave (issue #611).
   const count = Math.min(8, Math.max(3, Math.round(minutes / 9)));
   const picked: typeof candidates = [];
   const perGroup = new Map<string, number>();
-  for (const limit of [1, 2]) {
-    for (const exercise of candidates) {
-      if (picked.length >= count) break;
-      if (picked.includes(exercise)) continue;
-      const used = perGroup.get(exercise.muscleGroup) ?? 0;
-      if (used >= limit) continue;
-      perGroup.set(exercise.muscleGroup, used + 1);
-      picked.push(exercise);
+  const tiers = [candidates.filter((e) => !e.unsure), candidates.filter((e) => e.unsure)];
+  for (const tier of tiers) {
+    for (const limit of [1, 2]) {
+      for (const exercise of tier) {
+        if (picked.length >= count) break;
+        if (picked.includes(exercise)) continue;
+        const used = perGroup.get(exercise.muscleGroup) ?? 0;
+        if (used >= limit) continue;
+        perGroup.set(exercise.muscleGroup, used + 1);
+        picked.push(exercise);
+      }
     }
   }
   const compoundsFirst = [
@@ -136,7 +144,14 @@ export function demoTodayWorkout(userText: string): string {
   return JSON.stringify(
     {
       name: `${focus ? FOCUS_LABEL[focus] : 'Fresh muscles'} - ${minutes} min`,
-      exercises: compoundsFirst.map(prescribe),
+      exercises: compoundsFirst.map((e) =>
+        prescribe({
+          name: e.name,
+          muscleGroup: e.muscleGroup,
+          category: e.category,
+          ...(e.equipmentType !== undefined ? { equipmentType: e.equipmentType } : {}),
+        }),
+      ),
     },
     null,
     2,

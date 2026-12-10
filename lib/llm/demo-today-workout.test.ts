@@ -13,6 +13,7 @@ import {
   TODAY_FOCUS_MUSCLES,
   parseTodayWorkout,
   restrictToAllowedExercises,
+  todayCardioLimits,
   todayWorkoutSchema,
 } from '@/lib/schemas/today-workout';
 import {
@@ -153,6 +154,36 @@ describe('demoTodayWorkout', () => {
     );
   });
 
+  // Issue #611: with a gym saved from the settings (no items), every machine
+  // and cable exercise is "unknown": the draft takes the sure ones first.
+  it('prefers the exercises the gym confirms, then fills with unknown ones', () => {
+    const atGym = CATALOG.flatMap((e) => {
+      if (e.equipmentType === 'BARBELL') return [];
+      const availability =
+        e.equipmentType === 'DUMBBELL'
+          ? ('confirmed' as const)
+          : e.equipmentType === 'BODYWEIGHT'
+            ? ('bodyweight' as const)
+            : ('unknown' as const);
+      return [{ ...e, availability }];
+    });
+    const gym = { name: 'Hotel gym', hasDumbbells: true, hasBarbell: false, equipment: [] };
+    const unknown = new Set(atGym.filter((e) => e.availability === 'unknown').map((e) => e.name));
+    expect(unknown.size).toBeGreaterThan(0);
+
+    const workout = draft(message({ minutes: 45, exercises: atGym, gym }));
+    expect(workout.exercises.filter((e) => unknown.has(e.name))).toEqual([]);
+
+    // When the sure ones cannot fill the session, unknown ones complete it.
+    const fewSure = [
+      ...atGym.filter((e) => e.availability === 'confirmed').slice(0, 1),
+      ...atGym.filter((e) => e.availability === 'unknown'),
+    ];
+    const filled = draft(message({ minutes: 45, exercises: fewSure, gym }));
+    expect(filled.exercises).toHaveLength(5);
+    expect(filled.exercises.filter((e) => !unknown.has(e.name))).toHaveLength(1);
+  });
+
   it('leaves out a muscle group that was just trained hard', () => {
     const recovery = computeMuscleRecovery(
       Array.from({ length: 10 }, () => ({ muscleGroup: 'CHEST' as const, completedAt: hoursAgo(6) })),
@@ -225,5 +256,35 @@ describe('today prompt (issue #539)', () => {
   it('holds no em dash or en dash', () => {
     const dashes = new RegExp(`[${String.fromCharCode(0x2013, 0x2014)}]`);
     expect(TODAY_WORKOUT_SYSTEM_PROMPT).not.toMatch(dashes);
+  });
+
+  // Issue #624: the prompt asks for what the repair step keeps.
+  it('quotes the cardio caps the code enforces and says a duration is per set', () => {
+    const limits = todayCardioLimits(45);
+    expect(TODAY_WORKOUT_SYSTEM_PROMPT).toContain(
+      `targetRpe ${limits.rpeMin} to ${limits.rpeMax}`,
+    );
+    expect(TODAY_WORKOUT_SYSTEM_PROMPT).toContain(`targetSpeedKmh at most ${limits.speedKmhMax}`);
+    expect(TODAY_WORKOUT_SYSTEM_PROMPT).toContain(
+      `targetInclinePct from ${limits.inclinePctMin} to ${limits.inclinePctMax}`,
+    );
+    expect(TODAY_WORKOUT_SYSTEM_PROMPT).toContain(
+      `percent, ${limits.inclinePctMin} to ${limits.inclinePctMax}`,
+    );
+    // The editor's storage range is not what a drafted session may hold.
+    expect(TODAY_WORKOUT_SYSTEM_PROMPT).not.toContain('-15 to 40');
+    expect(TODAY_WORKOUT_SYSTEM_PROMPT).toMatch(/targetDurationMin is the length of ONE set/);
+    expect(TODAY_WORKOUT_SYSTEM_PROMPT).toMatch(/targetDurationMin times targetSets minutes/);
+    expect(TODAY_WORKOUT_SYSTEM_PROMPT).not.toContain('${');
+  });
+
+  // Issue #611: confirmed and bodyweight exercises first.
+  it('names the availability values and prefers the sure ones', () => {
+    for (const value of ['confirmed', 'bodyweight', 'unknown']) {
+      expect(TODAY_WORKOUT_SYSTEM_PROMPT).toContain(`${value}:`);
+    }
+    expect(TODAY_WORKOUT_SYSTEM_PROMPT).toMatch(
+      /build the session from exercises whose availability is confirmed or bodyweight/,
+    );
   });
 });

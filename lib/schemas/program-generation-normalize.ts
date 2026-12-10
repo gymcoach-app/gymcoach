@@ -63,8 +63,9 @@
 // and it holds the exercise, the catalog's spelling of the name, its category
 // and its equipment type replace the model's in the draft, so the save reuses
 // that very exercise (catalogLookup below: the exact name, otherwise the same
-// name without case or outer spaces, issue #617). Only for a name the catalog does not hold does the
-// model's own label count (category CARDIO, or a cardio machine). So a
+// name without case or outer spaces, issue #617, otherwise the same exercise
+// written another way, "Push-ups" for "Push-up", issue #611). Only for a name
+// the catalog does not hold does the model's own label count (category CARDIO, or a cardio machine). So a
 // Deadlift the model labelled CARDIO stays a strength exercise: its cardio
 // values are removed and reported, its sets, reps and RIR are left exactly as
 // the model wrote them, and if the model wrote none the strict schema refuses
@@ -331,24 +332,63 @@ export interface NormalizeOptions {
   cardioLimits?: CardioLimits;
 }
 
-// Matches a name to a catalog name: the exact name wins; otherwise the first
-// catalog name equal without case or outer spaces, in the list's order. Null
-// when the catalog has no such name. The one rule every generation path uses
-// to classify an exercise and to give it the catalog's spelling (issue #617).
+// Matches a name to a catalog name, in three tiers, each taking the first
+// catalog name it matches in the list's order: the exact name; the same name
+// without case or outer spaces; then the same exercise written another way
+// (looseExerciseKey: "Push-ups" for "Push-up", "Pullups" for "Pull up", issue
+// #611). Null when the catalog has no such name. The one rule every
+// generation path uses to classify an exercise and to give it the catalog's
+// spelling (issue #617), and the one their save uses to reuse a catalog
+// exercise, so a near-duplicate the model wrote never becomes a second one.
 export function catalogNameLookup(
   catalog: readonly { name: string }[],
 ): (name: string) => string | null {
   const exact = new Set(catalog.map((e) => e.name));
   const folded = new Map<string, string>();
+  const loose = new Map<string, string>();
   for (const { name } of catalog) {
     const key = foldName(name);
     if (!folded.has(key)) folded.set(key, name);
+    const looseKey = looseExerciseKey(name);
+    if (looseKey !== '' && !loose.has(looseKey)) loose.set(looseKey, name);
   }
-  return (name) => (exact.has(name) ? name : (folded.get(foldName(name)) ?? null));
+  return (name) => {
+    if (exact.has(name)) return name;
+    const byCase = folded.get(foldName(name));
+    if (byCase !== undefined) return byCase;
+    const looseKey = looseExerciseKey(name);
+    return looseKey === '' ? null : (loose.get(looseKey) ?? null);
+  };
 }
 
 function foldName(name: string): string {
   return name.trim().toLowerCase();
+}
+
+// The key two spellings of one exercise share: lower case, split into words
+// on spaces, hyphens, underscores and dots, each word in the singular
+// (singularWord), and the words joined without a separator: "Push-ups",
+// "push ups" and "Pushup" all give "pushup", "Bench presses" gives
+// "benchpress". Only the matching reads it: a matched name always takes the
+// catalog's own spelling.
+export function looseExerciseKey(name: string): string {
+  return name
+    .toLowerCase()
+    .split(/[\s\-_.]+/)
+    .filter((word) => word !== '')
+    .map(singularWord)
+    .join('');
+}
+
+// The English plurals of exercise names: "flies" and "flyes" to "fly",
+// "presses", "crunches", "pushes" and "boxes" lose "es", any other word of
+// three letters or more ending in a single "s" loses it ("ups", "curls",
+// "lunges"). A word ending in "ss" ("press") is already singular.
+function singularWord(word: string): string {
+  if (word.length < 3 || !word.endsWith('s') || word.endsWith('ss')) return word;
+  if (word.endsWith('ies') || word.endsWith('yes')) return `${word.slice(0, -3)}y`;
+  if (/(ss|ch|sh|x)es$/.test(word)) return word.slice(0, -2);
+  return word.slice(0, -1);
 }
 
 // The catalog lookup of the repair step, matching a name with

@@ -9,6 +9,8 @@ import {
   NORMALIZED_CARDIO_FIELDS,
   NORMALIZED_EXERCISE_FIELDS,
   catalogLookup,
+  catalogNameLookup,
+  looseExerciseKey,
   normalizeGeneratedProgram,
   type CardioLimits,
   repairValue,
@@ -810,6 +812,79 @@ describe('normalizeGeneratedProgram: cardio prescriptions', () => {
       expect(twins('rower')).toMatchObject({ name: 'rower', category: 'COMPOUND' });
       expect(twins('ROWER ')).toMatchObject({ name: 'Rower', category: 'CARDIO' });
       expect(twins('Row')).toBeUndefined();
+    });
+
+    // Issue #611: "Push-ups" against a catalog "Push-up" is the same exercise.
+    it('matches a near-duplicate after the exact and case-insensitive names', () => {
+      const lookup = catalogLookup([
+        { name: 'Push-up', category: 'COMPOUND', equipmentType: 'BODYWEIGHT' },
+        { name: 'Pull up', category: 'COMPOUND', equipmentType: 'BODYWEIGHT' },
+        { name: 'Leg press', category: 'COMPOUND', equipmentType: 'MACHINE' },
+        { name: 'Rowing machine', category: 'CARDIO', equipmentType: 'CARDIO' },
+      ]);
+      expect(lookup('Push-ups')).toMatchObject({ name: 'Push-up', category: 'COMPOUND' });
+      expect(lookup('push ups')).toMatchObject({ name: 'Push-up' });
+      expect(lookup('Pushup')).toMatchObject({ name: 'Push-up' });
+      expect(lookup('Pull-ups')).toMatchObject({ name: 'Pull up' });
+      expect(lookup('Leg  Press')).toMatchObject({ name: 'Leg press' });
+      expect(lookup('Rowing machines')).toMatchObject({ name: 'Rowing machine', category: 'CARDIO' });
+      // Not the same exercise: a different word, or "Press" read as a plural.
+      expect(lookup('Leg pre')).toBeUndefined();
+      expect(lookup('Push press')).toBeUndefined();
+      expect(lookup('---')).toBeUndefined();
+    });
+
+    it('takes the draft to the catalog spelling of a near-duplicate', () => {
+      const raw = programWith({});
+      raw.workouts[1]!.exercises[1] = {
+        name: 'Push-ups',
+        muscleGroup: 'CHEST',
+        category: 'ISOLATION',
+        equipmentType: 'OTHER',
+        targetSets: 3,
+        targetRepsMin: 8,
+        targetRepsMax: 12,
+        targetRIR: 2,
+        restSec: 60,
+      } as never;
+      const r = parseGeneratedProgram(JSON.stringify(raw), {
+        catalog: catalogLookup([
+          { name: 'Push-up', category: 'COMPOUND', equipmentType: 'BODYWEIGHT' },
+        ]),
+      });
+      expect(r.ok).toBe(true);
+      if (!r.ok) return;
+      expect(r.program.workouts[1]!.exercises[1]).toMatchObject({
+        name: 'Push-up',
+        category: 'COMPOUND',
+        equipmentType: 'BODYWEIGHT',
+      });
+    });
+  });
+
+  describe('catalogNameLookup', () => {
+    it('keeps the exact name, then the case match, before a near-duplicate', () => {
+      const lookup = catalogNameLookup([
+        { name: 'Push-ups' },
+        { name: 'push-up' },
+        { name: 'Push-up' },
+      ]);
+      expect(lookup('Push-up')).toBe('Push-up');
+      expect(lookup('PUSH-UP')).toBe('push-up');
+      expect(lookup('Push ups')).toBe('Push-ups');
+    });
+
+    it('puts each word in the singular and joins the words', () => {
+      expect(looseExerciseKey('Push-Ups')).toBe('pushup');
+      expect(looseExerciseKey('Bench press')).toBe('benchpress');
+      expect(looseExerciseKey('Bench presses')).toBe('benchpress');
+      expect(looseExerciseKey('Abs crunches')).toBe('abcrunch');
+      expect(looseExerciseKey('Triceps_pushdowns.')).toBe('triceppushdown');
+      expect(looseExerciseKey('Dumbbell flyes')).toBe(looseExerciseKey('Dumbbell fly'));
+      expect(looseExerciseKey('Dumbbell flies')).toBe(looseExerciseKey('Dumbbell fly'));
+      expect(looseExerciseKey('Walking lunges')).toBe('walkinglunge');
+      expect(looseExerciseKey('Box jumps')).toBe('boxjump');
+      expect(looseExerciseKey('  ')).toBe('');
     });
   });
 

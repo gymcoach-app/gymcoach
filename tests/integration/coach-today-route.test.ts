@@ -8,6 +8,8 @@ const mockUserId = vi.mocked(getCurrentUserId);
 import { POST as planToday } from '@/app/api/coach/today/route';
 import { POST as startToday } from '@/app/api/coach/today/start/route';
 import { POST as startSession } from '@/app/api/sessions/route';
+import { POST as buildProgram } from '@/app/api/programs/build/route';
+import { TODAY_STARTS_PER_DAY } from '@/lib/today-workout';
 import {
   GENERATED_SESSIONS_KEEP,
   GENERATED_SESSIONS_PROGRAM_NAME,
@@ -1071,5 +1073,369 @@ describe('POST /api/coach/today with a model answer (issue #539)', () => {
     });
     expect(rows.map((row) => row.exerciseId)).toEqual([dbPress.id]);
     expect(await db.exercise.count()).toBe(exercisesBefore);
+  });
+});
+
+// Issue #611: what the chosen gym says of each exercise reaches the model.
+describe('POST /api/coach/today: availability at the gym (issue #611)', () => {
+  async function sentContext() {
+    const sent = JSON.parse(providerBodies[0]!) as {
+      messages: Array<{ role: string; content: string }>;
+    };
+    const user = sent.messages.find((m) => m.role === 'user')!;
+    return JSON.parse(user.content.slice(user.content.indexOf('{'))) as {
+      availableExercises: Array<{ name: string; availability?: string }>;
+    };
+  }
+
+  function availabilityOf(context: Awaited<ReturnType<typeof sentContext>>) {
+    return Object.fromEntries(context.availableExercises.map((e) => [e.name, e.availability]));
+  }
+
+  it('sends confirmed, bodyweight or unknown for each exercise listed', async () => {
+    const { owner, hotel } = await seed();
+    // A gym saved from the settings: dumbbells only, no items, so it cannot
+    // say whether a machine is there.
+    const settingsGym = await db.gym.create({
+      data: { userId: owner.id, name: 'Settings gym', dumbbellWeights: [10, 20] },
+    });
+    actAs(owner.id);
+    useModelAnswer(modelAnswer([modelExercise('Dumbbell press')]));
+
+    expect((await planToday(req({ minutes: 30, gymId: hotel.id }))).status).toBe(200);
+    expect(availabilityOf(await sentContext())).toEqual({
+      'Dumbbell curl': 'confirmed',
+      'Dumbbell press': 'confirmed',
+      // Linked to the leg press sled of the hotel.
+      'Leg press': 'confirmed',
+      'Pull-up': 'bodyweight',
+    });
+
+    providerBodies = [];
+    expect((await planToday(req({ minutes: 30, gymId: settingsGym.id }))).status).toBe(200);
+    expect(availabilityOf(await sentContext())).toEqual({
+      'Dumbbell curl': 'confirmed',
+      'Dumbbell press': 'confirmed',
+      'Leg curl': 'unknown',
+      'Leg press': 'unknown',
+      'Pull-up': 'bodyweight',
+    });
+  });
+
+  it('sends no availability without a gym', async () => {
+    const { owner } = await seed();
+    actAs(owner.id);
+    useModelAnswer(modelAnswer([modelExercise('Dumbbell press')]));
+    expect((await planToday(req({ minutes: 30 }))).status).toBe(200);
+    const context = await sentContext();
+    expect(context.availableExercises.length).toBeGreaterThan(0);
+    for (const exercise of context.availableExercises) {
+      expect(exercise).not.toHaveProperty('availability');
+    }
+  });
+
+  it('drafts the demo session from confirmed and bodyweight exercises first', async () => {
+    const { owner } = await seed();
+    const settingsGym = await db.gym.create({
+      data: { userId: owner.id, name: 'Settings gym', dumbbellWeights: [10, 20] },
+    });
+    actAs(owner.id);
+    useDemoProvider();
+    // 20 minutes is three exercises: the three sure ones of the catalog.
+    const planned = await draft({ minutes: 20, gymId: settingsGym.id });
+    expect(planned.workout.exercises.map((e) => e.name).sort()).toEqual([
+      'Dumbbell curl',
+      'Dumbbell press',
+      'Pull-up',
+    ]);
+  });
+});
+
+// Issue #611: a near-duplicate of a catalog name ("Pull-ups" for "Pull-up")
+// is the catalog exercise, in Plan today and in program generation alike.
+describe('near-duplicate exercise names (issue #611)', () => {
+  it('saves a near-duplicate the model wrote on the catalog exercise, without a gym', async () => {
+    const { owner, pullUp, dbPress } = await seed();
+    actAs(owner.id);
+    const exercisesBefore = await db.exercise.count();
+    useModelAnswer(
+      modelAnswer([
+        modelExercise('Pull-ups', { muscleGroup: 'BACK_WIDTH', equipmentType: 'BODYWEIGHT' }),
+        modelExercise('dumbbell presses'),
+      ]),
+    );
+    const planned = await draft({ minutes: 30 });
+    expect(planned.workout.exercises.map((e) => e.name)).toEqual(['Pull-up', 'Dumbbell press']);
+    const res = await start(planned);
+    expect(res.status).toBe(201);
+    const started = await res.json();
+    const rows = await db.programExercise.findMany({
+      where: { workoutId: started.workoutId },
+      orderBy: { order: 'asc' },
+    });
+    expect(rows.map((row) => row.exerciseId)).toEqual([pullUp.id, dbPress.id]);
+    expect(await db.exercise.count()).toBe(exercisesBefore);
+  });
+
+  it('accepts a near-duplicate of an exercise the chosen gym offers', async () => {
+    const { owner, hotel, curl } = await seed();
+    actAs(owner.id);
+    useModelAnswer(modelAnswer([modelExercise('Dumbbell curls', { category: 'ISOLATION' })]));
+    const started = await planAndStart({ minutes: 30, gymId: hotel.id });
+    const rows = await db.programExercise.findMany({ where: { workoutId: started.workoutId } });
+    expect(rows.map((row) => row.exerciseId)).toEqual([curl.id]);
+  });
+
+  it('reuses the catalog exercise when a Start sends a near-duplicate', async () => {
+    const { owner, pullUp } = await seed();
+    actAs(owner.id);
+    const exercisesBefore = await db.exercise.count();
+    const res = await startToday(
+      startReq({
+        draftId: crypto.randomUUID(),
+        minutes: 30,
+        gymId: null,
+        workout: {
+          name: 'Pulls',
+          exercises: [
+            modelExercise('pull ups', { muscleGroup: 'BACK_WIDTH', equipmentType: 'BODYWEIGHT' }),
+          ],
+        },
+      }),
+    );
+    expect(res.status).toBe(201);
+    const started = await res.json();
+    const rows = await db.programExercise.findMany({ where: { workoutId: started.workoutId } });
+    expect(rows.map((row) => row.exerciseId)).toEqual([pullUp.id]);
+    expect(await db.exercise.count()).toBe(exercisesBefore);
+  });
+
+  it('saves a reviewed generated program on the catalog exercises it names another way', async () => {
+    const { owner, pullUp, legPress } = await seed();
+    actAs(owner.id);
+    const exercisesBefore = await db.exercise.count();
+    const res = await buildProgram(
+      new Request('http://test.local/api/programs/build', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: 'Two days',
+          phase: 'General',
+          workouts: [
+            {
+              name: 'Day A',
+              exercises: [
+                modelExercise('Pullups', { muscleGroup: 'BACK_WIDTH', equipmentType: 'BODYWEIGHT' }),
+                modelExercise('Leg-Presses', { muscleGroup: 'QUADS', equipmentType: 'MACHINE' }),
+              ],
+            },
+            {
+              name: 'Day B',
+              exercises: [
+                // A new exercise, then a second spelling of it: one exercise.
+                modelExercise('Cable fly', { equipmentType: 'CABLE' }),
+                modelExercise('Cable flys', { equipmentType: 'CABLE' }),
+              ],
+            },
+          ],
+        }),
+      }),
+    );
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+    const rows = await db.programExercise.findMany({
+      where: { workout: { programId: id } },
+      include: { exercise: true },
+      orderBy: [{ workout: { order: 'asc' } }, { order: 'asc' }],
+    });
+    expect(rows.slice(0, 2).map((row) => row.exerciseId)).toEqual([pullUp.id, legPress.id]);
+    expect(rows[2]!.exerciseId).toBe(rows[3]!.exerciseId);
+    expect(rows[2]!.exercise.name).toBe('Cable fly');
+    expect(await db.exercise.count()).toBe(exercisesBefore + 1);
+  });
+});
+
+// Review of #627: the "Generated sessions" program the first version of Plan
+// today (#610) made is adopted by the next Start when it is safe to tell.
+describe('POST /api/coach/today/start adopts the program #610 made (issue #611)', () => {
+  beforeEach(useDemoProvider);
+
+  interface LegacyShape {
+    phase?: string;
+    description?: string | null;
+    isActive?: boolean;
+    createdAt?: Date;
+    dayOfWeek?: number | null;
+    started?: boolean;
+  }
+
+  // A program as #610 left it: found by its name, unmarked, its workouts
+  // saved without a weekday and each one started at once.
+  async function legacyProgram(userId: string, shape: LegacyShape = {}) {
+    const program = await db.program.create({
+      data: {
+        userId,
+        name: GENERATED_SESSIONS_PROGRAM_NAME,
+        phase: shape.phase ?? 'General',
+        description: shape.description ?? null,
+        isActive: shape.isActive ?? false,
+        ...(shape.createdAt ? { createdAt: shape.createdAt } : {}),
+      },
+    });
+    const workout = await db.workout.create({
+      data: {
+        programId: program.id,
+        name: 'Fresh muscles - 45 min',
+        order: 1,
+        dayOfWeek: shape.dayOfWeek ?? null,
+      },
+    });
+    if (shape.started !== false) {
+      await db.session.create({
+        data: { userId, workoutId: workout.id, programId: program.id, finishedAt: new Date() },
+      });
+    }
+    return { program, workout };
+  }
+
+  it('marks it as the generated program and appends the new session to it', async () => {
+    const { owner } = await seed();
+    const { program, workout } = await legacyProgram(owner.id);
+    actAs(owner.id);
+    const started = await planAndStart({ minutes: 20 });
+    expect(started.programId).toBe(program.id);
+    expect((await db.program.findUniqueOrThrow({ where: { id: program.id } })).kind).toBe(
+      'GENERATED_SESSIONS',
+    );
+    expect(await db.program.count({ where: { userId: owner.id } })).toBe(1);
+    const workouts = await db.workout.findMany({
+      where: { programId: program.id },
+      orderBy: { order: 'asc' },
+    });
+    expect(workouts.map((w) => w.id)).toEqual([workout.id, started.workoutId]);
+    // The adopted workout keeps no draft id, so it is never pruned.
+    expect(workouts[0]!.draftId).toBeNull();
+    // The next Start finds it by its kind.
+    const again = await planAndStart({ minutes: 20 });
+    expect(again.programId).toBe(program.id);
+  });
+
+  it.each<[string, LegacyShape]>([
+    ['a phase of its own', { phase: 'Strength' }],
+    ['a description', { description: 'My plan' }],
+    ['the active program', { isActive: true }],
+    ['made before Plan today shipped', { createdAt: new Date('2026-12-06T12:00:00.000Z') }],
+    ['a workout on a weekday', { dayOfWeek: 2 }],
+    ['no workout ever started', { started: false }],
+  ])('leaves alone a same-named program with %s', async (_label, shape) => {
+    const { owner } = await seed();
+    const { program } = await legacyProgram(owner.id, shape);
+    actAs(owner.id);
+    const before = await db.program.findUniqueOrThrow({ where: { id: program.id } });
+    const started = await planAndStart({ minutes: 20 });
+    expect(started.programId).not.toBe(program.id);
+    expect(await db.program.findUniqueOrThrow({ where: { id: program.id } })).toEqual(before);
+    expect(await db.workout.count({ where: { programId: program.id } })).toBe(1);
+  });
+
+  it('leaves alone a same-named program that holds no workout', async () => {
+    const { owner } = await seed();
+    const empty = await db.program.create({
+      data: { userId: owner.id, name: GENERATED_SESSIONS_PROGRAM_NAME, phase: 'General' },
+    });
+    actAs(owner.id);
+    const started = await planAndStart({ minutes: 20 });
+    expect(started.programId).not.toBe(empty.id);
+    expect((await db.program.findUniqueOrThrow({ where: { id: empty.id } })).kind).toBe('STANDARD');
+  });
+
+  it('adopts neither of two same-named programs', async () => {
+    const { owner } = await seed();
+    const first = await legacyProgram(owner.id);
+    const second = await legacyProgram(owner.id);
+    actAs(owner.id);
+    const started = await planAndStart({ minutes: 20 });
+    expect([first.program.id, second.program.id]).not.toContain(started.programId);
+    expect(
+      await db.program.count({ where: { userId: owner.id, kind: 'GENERATED_SESSIONS' } }),
+    ).toBe(1);
+  });
+
+  it("never adopts another user's program", async () => {
+    const { owner, stranger } = await seed();
+    const theirs = await legacyProgram(stranger.id);
+    actAs(owner.id);
+    const started = await planAndStart({ minutes: 20 });
+    expect(started.programId).not.toBe(theirs.program.id);
+    expect((await db.program.findUniqueOrThrow({ where: { id: theirs.program.id } })).kind).toBe(
+      'STANDARD',
+    );
+  });
+});
+
+// Review of #627: the draft id is the client's, so first Starts are capped
+// per day, counted in the database.
+describe('POST /api/coach/today/start daily cap (issue #611)', () => {
+  beforeEach(useDemoProvider);
+
+  async function generatedSessions(userId: string, count: number, startedAt: Date) {
+    const program =
+      (await db.program.findFirst({ where: { userId, kind: 'GENERATED_SESSIONS' } })) ??
+      (await db.program.create({
+        data: {
+          userId,
+          name: GENERATED_SESSIONS_PROGRAM_NAME,
+          phase: 'General',
+          kind: 'GENERATED_SESSIONS',
+        },
+      }));
+    const last = await db.workout.findFirst({
+      where: { programId: program.id },
+      orderBy: { order: 'desc' },
+    });
+    for (let i = 0; i < count; i++) {
+      const workout = await db.workout.create({
+        data: {
+          programId: program.id,
+          name: `Old ${i}`,
+          order: (last?.order ?? 0) + i + 1,
+          draftId: crypto.randomUUID(),
+        },
+      });
+      await db.session.create({
+        data: { userId, workoutId: workout.id, programId: program.id, startedAt },
+      });
+    }
+  }
+
+  it(`refuses a first Start past ${TODAY_STARTS_PER_DAY} in 24 hours and writes nothing`, async () => {
+    const { owner } = await seed();
+    actAs(owner.id);
+    const replayable = await draft({ minutes: 20 });
+    expect((await start(replayable)).status).toBe(201);
+    await generatedSessions(owner.id, TODAY_STARTS_PER_DAY - 1, new Date(Date.now() - 60_000));
+
+    const planned = await draft({ minutes: 20 });
+    const before = await writeCounts();
+    const res = await start(planned);
+    expect(res.status).toBe(429);
+    expect(await writeCounts()).toEqual(before);
+
+    // A replay saves nothing, so it is still answered.
+    const replay = await start(replayable);
+    expect(replay.status).toBe(200);
+    expect((await replay.json()).replayed).toBe(true);
+  });
+
+  it('counts only the last 24 hours and only this user', async () => {
+    const { owner, stranger } = await seed();
+    await generatedSessions(
+      owner.id,
+      TODAY_STARTS_PER_DAY,
+      new Date(Date.now() - 25 * 60 * 60 * 1000),
+    );
+    await generatedSessions(stranger.id, TODAY_STARTS_PER_DAY, new Date());
+    actAs(owner.id);
+    await planAndStart({ minutes: 20 });
   });
 });

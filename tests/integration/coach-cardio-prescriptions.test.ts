@@ -966,6 +966,30 @@ describe('POST /api/coach/[id]/apply with cardio targets', () => {
     expect(row.notes).toMatch(/^\[Coach \d{4}-\d{2}-\d{2}\] Keep it conversational\nEasy$/);
   });
 
+  // Issue #624: a load means nothing on a cardio row, so its note never says
+  // "Target: N kg"; a strength row of the same request still gets it.
+  it('writes no load target into the note of a cardio row', async () => {
+    const { program, debrief } = await seed('apply-cardio-load-note@test.dev');
+    const out = await apply(debrief.id, [
+      {
+        exerciseName: 'Treadmill',
+        summary: 'x',
+        note: 'Keep it conversational',
+        suggestedLoad: 40,
+        suggestedDurationMin: 25,
+      },
+      { exerciseName: 'Bench', summary: 'Heavier', suggestedLoad: 80 },
+    ]);
+    expect(out.skipped).toEqual([]);
+    expect(out.applied?.map((a) => a.exerciseName)).toEqual(['Treadmill', 'Bench']);
+    const rows = await rowsOf(program.id);
+    expect(rows.get('Treadmill')).toMatchObject({ targetDurationSec: 1500 });
+    expect(rows.get('Treadmill')!.notes).toMatch(
+      /^\[Coach \d{4}-\d{2}-\d{2}\] Keep it conversational\nEasy$/,
+    );
+    expect(rows.get('Bench')!.notes).toMatch(/^\[Coach \d{4}-\d{2}-\d{2}\] Heavier · Target: 80 kg$/);
+  });
+
   it('applies the valid adjustments of a request next to one it skips', async () => {
     const { program, debrief } = await seed('apply-mixed@test.dev');
     const out = await apply(debrief.id, [

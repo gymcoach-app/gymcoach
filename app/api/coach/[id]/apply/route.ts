@@ -174,7 +174,14 @@ export async function POST(req: Request, props: Params) {
       for (const pe of matches) {
         // Build the notes block: we add a dated line on top of the existing
         // notes, rather than overwriting the history.
-        const noteLine = buildNoteLine(today, adj.note, adj.summary, adj.suggestedLoad);
+        // A load means nothing on a cardio row (issue #624): its note keeps
+        // the coach's words only.
+        const noteLine = buildNoteLine(
+          today,
+          adj.note,
+          adj.summary,
+          isCardioExercise(pe.exercise) ? null : adj.suggestedLoad,
+        );
         const nextNotes = noteLine
           ? pe.notes
             ? `${noteLine}\n${pe.notes}`

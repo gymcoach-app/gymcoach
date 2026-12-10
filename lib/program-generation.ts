@@ -14,6 +14,7 @@ import {
 } from '@/lib/schemas/program-generation';
 import {
   catalogLookup,
+  catalogNameLookup,
   normalizeGeneratedProgram,
   type NormalizeOptions,
   type ProgramAdjustment,
@@ -124,6 +125,16 @@ export function generatedProgramFailureDetail(
   return result.success ? { rule: 'invalid' } : detailOfIssue(result.error.issues[0]);
 }
 
+// How a save finds the catalog exercise of a generated name.
+export interface GeneratedSaveOptions {
+  // True: match the name as the generation paths do (catalogNameLookup:
+  // exact, then without case, then the same exercise written another way),
+  // so a near-duplicate the model wrote reuses the catalog exercise instead
+  // of creating a twin (issue #611). False (the default): the exact name
+  // only, the rule the MCP tools and their dry-run preview rely on.
+  matchCatalogNames?: boolean;
+}
+
 // Persists a (possibly user-edited) generated program in a single transaction.
 // New exercises are created on the fly; existing ones are reused by name.
 // Returns the new program id. The program is created inactive. `client` is
@@ -132,8 +143,10 @@ export async function buildProgramFromGenerated(
   userId: string,
   program: GeneratedProgram,
   client: DbClient = db,
+  options: GeneratedSaveOptions = {},
 ): Promise<string> {
   return inTransaction(client, async (tx) => {
+    const names = options.matchCatalogNames ? await loadCatalogNames(tx, userId) : null;
     const created = await tx.program.create({
       data: {
         userId,
@@ -146,7 +159,7 @@ export async function buildProgramFromGenerated(
 
     let workoutOrder = 1;
     for (const w of program.workouts) {
-      await createGeneratedWorkout(tx, userId, created.id, w, workoutOrder++);
+      await createGeneratedWorkout(tx, userId, created.id, w, workoutOrder++, null, names);
     }
 
     return created.id;
@@ -181,7 +194,9 @@ export async function addWorkoutToProgram(
 }
 
 // The user's generated sessions program (issues #539, #611), found by its
-// kind, never by its name, and created on first use. Runs inside the caller's
+// kind, never by its name, and created on first use, unless the user has a
+// program the first version of "Plan today" made, which is adopted instead
+// (findLegacyGeneratedSessionsProgram). Runs inside the caller's
 // transaction, which must hold the user's generated-sessions lock
 // (lockGeneratedSessions) so two calls cannot both create the program.
 export async function findOrCreateGeneratedSessionsProgram(
@@ -193,19 +208,82 @@ export async function findOrCreateGeneratedSessionsProgram(
     orderBy: { createdAt: 'asc' },
     select: { id: true },
   });
-  return (
-    existing ??
-    tx.program.create({
-      data: {
-        userId,
-        name: GENERATED_SESSIONS_PROGRAM_NAME,
-        phase: GENERATED_SESSIONS_PROGRAM_PHASE,
-        kind: 'GENERATED_SESSIONS',
-        isActive: false,
-      },
+  if (existing) return existing;
+  const legacy = await findLegacyGeneratedSessionsProgram(tx, userId);
+  if (legacy) {
+    return tx.program.update({
+      where: { id: legacy.id },
+      data: { kind: 'GENERATED_SESSIONS' },
       select: { id: true },
-    })
-  );
+    });
+  }
+  return tx.program.create({
+    data: {
+      userId,
+      name: GENERATED_SESSIONS_PROGRAM_NAME,
+      phase: GENERATED_SESSIONS_PROGRAM_PHASE,
+      kind: 'GENERATED_SESSIONS',
+      isActive: false,
+    },
+    select: { id: true },
+  });
+}
+
+// The first version of "Plan today for me" (#610, merged on 2026-12-07)
+// found its program by name: an ordinary program called "Generated sessions",
+// unmarked. No program made before that day can be one.
+export const LEGACY_GENERATED_SESSIONS_SINCE = new Date('2026-12-07T00:00:00.000Z');
+
+// The program #610 made for this user, if it can be told apart from one of
+// the user's own, else null. Adopted lazily, by the first Start that needs
+// the generated sessions program (review of #627): the user then keeps one
+// "Generated sessions" program instead of two. Every condition must hold,
+// and anything in doubt is left alone, since adopting a program of the
+// user's own would let "Plan today" append to it:
+// - it is the user's only program with exactly that name (#610 reused the
+//   oldest one by name, so two of them mean one is the user's);
+// - it still has what #610 gave it: the phase "General", no description,
+//   not the active program, no end date, made on or after
+//   the day #610 shipped;
+// - it holds at least one workout, and every workout looks like one #610
+//   saved: no weekday, no draft id (only a later Start sets one), and at
+//   least one of them was started, as #610 started each one it saved.
+// The adopted workouts keep no draft id, so pruning, which only deletes
+// workouts carrying one, never touches them: only workouts a Start saves
+// from now on are pruned.
+export async function findLegacyGeneratedSessionsProgram(
+  tx: Prisma.TransactionClient,
+  userId: string,
+): Promise<{ id: string } | null> {
+  const named = await tx.program.findMany({
+    where: { userId, kind: 'STANDARD', name: GENERATED_SESSIONS_PROGRAM_NAME },
+    take: 2,
+    select: {
+      id: true,
+      description: true,
+      phase: true,
+      isActive: true,
+      endDate: true,
+      createdAt: true,
+      workouts: {
+        select: { dayOfWeek: true, draftId: true, _count: { select: { sessions: true } } },
+      },
+    },
+  });
+  if (named.length !== 1) return null;
+  const program = named[0]!;
+  const untouched =
+    program.phase === GENERATED_SESSIONS_PROGRAM_PHASE &&
+    program.description === null &&
+    !program.isActive &&
+    program.endDate === null &&
+    program.createdAt >= LEGACY_GENERATED_SESSIONS_SINCE;
+  const workouts = program.workouts;
+  const generated =
+    workouts.length > 0 &&
+    workouts.every((w) => w.dayOfWeek === null && w.draftId === null) &&
+    workouts.some((w) => w._count.sessions > 0);
+  return untouched && generated ? { id: program.id } : null;
 }
 
 // Serializes the generated-sessions writes of one user until the caller's
@@ -253,6 +331,7 @@ export async function addWorkoutToGeneratedSessions(
     workout,
     (last?.order ?? 0) + 1,
     draftId,
+    await loadCatalogNames(tx, userId),
   );
   await pruneGeneratedSessions(tx, program.id);
   return { programId: program.id, workoutId };
@@ -286,8 +365,42 @@ export async function pruneGeneratedSessions(
   return count;
 }
 
+// The user's catalog names, matched as the generation paths match them
+// (issue #611). An exercise the save creates is added, so a second spelling
+// of it later in the same save reuses it too.
+export interface CatalogNames {
+  resolve(name: string): string;
+  add(name: string): void;
+}
+
+export async function loadCatalogNames(
+  tx: Prisma.TransactionClient,
+  userId: string,
+): Promise<CatalogNames> {
+  const rows = await tx.exercise.findMany({
+    where: { userId },
+    select: { name: true },
+    orderBy: { name: 'asc' },
+  });
+  return catalogNames(rows.map((row) => row.name));
+}
+
+export function catalogNames(initial: readonly string[]): CatalogNames {
+  const names = [...initial];
+  let lookup = catalogNameLookup(names.map((name) => ({ name })));
+  return {
+    resolve: (name) => lookup(name) ?? name,
+    add: (name) => {
+      if (names.includes(name)) return;
+      names.push(name);
+      lookup = catalogNameLookup(names.map((n) => ({ name: n })));
+    },
+  };
+}
+
 // Persists one workout and its exercises inside an open transaction. New
-// exercises are created on the fly; existing ones are reused by name.
+// exercises are created on the fly; existing ones are reused by name: the
+// exact name, or with `names` the name as the generation paths match it.
 async function createGeneratedWorkout(
   tx: Prisma.TransactionClient,
   userId: string,
@@ -295,6 +408,7 @@ async function createGeneratedWorkout(
   w: GeneratedWorkout,
   order: number,
   draftId: string | null = null,
+  names: CatalogNames | null = null,
 ): Promise<string> {
   const workout = await tx.workout.create({
     data: {
@@ -307,8 +421,10 @@ async function createGeneratedWorkout(
   });
 
   let exerciseOrder = 1;
-  for (const ex of w.exercises) {
+  for (const generated of w.exercises) {
+    const ex = names ? { ...generated, name: names.resolve(generated.name) } : generated;
     const exercise = await upsertGeneratedExercise(tx, userId, ex);
+    names?.add(exercise.name);
     await createGeneratedProgramExercise(tx, workout.id, exercise, ex, exerciseOrder++);
   }
 
