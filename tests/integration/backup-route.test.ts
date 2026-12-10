@@ -325,7 +325,7 @@ describe('GET /api/backup - export completeness (issue #168)', () => {
     expect(res.status).toBe(200);
     const dump = await res.json();
 
-    expect(dump.version).toBe(17);
+    expect(dump.version).toBe(18);
     expect(dump.profile).toMatchObject({
       displayName: 'Julien',
       bodyweight: 82.5,
@@ -779,7 +779,7 @@ describe('POST /api/backup - malformed and oversized input (issue #168)', () => 
     await db.set.update({ where: { id: set.id }, data: { watchAvgHr: 131, watchMaxHr: 152 } });
     actAs(user.id);
     const dump = await (await getBackup()).json();
-    expect(dump.version).toBe(17);
+    expect(dump.version).toBe(18);
     const exportedSets = dump.sessions.flatMap(
       (s: { sets: Array<{ watchAvgHr: number | null; watchMaxHr: number | null }> }) => s.sets,
     );
@@ -821,7 +821,7 @@ describe('POST /api/backup - malformed and oversized input (issue #168)', () => 
     await db.session.update({ where: { id: first.id }, data: { importKey: 'sheet-2026-12-01' } });
     actAs(user.id);
     const dump = await (await getBackup()).json();
-    expect(dump.version).toBe(17);
+    expect(dump.version).toBe(18);
     expect(
       dump.sessions.filter((s: { importKey: string | null }) => s.importKey === 'sheet-2026-12-01'),
     ).toHaveLength(1);
@@ -873,6 +873,146 @@ describe('POST /api/backup - malformed and oversized input (issue #168)', () => 
     const res = await postBackup(jsonReq({ payload: dump, confirmReplace: true }));
     expect(res.status).toBe(400);
     expect(await db.session.count({ where: { userId: user.id } })).toBe(before);
+  });
+
+  // Issue #611 (v18): the generated sessions program keeps its marker and
+  // its workouts their draft ids, so a restore neither loses the program nor
+  // makes the generated workouts permanent.
+  async function seedGeneratedSessions(userId: string) {
+    return db.program.create({
+      data: {
+        userId,
+        name: 'Generated sessions',
+        phase: 'General',
+        isActive: false,
+        kind: 'GENERATED_SESSIONS',
+        workouts: {
+          create: [
+            { name: 'Today push', order: 1, draftId: '3f2b8c1e-6d4a-4b7e-9f1a-2c3d4e5f6a7b' },
+            { name: 'Added by hand', order: 2 },
+          ],
+        },
+      },
+      include: { workouts: true },
+    });
+  }
+
+  it('round-trips the generated sessions program and its draft ids, idempotently (issue #611)', async () => {
+    const user = await seedFullUser('generated-source@test.dev');
+    await seedGeneratedSessions(user.id);
+    actAs(user.id);
+    const dump = await (await getBackup()).json();
+    expect(dump.version).toBe(18);
+    const generated = dump.programs.find((p: { kind: string }) => p.kind === 'GENERATED_SESSIONS');
+    expect(generated.workouts.map((w: { draftId: string | null }) => w.draftId)).toEqual([
+      '3f2b8c1e-6d4a-4b7e-9f1a-2c3d4e5f6a7b',
+      null,
+    ]);
+    expect(
+      dump.programs.filter((p: { kind: string }) => p.kind === 'STANDARD').length,
+    ).toBeGreaterThan(0);
+
+    const target = await db.user.create({
+      data: { email: 'generated-target@test.dev', passwordHash: 'x' },
+    });
+    actAs(target.id);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const res = await postBackup(jsonReq({ payload: dump, confirmReplace: true }));
+      expect(res.status).toBe(200);
+    }
+    const programs = await db.program.findMany({
+      where: { userId: target.id, kind: 'GENERATED_SESSIONS' },
+      include: { workouts: { orderBy: { order: 'asc' } } },
+    });
+    expect(programs).toHaveLength(1);
+    expect(programs[0]!.workouts.map((w) => [w.name, w.draftId])).toEqual([
+      ['Today push', '3f2b8c1e-6d4a-4b7e-9f1a-2c3d4e5f6a7b'],
+      ['Added by hand', null],
+    ]);
+    expect(comparable(await (await getBackup()).json())).toEqual(comparable(dump));
+  });
+
+  it('restores a version 17 backup without kind or draft id as before (issue #611)', async () => {
+    const user = await seedFullUser('generated-v17@test.dev');
+    await seedGeneratedSessions(user.id);
+    actAs(user.id);
+    const dump = await (await getBackup()).json();
+    dump.version = 17;
+    for (const p of dump.programs) {
+      delete p.kind;
+      for (const w of p.workouts) delete w.draftId;
+    }
+    const res = await postBackup(jsonReq({ payload: dump, confirmReplace: true }));
+    expect(res.status).toBe(200);
+    const programs = await db.program.findMany({
+      where: { userId: user.id },
+      include: { workouts: true },
+    });
+    expect(programs.length).toBe(dump.programs.length);
+    for (const p of programs) {
+      expect(p.kind).toBe('STANDARD');
+      for (const w of p.workouts) expect(w.draftId).toBeNull();
+    }
+  });
+
+  it('keeps one generated program and drops stray or repeated draft ids instead of failing (issue #611)', async () => {
+    const user = await seedFullUser('generated-edited@test.dev');
+    await seedGeneratedSessions(user.id);
+    actAs(user.id);
+    const dump = await (await getBackup()).json();
+    const generated = dump.programs.find((p: { kind: string }) => p.kind === 'GENERATED_SESSIONS');
+    const draftId = generated.workouts[0].draftId;
+    // A repeated draft id inside the generated program.
+    generated.workouts.push({ ...generated.workouts[0], name: 'Today push again', order: 3 });
+    // A second program marked as generated, listed after the first one.
+    dump.programs.push({ ...generated, name: 'Second generated' });
+    // A draft id on a standard program.
+    const standard = dump.programs.find((p: { kind: string }) => p.kind === 'STANDARD');
+    standard.workouts[0].draftId = '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
+
+    const res = await postBackup(jsonReq({ payload: dump, confirmReplace: true }));
+    expect(res.status).toBe(200);
+    const marked = await db.program.findMany({
+      where: { userId: user.id, kind: 'GENERATED_SESSIONS' },
+      include: { workouts: { orderBy: { order: 'asc' } } },
+    });
+    expect(marked).toHaveLength(1);
+    expect(marked[0]!.name).toBe('Generated sessions');
+    expect(marked[0]!.workouts.map((w) => [w.name, w.draftId])).toEqual([
+      ['Today push', draftId],
+      ['Added by hand', null],
+      ['Today push again', null],
+    ]);
+    const others = await db.workout.findMany({
+      where: { program: { userId: user.id, kind: 'STANDARD' } },
+    });
+    expect(others.length).toBeGreaterThan(0);
+    for (const w of others) expect(w.draftId).toBeNull();
+  });
+
+  it('rejects an unknown program kind or a malformed draft id, existing data untouched (issue #611)', async () => {
+    const user = await seedFullUser('generated-bad@test.dev');
+    actAs(user.id);
+    const dump = await (await getBackup()).json();
+    const before = await db.program.count({ where: { userId: user.id } });
+    for (const mutate of [
+      (d: typeof dump) => {
+        d.programs[0].kind = 'SECRET';
+      },
+      (d: typeof dump) => {
+        d.programs[0].workouts[0].draftId = 'not-a-uuid';
+      },
+      (d: typeof dump) => {
+        d.programs[0].workouts[0].draftId = 'x'.repeat(10_000);
+      },
+    ]) {
+      const edited = structuredClone(dump);
+      mutate(edited);
+      const res = await postBackup(jsonReq({ payload: edited, confirmReplace: true }));
+      expect(res.status).toBe(400);
+      expect(await db.program.count({ where: { userId: user.id } })).toBe(before);
+      expect(await db.program.count({ where: { userId: user.id, kind: 'STANDARD' } })).toBe(before);
+    }
   });
 
   it('still imports a version 12 backup without the per-set heart rate (issue #576)', async () => {

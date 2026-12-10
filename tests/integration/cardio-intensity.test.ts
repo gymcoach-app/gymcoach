@@ -522,7 +522,7 @@ describe('backup - cardio intensity (issue #558)', () => {
     const source = await seedBackupUser('intensity-backup-a@test.dev');
     const dump = await exportOf(source.user.id);
 
-    expect(dump.version).toBe(17);
+    expect(dump.version).toBe(18);
     expect(
       rowsOf(dump).map((r) => [
         r.exerciseName,
@@ -569,7 +569,7 @@ describe('backup - cardio intensity (issue #558)', () => {
   it('refuses a backup of a newer format version', async () => {
     const source = await seedBackupUser('intensity-backup-newer@test.dev');
     const dump = await exportOf(source.user.id);
-    dump.version = 18;
+    dump.version = 19;
 
     actAs(source.user.id);
     const res = await postBackup(jsonReq('POST', { payload: dump, confirmReplace: true }));
