@@ -3,7 +3,7 @@ import type { Exercise, Session, Set } from '@/lib/prisma-client';
 import { Prisma } from '@/prisma/generated/client';
 import { db } from '@/lib/db';
 import { setCreateSchema, validateSetForCategory, type SetCreateInput } from '@/lib/schemas/set';
-import { isSameKeyedSet, storedSetFields } from '@/lib/set-idempotency';
+import { isReplayOf, storedSetFields } from '@/lib/set-idempotency';
 import { ApiError, handleApiError, parseJsonBody, requireApiUserId } from '@/lib/api';
 import { setAchievesGoal } from '@/lib/goals';
 import { effectiveWeight } from '@/lib/stats';
@@ -212,11 +212,12 @@ async function normalizedBlock(
 
 // The answer to a request whose client key already recorded a set in this
 // session (issue #496), or null when none did. The same set (see
-// lib/set-idempotency.ts) is answered with the stored row and 200, and
-// nothing is written, so a goal it stamped is not stamped again. A different
-// payload under that key is a 409 naming the stored set: the offline queue
-// then applies its newer values to that set (lib/sync.ts) instead of
-// recording a second one.
+// lib/set-idempotency.ts, judged on the stored set and the request alone, not
+// on the exercise or workout as they are now: issue #628) is answered with
+// the stored row and 200, and nothing is written, so a goal it stamped is not
+// stamped again. A different payload under that key is a 409 naming the
+// stored set: the offline queue then applies its newer values to that set
+// (lib/sync.ts) instead of recording a second one.
 async function replayKeyedSet(
   userId: string,
   session: Pick<Session, 'id'>,
@@ -227,27 +228,19 @@ async function replayKeyedSet(
     where: { sessionId: session.id, clientKey, session: { userId } },
   });
   if (!existing) return null;
-  const conflict = () =>
-    NextResponse.json(
-      { error: 'Another set was already recorded with this client key.', existingId: existing.id },
-      { status: 409 },
-    );
-  if (existing.exerciseId !== data.exerciseId) return conflict();
-  const exercise = await db.exercise.findFirst({
-    where: { id: data.exerciseId, userId },
-    select: { category: true },
-  });
-  if (!exercise) return conflict();
-  const amend = data.amend === true;
-  // The requested block, not one recomputed from the workout: the program
-  // may have been edited since the first send (see blockFitsRequest).
-  const incoming = {
-    ...storedSetFields(data, exercise.category === 'CARDIO'),
-    block: data.block ?? null,
-  };
-  return isSameKeyedSet(existing, incoming, amend)
-    ? NextResponse.json(existing, { status: 200 })
-    : conflict();
+  if (isReplayOf(existing, data, data.amend === true)) {
+    return NextResponse.json(existing, { status: 200 });
+  }
+  // The stored set rides along, so the queue can show what the server kept
+  // when it cannot apply its own values to it (lib/sync.ts, issue #628).
+  return NextResponse.json(
+    {
+      error: 'Another set was already recorded with this client key.',
+      existingId: existing.id,
+      existing,
+    },
+    { status: 409 },
+  );
 }
 
 // A unique index refused the insert. The only one on Set is

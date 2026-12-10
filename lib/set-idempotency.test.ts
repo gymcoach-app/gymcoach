@@ -1,6 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import { setCreateSchema } from '@/lib/schemas/set';
-import { blockFitsRequest, isSameKeyedSet, storedSetFields } from '@/lib/set-idempotency';
+import {
+  blockFitsRequest,
+  isReplayOf,
+  isSameKeyedSet,
+  storedSetFields,
+} from '@/lib/set-idempotency';
 
 // Replays of a keyed set (issue #496) are judged on the values the route
 // stores, so the comparison has to normalize exactly as the route does.
@@ -115,5 +120,54 @@ describe('blockFitsRequest', () => {
     expect(blockFitsRequest(0, 2)).toBe(true);
     // Block 1 exists in every workout that stores a block, so it is kept.
     expect(blockFitsRequest(0, 1)).toBe(false);
+  });
+});
+
+describe('isReplayOf', () => {
+  // Issue #628: a replay is judged on the stored set and the request alone,
+  // never on the exercise as it is now, whose category may have changed since
+  // the first send.
+  const cardioRequest = setCreateSchema.parse({
+    exerciseId: 'ex1',
+    setNumber: 1,
+    weight: 0,
+    reps: 0,
+    durationSec: 750,
+    distanceM: 2500,
+    clientKey: 'loc_1',
+  });
+  const storedStrength = { ...storedSetFields(strength, false), block: null };
+  const storedCardio = { ...storedSetFields(cardioRequest, true), block: null };
+
+  it('recognizes a strength set and a cardio set from the request alone', () => {
+    expect(isReplayOf(storedStrength, strength, false)).toBe(true);
+    expect(isReplayOf(storedCardio, cardioRequest, false)).toBe(true);
+    // Ignored strength fields on a cardio replay do not matter.
+    expect(isReplayOf(storedCardio, { ...cardioRequest, weight: 40, reps: 8 }, false)).toBe(true);
+  });
+
+  it('still tells a different payload apart under either normalization', () => {
+    expect(isReplayOf(storedStrength, { ...strength, weight: 85 }, false)).toBe(false);
+    expect(isReplayOf(storedStrength, { ...strength, exerciseId: 'ex2' }, false)).toBe(false);
+    expect(isReplayOf(storedStrength, cardioRequest, false)).toBe(false);
+    expect(isReplayOf(storedCardio, { ...cardioRequest, durationSec: 800 }, false)).toBe(false);
+    expect(isReplayOf(storedCardio, strength, false)).toBe(false);
+  });
+
+  it('does not match a stored 0 kg x 1 strength set against other weights and reps', () => {
+    // The cardio normalization blanks weight, reps and RIR to 0 / 1 / null:
+    // tried on a strength request, it would match this row whatever was sent.
+    const zeroByOne = setCreateSchema.parse({ ...strength, weight: 0, reps: 1, rir: null });
+    const storedZero = { ...storedSetFields(zeroByOne, false), block: null };
+    expect(isReplayOf(storedZero, zeroByOne, false)).toBe(true);
+    expect(isReplayOf(storedZero, { ...zeroByOne, weight: 20, reps: 8, rir: 2 }, false)).toBe(
+      false,
+    );
+  });
+
+  it('checks the requested block against the stored one', () => {
+    const inBlock2 = { ...storedStrength, block: 2 };
+    expect(isReplayOf(inBlock2, { ...strength, block: 2 }, false)).toBe(true);
+    expect(isReplayOf(inBlock2, { ...strength, block: 1 }, false)).toBe(false);
   });
 });

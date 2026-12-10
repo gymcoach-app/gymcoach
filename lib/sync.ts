@@ -29,12 +29,16 @@
 import { getDB, type PendingSet } from '@/lib/indexeddb';
 import { isSignedInAccount } from '@/lib/signed-in-account';
 
-export type PendingSetUpdateState = 'missing' | 'failed' | 'synced' | 'queued';
+export type PendingSetUpdateState = 'missing' | 'failed' | 'refused' | 'synced' | 'queued';
 
+// 'refused': the set is saved on the server, but the values last sent for it
+// were refused there (a synced row that keeps an error, see the 409 branch of
+// doFlush, issue #628). The row holds what the server kept, so an edit that
+// ended here must be reported as not applied, not as saved.
 export function pendingSetUpdateState(set: PendingSet | undefined): PendingSetUpdateState {
   if (!set) return 'missing';
   if (set.status === 'failed') return 'failed';
-  if (set.status === 'synced') return 'synced';
+  if (set.status === 'synced') return set.lastError ? 'refused' : 'synced';
   return 'queued';
 }
 
@@ -211,6 +215,22 @@ export async function keepRefusedLegacySets(userId: string): Promise<number> {
 // taken over at once by this version, as if it were long expired.
 const RELEASED = { claimedAt: undefined };
 
+// The strength values of a set as the server stored it, read from the `existing`
+// row of a 409 (issue #628). Null when that answer did not carry them.
+interface StoredStrengthValues {
+  weight: number;
+  reps: number;
+  rir: number | null;
+}
+
+function storedStrengthValues(existing: unknown): StoredStrengthValues | null {
+  if (typeof existing !== 'object' || existing === null) return null;
+  const { weight, reps, rir } = existing as Record<string, unknown>;
+  if (typeof weight !== 'number' || typeof reps !== 'number') return null;
+  if (rir !== null && typeof rir !== 'number') return null;
+  return { weight, reps, rir };
+}
+
 let inFlight: { userId: string; run: Promise<FlushResult> } | null = null;
 
 export async function flushPendingSets(userId: string): Promise<FlushResult> {
@@ -262,6 +282,9 @@ async function doFlush(userId: string): Promise<FlushResult> {
       const sentPatch = { weight: item.weight, reps: item.reps, rir: item.rir };
       let res: Response;
       let sentEquipmentId: string | null = null;
+      // Set once a 409 named the set this row already recorded: the values
+      // the server holds for it, when the answer carried them.
+      let keptBy409: StoredStrengthValues | null | undefined;
       const patch = (serverId: string) =>
         fetch(`/api/sets/${encodeURIComponent(serverId)}`, {
           method: 'PATCH',
@@ -316,10 +339,11 @@ async function doFlush(userId: string): Promise<FlushResult> {
           const conflict = (await res
             .clone()
             .json()
-            .catch(() => null)) as { existingId?: unknown } | null;
+            .catch(() => null)) as { existingId?: unknown; existing?: unknown } | null;
           if (typeof conflict?.existingId === 'string') {
             existingServerId = conflict.existingId;
             updatesExistingSet = true;
+            keptBy409 = storedStrengthValues(conflict.existing);
             res = await patch(existingServerId);
           }
         }
@@ -345,6 +369,62 @@ async function doFlush(userId: string): Promise<FlushResult> {
           refusals: { ...item.refusals, [userId]: (item.refusals?.[userId] ?? 0) + 1 },
           ...RELEASED,
         });
+        continue;
+      }
+
+      if (res.status === 400 && keptBy409 !== undefined) {
+        // The set is recorded (the 409 named it), but the PATCH carrying this
+        // row's newer values was refused for good: in practice the session
+        // was finished meanwhile, and the queue never amends a finished
+        // session (issue #628). Posting again would be answered 409 again and
+        // retrying the PATCH 400 again, so the row would stay failed, counted
+        // as unsaved for ever, and invite the user to log the set a second
+        // time. It is synced instead: the server holds exactly one set for
+        // it. Its local values become the server's when the 409 carried them,
+        // so the row shows what was saved; the refused edit is the one thing
+        // not applied, as for any edit sent after the session was finished,
+        // and the history editor can still make it.
+        // Any 400 here is handled so, not only a finished session: whatever
+        // the reason, the server holds the set and refuses these values, and
+        // a retry cannot change that. The refusal stays in `lastError`, which
+        // pendingSetUpdateState reports as 'refused', so an edit that ended
+        // here is shown to the user as not applied.
+        const data = (await res.json().catch(() => null)) as { error?: string } | null;
+        const refusal = data?.error ?? `HTTP ${res.status}`;
+        // Same check as the PATCH success below: a local edit that landed
+        // while the requests were out is kept, pending, for the next flush
+        // (which patches the named set), rather than overwritten.
+        const settled = await db.transaction('rw', db.pendingSets, async () => {
+          const latest = await db.pendingSets.get(item.localId);
+          const stillCurrent =
+            latest != null &&
+            latest.serverId === claimedServerId &&
+            latest.weight === sentPatch.weight &&
+            latest.reps === sentPatch.reps &&
+            latest.rir === sentPatch.rir;
+          await db.pendingSets.update(
+            item.localId,
+            stillCurrent
+              ? {
+                  status: 'synced',
+                  serverId: existingServerId,
+                  syncedAt: Date.now(),
+                  lastError: refusal,
+                  ...(keptBy409 ?? {}),
+                  ...owner,
+                  ...RELEASED,
+                }
+              : {
+                  status: 'pending',
+                  serverId: existingServerId,
+                  lastError: null,
+                  ...owner,
+                  ...RELEASED,
+                },
+          );
+          return stillCurrent;
+        });
+        if (settled) flushed += 1;
         continue;
       }
 
