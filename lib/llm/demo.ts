@@ -10,8 +10,9 @@ import { demoTodayWorkout } from './demo-today-workout';
 // ============================================================
 // Returns canned but realistic responses so the AI screens (weekly debrief,
 // chat coach, program generation) can be tried, screenshotted and recorded
-// without any API key or cost. Picks the response from markers in the system
-// prompt. Handy for contributors who want to see the UI before wiring a key.
+// without any API key or cost. Picks the response from the request's task
+// marker when it carries one, otherwise from markers in the system prompt.
+// Handy for contributors who want to see the UI before wiring a key.
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -168,9 +169,6 @@ function cannedResponse(system: string, userText = ''): string {
       : DEMO_SET_PARSE_STRENGTH;
   }
   if (system.includes('<adjustments>')) return DEBRIEF; // weekly debrief prompt
-  // "Plan today for me" (issue #539). Checked before program generation: both
-  // prompts ask for a SINGLE JSON object, only this one for a single session.
-  if (system.includes('ONE training session for today')) return demoTodayWorkout(userText);
   if (system.includes('SINGLE JSON object')) return JSON.stringify(DEMO_PROGRAM, null, 2); // program generation prompt
   // In-session chat: the appended payload JSON carries a "currentSession" key
   // only when a live session is attached (the quoted form cannot appear in the
@@ -189,6 +187,16 @@ function lastUserText(req: LlmCompletionRequest): string {
   return '';
 }
 
+// The canned answer of one request. A call that names its task (issue #611)
+// is routed on that marker first, so rewording its system prompt cannot send
+// it to another canned answer; the others still go by their prompt.
+export function demoAnswer(req: LlmCompletionRequest): string {
+  const userText = lastUserText(req);
+  // "Plan today for me" (issue #539): a draft built from the context sent.
+  if (req.task === 'today-workout') return demoTodayWorkout(userText);
+  return cannedResponse(req.system, userText);
+}
+
 export class DemoProvider implements LlmProvider {
   readonly id = 'demo' as const;
   readonly label = 'Demo';
@@ -201,11 +209,11 @@ export class DemoProvider implements LlmProvider {
 
   async complete(req: LlmCompletionRequest): Promise<LlmCompletionResult> {
     await delay(500);
-    return { text: cannedResponse(req.system, lastUserText(req)), modelUsed: 'demo' };
+    return { text: demoAnswer(req), modelUsed: 'demo' };
   }
 
   async *stream(req: LlmCompletionRequest): AsyncIterable<string> {
-    const text = cannedResponse(req.system, lastUserText(req));
+    const text = demoAnswer(req);
     for (const token of text.split(/(\s+)/)) {
       await delay(22);
       yield token;

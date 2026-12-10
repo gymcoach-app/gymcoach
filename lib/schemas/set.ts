@@ -88,8 +88,22 @@ export type SetUpdateInput = z.infer<typeof setUpdateSchema>;
 // offline never slips into a session that was closed in the meantime.
 const amendFlag = z.literal(true).optional();
 
+// Idempotency key of a set sent by the offline queue (issue #496): the local
+// id of the queued row (lib/indexeddb.ts `generateLocalId`). Optional, so a
+// client that sends none (history editor, older app versions) works as before.
+export const setClientKeySchema = z
+  .string()
+  .min(1)
+  .max(64)
+  .regex(/^[A-Za-z0-9_-]+$/, 'Invalid client key.');
+
 // POST /api/sessions/[id]/sets.
-export const setCreateSchema = setInputSchema.extend({ amend: amendFlag });
+export const setCreateSchema = setInputSchema.extend({
+  amend: amendFlag,
+  clientKey: setClientKeySchema.optional(),
+});
+
+export type SetCreateInput = z.infer<typeof setCreateSchema>;
 
 // PATCH /api/sets/[id] on a strength set. The set type is only applied to a
 // finished session; the live table sends none.
@@ -151,47 +165,4 @@ export function validateSetForCategory(
     return 'Speed, incline and resistance level are only valid on cardio exercises.';
   }
   return null;
-}
-
-// The values a new set row stores, from a set that passed setInputSchema and
-// validateSetForCategory. Cardio sets store weight = 0 / reps = 1 by
-// convention (the columns are NOT NULL; the UI never shows them for CARDIO
-// exercises) and no RIR; strength sets store none of the cardio fields. Shared
-// by POST /api/sessions/[id]/sets and the MCP log_session tool (issue #331),
-// so both write a set the same way.
-export function storedSetValues(
-  isCardio: boolean,
-  data: Pick<
-    SetInput,
-    | 'weight'
-    | 'reps'
-    | 'rir'
-    | 'durationSec'
-    | 'distanceM'
-    | 'avgHr'
-    | 'maxHr'
-    | 'speedKmh'
-    | 'inclinePct'
-    | 'resistanceLevel'
-    | 'notes'
-    | 'isWarmup'
-    | 'isDropSet'
-  >,
-) {
-  return {
-    weight: isCardio ? 0 : data.weight,
-    reps: isCardio ? 1 : data.reps,
-    rir: isCardio ? null : (data.rir ?? null),
-    durationSec: isCardio ? (data.durationSec ?? null) : null,
-    distanceM: isCardio ? (data.distanceM ?? null) : null,
-    avgHr: isCardio ? (data.avgHr ?? null) : null,
-    maxHr: isCardio ? (data.maxHr ?? null) : null,
-    // Machine settings (issue #558, slice 3), cardio only.
-    speedKmh: isCardio ? (data.speedKmh ?? null) : null,
-    inclinePct: isCardio ? (data.inclinePct ?? null) : null,
-    resistanceLevel: isCardio ? (data.resistanceLevel ?? null) : null,
-    notes: data.notes ?? null,
-    isWarmup: data.isWarmup ?? false,
-    isDropSet: data.isDropSet ?? false,
-  };
 }

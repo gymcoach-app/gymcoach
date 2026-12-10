@@ -173,3 +173,23 @@ describe('amend schemas (issue #389)', () => {
     }
   });
 });
+
+describe('setCreateSchema clientKey (issue #496)', () => {
+  const created = { exerciseId: 'ex1', setNumber: 1, weight: 60, reps: 10 };
+
+  it('is optional, so a client that sends none works as before', () => {
+    expect(setCreateSchema.parse(created).clientKey).toBeUndefined();
+  });
+
+  it('accepts the local ids the offline queue generates', () => {
+    for (const clientKey of ['loc_0123456789abcdef', 'loc_k3j2h1g0lq8x9z', 'local-1']) {
+      expect(setCreateSchema.parse({ ...created, clientKey }).clientKey).toBe(clientKey);
+    }
+  });
+
+  it('refuses an empty, oversized, non-string or unexpected-character key', () => {
+    for (const clientKey of ['', 'x'.repeat(65), 42, null, 'a b', 'a/b', 'é']) {
+      expect(setCreateSchema.safeParse({ ...created, clientKey }).success).toBe(false);
+    }
+  });
+});

@@ -1,4 +1,8 @@
 export const common = {
+  // The program "Plan today for me" saves its sessions in (issue #611),
+  // and a session of it whose workout was pruned.
+  generatedSessionsProgram: 'Generated sessions',
+  generatedSession: 'Generated session',
   metadata: {
     description: 'Strength training tracker and personal AI coach.',
   },

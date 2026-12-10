@@ -27,7 +27,7 @@ export const session = {
   planToday: {
     title: 'Bugünkü seansımı planla',
     description:
-      'Koç; toparlanmış kaslarına, ayırabildiğin süreye ve seçili spor salonunun ekipmanına göre tek bir seans hazırlar. Seans "Generated sessions" programına kaydedilir.',
+      'Koç, toparlanmış kaslardan, ayırabildiğin süreden ve seçili salonun ekipmanından bir seans hazırlar. İncele, sonra başlat: oluşturulan seanslar programına kaydedilir.',
     minutes: 'Ayırabildiğin süre',
     minutesOption: '{minutes} dk',
     focus: 'Odak',
@@ -39,12 +39,23 @@ export const session = {
       PUSH: 'İtiş',
       PULL: 'Çekiş',
     },
-    action: 'Planla ve başlat',
+    action: 'Seansımı planla',
     planning: 'Seansın planlanıyor...',
     error: 'Seans planlanamadı. Lütfen tekrar dene.',
     noAvailableExercise:
       'Kataloğundaki hiçbir egzersiz bu spor salonunda yapılamıyor. Başka bir salon seç veya ayarlardan ekipmanını gözden geçir.',
     rateLimited: 'Çok fazla istek. Lütfen biraz bekle.',
+    previewDescription: 'Bu seansı başlatana kadar hiçbir şey kaydedilmez.',
+    start: 'Bu seansı başlat',
+    regenerate: 'Yeniden oluştur',
+    exerciseSets: '{sets} x {min}-{max} tekrar',
+    exerciseCardio: '{minutes} dk',
+    adjustedTitle:
+      '{count, plural, one {# değer} other {# değer}} izin verilen aralıklara göre düzeltildi',
+    adjustedDescription:
+      'Yapay zeka, GymCoach’un kabul etmediği değerler döndürdü. Her biri izin verilen en yakın değere çekildi, asla daha ağır bir reçeteye değil.',
+    adjustedItem: '{exercise} - {field}: {received} → {used}',
+    notInGym: 'Bu seanstaki bir egzersiz artık bu salonda mevcut değil. Seansı yeniden oluştur.',
   },
   trainingGym: 'Bu seansın spor salonu',
   trainingGymDescription:

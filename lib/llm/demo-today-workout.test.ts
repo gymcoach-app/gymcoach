@@ -71,6 +71,7 @@ describe('demo provider: today session contract (issue #539)', () => {
     const { text } = await getLlmProvider().complete({
       system: TODAY_WORKOUT_SYSTEM_PROMPT,
       messages: [{ role: 'user', content: message() }],
+      task: 'today-workout',
     });
     const parsed = parseTodayWorkout(text);
     expect(parsed.ok).toBe(true);
@@ -78,6 +79,30 @@ describe('demo provider: today session contract (issue #539)', () => {
     expect(parsed.workout.exercises.length).toBeGreaterThanOrEqual(3);
     // Every exercise is one the context listed.
     expect(restrictToAllowedExercises(parsed.workout, CATALOG).ok).toBe(true);
+  });
+
+  // Issue #611: the demo routes this call on the request's task marker, not on
+  // a sentence of the system prompt, so a reworded prompt keeps the demo.
+  it('routes on the task marker, whatever the system prompt says', async () => {
+    process.env.LLM_PROVIDER = 'demo';
+    const { text } = await getLlmProvider().complete({
+      system: 'A reworded prompt that shares no sentence with the real one.',
+      messages: [{ role: 'user', content: message() }],
+      task: 'today-workout',
+    });
+    const parsed = parseTodayWorkout(text);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(restrictToAllowedExercises(parsed.workout, CATALOG).ok).toBe(true);
+  });
+
+  it('does not answer with a session from the prompt text alone', async () => {
+    process.env.LLM_PROVIDER = 'demo';
+    const { text } = await getLlmProvider().complete({
+      system: TODAY_WORKOUT_SYSTEM_PROMPT,
+      messages: [{ role: 'user', content: message() }],
+    });
+    expect(parseTodayWorkout(text).ok).toBe(false);
   });
 
   it('still answers the program prompt with a whole program', async () => {

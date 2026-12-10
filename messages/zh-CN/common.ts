@@ -2,6 +2,8 @@ import { common as english } from '../en/common';
 import type { MessageShape } from '@/i18n/message-types';
 
 export const common = {
+  generatedSessionsProgram: '生成的训练',
+  generatedSession: '生成的训练课',
   metadata: {
     description: '力量训练记录与 AI 私人健身教练。',
   },

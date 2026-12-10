@@ -283,19 +283,30 @@ enum ExerciseCategory {
 }
 
 model Program {
-  id          String    @id @default(cuid())
+  id          String      @id @default(cuid())
   userId      String
-  user        User      @relation(fields: [userId], references: [id])
+  user        User        @relation(fields: [userId], references: [id])
   name        String
   description String?
   phase       String
-  isActive    Boolean   @default(false)
-  startDate   DateTime  @default(now())
+  isActive    Boolean     @default(false)
+  startDate   DateTime    @default(now())
   endDate     DateTime?
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+  // What the program is (issue #611, additive): STANDARD for every program a
+  // user builds, imports or generates for review; GENERATED_SESSIONS for the
+  // one program "Plan today for me" saves its sessions in. The app finds that
+  // program by this marker, never by its name, and shows it under a
+  // translated label while it keeps its default name.
+  kind        ProgramKind @default(STANDARD)
   workouts    Workout[]
   sessions    Session[]
+}
+
+enum ProgramKind {
+  STANDARD
+  GENERATED_SESSIONS
 }
 
 model Workout {
@@ -305,8 +316,16 @@ model Workout {
   name      String
   dayOfWeek Int?
   order     Int
+  // Draft id of a "Plan today for me" session (issue #611, additive): set
+  // only on a workout saved by its Start step, NULL everywhere else. A retried
+  // Start with the same draft finds this workout instead of saving a second
+  // one, and only workouts carrying it are ever pruned from the generated
+  // sessions program.
+  draftId   String?
   exercises ProgramExercise[]
   sessions  Session[]
+
+  @@unique([programId, draftId])
 }
 
 model ProgramExercise {
@@ -565,8 +584,18 @@ model Set {
   // appears once, and on every row written before the column existed; readers
   // treat NULL as the first occurrence (lib/exercise-blocks.ts).
   block                          Int?
+  // Idempotency key of a set sent by the offline queue (issue #496, additive):
+  // the client's local id of the queued set (lib/sync.ts). A flush that took
+  // over a row from a tab that died mid-request sends it again with the same
+  // key, and POST /api/sessions/[id]/sets answers with the set already
+  // recorded instead of a second one (or a 409 when the payload differs).
+  // Unique per session, and so per user, since a session has one owner. NULL
+  // on every row written before the column and on every set sent without a key
+  // (history editor, imports, MCP, older clients); NULLs never collide.
+  clientKey                      String?
   completedAt                    DateTime      @default(now())
 
+  @@unique([sessionId, clientKey])
   @@index([exerciseId, completedAt])
   // Leading on gymEquipmentId so the FK referential action (ON DELETE SET
   // NULL, executed by Postgres since relationMode is unset) can locate the

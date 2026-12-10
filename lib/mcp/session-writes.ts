@@ -7,7 +7,8 @@ import type { Prisma } from '@/lib/prisma-client';
 import { databaseIdSchema } from '@/lib/schemas/gym-equipment';
 import { catalogNameLookup } from '@/lib/schemas/program-generation-normalize';
 import { pastSessionSchema, sessionUpdateSchema } from '@/lib/schemas/session';
-import { setInputSchema, storedSetValues, validateSetForCategory } from '@/lib/schemas/set';
+import { setInputSchema, validateSetForCategory } from '@/lib/schemas/set';
+import { storedSetFields } from '@/lib/set-idempotency';
 import { resolveSetEquipmentSnapshot } from '@/lib/set-equipment';
 import {
   MCP_IMPORT_KEY_MAX_CHARS,
@@ -28,7 +29,7 @@ import { addPreviewRows, type PreviewSnapshot } from '@/lib/mcp/write-preview';
 // applies, through the same code: the window and ownership rules of POST
 // /api/sessions/past (lib/past-session.ts), the bounds of a set
 // (setInputSchema), the cardio rule (validateSetForCategory) and the way a set
-// row is stored (storedSetValues), plus the goal re-derivation of a set added
+// row is stored (storedSetFields), plus the goal re-derivation of a set added
 // to a finished session.
 //
 // Idempotency: every call carries an importKey the agent picks for one
@@ -338,14 +339,17 @@ export async function logOwnedSession(
     await tx.set.create({
       data: {
         sessionId,
-        exerciseId: exercise.id,
         ...equipment,
-        setNumber,
-        ...storedSetValues(exercise.category === 'CARDIO', {
-          ...set,
-          weight: set.weight ?? 0,
-          reps: set.reps ?? 1,
-        }),
+        ...storedSetFields(
+          {
+            ...set,
+            exerciseId: exercise.id,
+            setNumber,
+            weight: set.weight ?? 0,
+            reps: set.reps ?? 1,
+          },
+          exercise.category === 'CARDIO',
+        ),
         block,
         completedAt: times[index]!,
       },

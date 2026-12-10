@@ -28,7 +28,7 @@ export const session = {
   planToday: {
     title: 'Plan mijn sessie van vandaag',
     description:
-      'De coach stelt één sessie samen op basis van de herstelde spieren, de tijd die je hebt en de apparatuur van de gekozen sportschool. Ze wordt opgeslagen in je programma "Generated sessions".',
+      'De coach stelt één sessie op uit de herstelde spieren, je beschikbare tijd en de uitrusting van de gekozen sportschool. Bekijk hem en start hem dan: hij wordt opgeslagen in je programma met gegenereerde sessies.',
     minutes: 'Beschikbare tijd',
     minutesOption: '{minutes} min',
     focus: 'Focus',
@@ -40,12 +40,24 @@ export const session = {
       PUSH: 'Duwen',
       PULL: 'Trekken',
     },
-    action: 'Plannen en starten',
+    action: 'Plan mijn sessie',
     planning: 'Je sessie wordt gepland...',
     error: 'Kon geen sessie plannen. Probeer het opnieuw.',
     noAvailableExercise:
       'Geen enkele oefening uit je catalogus is beschikbaar in deze sportschool. Kies een andere sportschool of controleer de apparatuur in de instellingen.',
     rateLimited: 'Te veel verzoeken. Wacht even.',
+    previewDescription: 'Er wordt niets opgeslagen tot je deze sessie start.',
+    start: 'Deze sessie starten',
+    regenerate: 'Opnieuw genereren',
+    exerciseSets: '{sets} x {min}-{max} herh.',
+    exerciseCardio: '{minutes} min',
+    adjustedTitle:
+      '{count, plural, one {# waarde aangepast} other {# waarden aangepast}} aan de toegestane bereiken',
+    adjustedDescription:
+      'De AI gaf waarden die GymCoach niet accepteert. Elke waarde is naar de dichtstbijzijnde toegestane waarde gezet, nooit naar een zwaarder voorschrift.',
+    adjustedItem: '{exercise} - {field}: {received} → {used}',
+    notInGym:
+      'Een oefening van deze sessie is niet meer beschikbaar in deze sportschool. Genereer de sessie opnieuw.',
   },
   trainingGym: 'Sportschool voor deze sessie',
   trainingGymDescription:

@@ -7,9 +7,11 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { getTrainingDisplayName } from '@/i18n/training-names';
+import { programDisplayName } from '@/lib/generated-sessions';
 
 export default async function ProgramsPage() {
   const t = await getTranslations('programs');
+  const common = await getTranslations('common');
   const format = await getFormatter();
   const locale = await getLocale();
   const session = await requireSession();
@@ -63,7 +65,9 @@ export default async function ProgramsPage() {
                     <CardHeader className="pb-3">
                       <div className="flex items-start justify-between gap-3">
                         <CardTitle className="text-base">
-                          {getTrainingDisplayName(p.name, locale)}
+                          {programDisplayName(p, common('generatedSessionsProgram'), (name) =>
+                            getTrainingDisplayName(name, locale),
+                          )}
                         </CardTitle>
                         {p.isActive && <Badge>{t('active')}</Badge>}
                       </div>
