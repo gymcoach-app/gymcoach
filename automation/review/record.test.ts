@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PullState } from '../publish/gate';
-import { UsageError, checkRecord, parseRecordArgs } from './record';
+import { CREATED_AT_SKEW_MS, UsageError, checkRecord, parseRecordArgs } from './record';
 import type { StructuredReview } from './schema';
 
 const HEAD = 'a'.repeat(40);
@@ -90,5 +90,37 @@ describe('record CLI', () => {
     expect(
       checkRecord(review, 7, live, { login: 'someone', id: 999 }, MAINTAINERS).map((x) => x.code),
     ).toEqual(['not-maintainer']);
+  });
+
+  it('refuses a createdAt ahead of the clock beyond the skew (lesson L68)', () => {
+    // The #633 case: createdAt 12:00:00Z on a record posted at 10:44:47Z.
+    const now = Date.parse('2026-12-09T10:44:47Z');
+    const at = (createdAt: string, opts: { headMoved?: boolean } = {}) =>
+      checkRecord({ ...review, createdAt }, 7, live, ME, MAINTAINERS, { ...opts, now });
+    const placeholder = at('2026-12-09T12:00:00Z');
+    expect(placeholder.map((x) => x.code)).toEqual(['created-in-future']);
+    expect(placeholder[0]!.detail).toContain('date -u +%Y-%m-%dT%H:%M:%SZ');
+    expect(at('2026-12-09T12:00:00Z', { headMoved: true }).map((x) => x.code)).toEqual([
+      'created-in-future',
+    ]);
+    // Within the skew, at the clock, and in the past all post.
+    const edge = new Date(now + CREATED_AT_SKEW_MS).toISOString();
+    const beyond = new Date(now + CREATED_AT_SKEW_MS + 1000).toISOString();
+    expect(at(edge)).toEqual([]);
+    expect(at('2026-12-09T10:44:47Z')).toEqual([]);
+    expect(at('2026-12-09T08:00:00Z')).toEqual([]);
+    expect(at(beyond).map((x) => x.code)).toEqual(['created-in-future']);
+    // Offsets count: 12:00+02:00 is 10:00Z, in the past.
+    expect(at('2026-12-09T12:00:00+02:00')).toEqual([]);
+    expect(at('2026-12-09T13:00:00+02:00').map((x) => x.code)).toEqual(['created-in-future']);
+  });
+
+  it('fails closed on a createdAt the clock check cannot read', () => {
+    const now = Date.parse('2026-12-09T10:44:47Z');
+    expect(
+      checkRecord({ ...review, createdAt: '2026-12-09T10:00:00+02' }, 7, live, ME, MAINTAINERS, {
+        now,
+      }).map((x) => x.code),
+    ).toEqual(['created-at-unreadable']);
   });
 });

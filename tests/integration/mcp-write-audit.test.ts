@@ -702,13 +702,43 @@ describe('MCP write audit retention', () => {
     ]);
   });
 
+  async function createToken(userId: string, id: string, revoked = false) {
+    return db.mcpAccessToken.create({
+      data: {
+        id,
+        userId,
+        name: id,
+        tokenHash: `hash-${id}`,
+        tokenPrefix: 'gmc_test...',
+        scopes: ['programs:write'],
+        revokedAt: revoked ? new Date('2026-12-01T00:00:00.000Z') : null,
+      },
+    });
+  }
+
+  function failureRow(userId: string, tokenId: string, index: number, now: Date) {
+    return {
+      userId,
+      tokenId,
+      tool: 'activate_program',
+      scope: 'programs:write',
+      outcome: 'ERROR' as const,
+      errorCode: 'not_found',
+      argsHash: String(index).padStart(64, '0'),
+      argsSummary: { tokenId, index },
+      createdAt: new Date(now.getTime() - index * 60_000),
+    };
+  }
+
   // Review of #637: the failure cap is per account, but it never takes the
-  // newest failure of a token, so one token's flood cannot erase the traces
-  // of the others.
-  it("keeps every token's newest failure under the failure cap", async () => {
+  // newest failure of a live token, so one token's flood cannot erase the
+  // traces of the others.
+  it("keeps every live token's newest failure under the failure cap", async () => {
     const owner = await db.user.create({
       data: { email: 'mcp-audit-retention-per-token@test.dev', passwordHash: 'x' },
     });
+    await createToken(owner.id, 'token-quiet');
+    await createToken(owner.id, 'token-flood');
     const now = new Date('2026-12-09T12:00:00.000Z');
     const row = (tokenId: string, index: number) => ({
       userId: owner.id,
@@ -742,6 +772,99 @@ describe('MCP write audit retention', () => {
       { tokenId: 'token-flood', index: 2 },
       { tokenId: 'token-quiet', index: 30 },
     ]);
+  });
+
+  // Issue #640: the newest failure of a revoked token, of another user's
+  // token or of no token at all is not spared, so a stream of short-lived
+  // tokens cannot grow the spared rows toward the total cap and push the OK
+  // rows out.
+  it("spares only the user's own unrevoked tokens, and the OK rows survive", async () => {
+    const owner = await db.user.create({
+      data: { email: 'mcp-audit-retention-revoked@test.dev', passwordHash: 'x' },
+    });
+    const stranger = await db.user.create({
+      data: { email: 'mcp-audit-retention-revoked-b@test.dev', passwordHash: 'x' },
+    });
+    await createToken(owner.id, 'token-live');
+    for (let index = 0; index < 4; index += 1) {
+      await createToken(owner.id, `token-revoked-${index}`, true);
+    }
+    await createToken(stranger.id, 'token-foreign');
+    const now = new Date('2026-12-09T12:00:00.000Z');
+    await db.mcpWriteAudit.createMany({
+      data: [
+        // Two OK rows, older than every failure.
+        ...[50, 51].map((index) => ({
+          userId: owner.id,
+          tokenId: 'token-live',
+          tool: 'activate_program',
+          scope: 'programs:write',
+          outcome: 'OK' as const,
+          argsHash: String(index).padStart(64, '0'),
+          argsSummary: { tokenId: 'token-live', index },
+          createdAt: new Date(now.getTime() - index * 60_000),
+        })),
+        failureRow(owner.id, 'token-live', 40, now),
+        ...[0, 1, 2, 3].map((index) =>
+          failureRow(owner.id, `token-revoked-${index}`, 30 + index, now),
+        ),
+        failureRow(owner.id, 'token-foreign', 35, now),
+        failureRow(owner.id, 'token-unknown', 36, now),
+        ...Array.from({ length: 5 }, (_, index) => failureRow(owner.id, 'token-live', index, now)),
+      ],
+    });
+
+    await pruneMcpWriteAudit(owner.id, { now, maxRows: 8, maxFailureRows: 3 });
+    const kept = await db.mcpWriteAudit.findMany({
+      where: { userId: owner.id },
+      orderBy: { createdAt: 'desc' },
+      select: { outcome: true, argsSummary: true },
+    });
+    expect(
+      kept.map((entry) => [(entry.argsSummary as { index: number }).index, entry.outcome]),
+    ).toEqual([
+      [0, 'ERROR'],
+      [1, 'ERROR'],
+      [2, 'ERROR'],
+      [50, 'OK'],
+      [51, 'OK'],
+    ]);
+  });
+
+  it('spares at most maxSparedFailureRows rows, the newest', async () => {
+    const owner = await db.user.create({
+      data: { email: 'mcp-audit-retention-spared-cap@test.dev', passwordHash: 'x' },
+    });
+    for (let index = 0; index < 4; index += 1) {
+      await createToken(owner.id, `token-capped-${index}`);
+    }
+    const now = new Date('2026-12-09T12:00:00.000Z');
+    await db.mcpWriteAudit.createMany({
+      data: [
+        ...[0, 1, 2, 3].map((index) =>
+          failureRow(owner.id, `token-capped-${index}`, 20 + index, now),
+        ),
+        ...Array.from({ length: 5 }, (_, index) =>
+          failureRow(owner.id, 'token-capped-0', index, now),
+        ),
+      ],
+    });
+
+    await pruneMcpWriteAudit(owner.id, {
+      now,
+      maxRows: 100,
+      maxFailureRows: 2,
+      maxSparedFailureRows: 2,
+    });
+    const kept = await db.mcpWriteAudit.findMany({
+      where: { userId: owner.id },
+      orderBy: { createdAt: 'desc' },
+      select: { argsSummary: true },
+    });
+    // The failure cap keeps indexes 0 and 1. The newest failures of the live
+    // tokens are 0, 21, 22 and 23; the spared cap takes the two newest, 0
+    // (already kept) and 21.
+    expect(kept.map((entry) => (entry.argsSummary as { index: number }).index)).toEqual([0, 1, 21]);
   });
 
   it('prunes on a write call, at most once per interval', async () => {
