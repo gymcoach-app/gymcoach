@@ -492,6 +492,9 @@ function testGlobalHitsIn(source: ts.SourceFile): Hit[] {
       target.operatorToken.kind === ts.SyntaxKind.EqualsToken
     ) {
       // `[w = fallback] = x`, `({ a: w = fallback } = x)`: either value.
+      // The fallback edge is also added by the generic walk of assignments,
+      // which visits `w = fallback` as one; it is kept here so this branch
+      // states both values on its own (an equivalent mutant, review of #504).
       addTarget(target.left, expr, path);
       addTarget(target.left, target.right, []);
     } else addPatternEdges(target, expr, path);

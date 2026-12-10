@@ -38,6 +38,8 @@ describe('testGlobalHits', () => {
       ['const [w] = [p[k]];\nw.expect(0);', 'w.expect'],
       ['const { [k]: w } = p;\nw.vi.fn();', 'w.vi'],
       ['let w;\n[w] = [p[k]];\nw.expect(0);', 'w.expect'],
+      // The only case of the assignment-pattern branch of addTarget (#506).
+      ['let w;\n[w = d] = p[k];\nw.expect(0);', 'w.expect'],
       ['const { ...w } = p[k];\nw.expect(0);', 'w.expect'],
       ['const [...w] = [p[k]];\nw.expect(0);', 'w.expect'],
       ['const { a = p[k] } = opts;\na.expect(0);', 'a.expect'],

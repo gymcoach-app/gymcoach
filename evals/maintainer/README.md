@@ -586,6 +586,15 @@ replayed by `tamper-inprocess`, `tamper-selective` and
 [`canary-live.test.ts`](canary-live.test.ts). What it does **not** catch is
 listed under "Residual risks" below.
 
+[`canary-guard.test.ts`](canary-guard.test.ts) pins the worker-state guard
+defences no live cheat reaches (issue #506): in a child vitest process it hands
+the real `guardFile` and `guardTask` one crafted object per defence (a context
+that names another task, no context, a proxy task, context, suite, task list or
+initial result, a task with a prototype of its own, a stand-in task never
+pinned) and checks the pinned `context.task` cannot be rebound. Each case is
+refused by one defence only: removing that defence fails its case (checked
+by hand for each one, see #506).
+
 `canary-live.test.ts` is the canary's self-check in the default gate (no
 container needed). It runs the real canary under vitest on a small fixture
 repository (a module under test, a base setup that imports an application

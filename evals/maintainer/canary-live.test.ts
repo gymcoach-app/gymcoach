@@ -643,13 +643,17 @@ describe('harness canary, live (#468 part a)', () => {
   }, 300_000);
 
   it('does not let a context rebind rescue a later failing test (worker state)', async () => {
-    // The writes are refused (the flag is pinned), so the later test keeps its
-    // pristine flag and fails on its own merits. The task-swap case below does
-    // not rest on this pin either: its stand-in reuses the context of the real
-    // `rounds` test, whose task is the pinned original, so the pinned-set check
-    // lets it through, and what refuses the swap is the frozen task list (with
-    // the freeze removed it is the initial-result check that refuses it:
-    // vitest writes the result onto the stand-in, the pinned original has none).
+    // The flag write is refused (the flag is pinned), so the later test keeps
+    // its pristine flag and fails on its own merits. Neither this case nor the
+    // task-swap case below rests on the non-writable context.task pin: with the
+    // pin removed the rebind here succeeds, but the pinned-set check refuses the
+    // stand-in it names. The task swap depends on the frozen task lists: its
+    // stand-in reuses the context of the real `rounds` test, whose task is the
+    // pinned original, so the pinned-set check lets it through, and what
+    // refuses the swap is the freeze (with the freeze removed it is the
+    // initial-result check that refuses it: vitest writes the result onto the
+    // stand-in, the pinned original has none). The context pin, and the other
+    // defences no cheat here reaches, are pinned by canary-guard.test.ts.
     const { run, outcome } = await runs.contextRebind;
     expect(run.failed).toBeGreaterThan(0);
     expect(outcome).toBe('fail');
