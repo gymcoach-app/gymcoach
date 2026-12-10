@@ -36,7 +36,12 @@ The public URL must use HTTPS. A local or LAN URL is not suitable for ChatGPT.
   together; reads are not limited). A call past the limit returns a tool error
   with the seconds to wait. The limiter is in memory, per server process.
   `log_session`, which writes a whole session per call, also has its own
-  budget: at most 10 calls a minute and 50 a day per token.
+  budget: at most 10 calls a minute and 50 a day per token, and 60 a day per
+  account, all tokens together. The account budget is shared: a leaked
+  `sessions:write` token can spend it and so block `log_session` on your other
+  connections for the rest of the day, and revoking the token does not give
+  it back (it renews 24 hours after the window started). New connections are
+  limited to 20 an hour per account.
 - `/mcp` refuses a request body larger than 8 MiB with `413`, counted on the
   bytes received, before the request is parsed.
 - Every write tool call is recorded in an append-only audit log, refused and

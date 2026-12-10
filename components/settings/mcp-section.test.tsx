@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { McpScope } from '@/lib/mcp/scopes';
@@ -182,5 +182,53 @@ describe('McpSection', () => {
     expect(await screen.findByText('No write calls yet.')).toBeInTheDocument();
     await user.click(second!);
     expect(await screen.findByText('Could not load the recent calls.')).toBeInTheDocument();
+  });
+
+  // Issue #623: hiding and showing again while a load is pending starts a
+  // second load; the first one, answering last, must not replace it.
+  it('shows the latest load when an earlier one answers after it', async () => {
+    const entry = (id: string, tool: string) => ({
+      id,
+      createdAt: '2026-01-02T10:00:00.000Z',
+      tool,
+      outcome: 'ok',
+      errorCode: null,
+    });
+    let answerFirst: (response: Response) => void = () => {};
+    const fetchMock = vi
+      .fn(async (_url: RequestInfo | URL) => Response.json({ entries: [] }))
+      .mockImplementationOnce(
+        () =>
+          new Promise<Response>((resolve) => {
+            answerFirst = resolve;
+          }),
+      )
+      .mockResolvedValueOnce(Response.json({ entries: [entry('new', 'update_program_metadata')] }));
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+    render(
+      <McpSection
+        grantableScopes={GRANTABLE}
+        initialTokens={[token({ id: 'tok-1', name: 'A' })]}
+      />,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Recent calls' }));
+    await user.click(screen.getByRole('button', { name: 'Hide recent calls' }));
+    await user.click(screen.getByRole('button', { name: 'Recent calls' }));
+    const region = await screen.findByRole('region', {
+      name: 'Recent write calls of this connection',
+    });
+    expect(await within(region).findByText('update_program_metadata')).toBeInTheDocument();
+
+    // The stale answer arrives and runs through its handlers.
+    await act(async () => {
+      answerFirst(Response.json({ entries: [entry('old', 'activate_program')] }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(within(region).getByText('update_program_metadata')).toBeInTheDocument();
+    expect(within(region).queryByText('activate_program')).not.toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });

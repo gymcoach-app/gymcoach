@@ -103,6 +103,22 @@ describe('PUT /api/program-exercises/[id] (issue #426)', () => {
     );
   });
 
+  // Issue #629 (review of #637): two swaps of different rows to one exercise
+  // run their check under the workout lock, so only one of them saves.
+  it('keeps one row when two swaps to the same exercise race', async () => {
+    const { user, squat, workout, benchRow, rowRow } = await seed('put-race@test.dev');
+    mockUserId.mockResolvedValue(user.id);
+
+    const responses = await Promise.all([
+      put(benchRow.id, { exerciseId: squat.id, ...targets }),
+      put(rowRow.id, { exerciseId: squat.id, ...targets }),
+    ]);
+    expect(responses.map((response) => response.status).sort()).toEqual([200, 409]);
+    expect(
+      await db.programExercise.count({ where: { workoutId: workout.id, exerciseId: squat.id } }),
+    ).toBe(1);
+  });
+
   it('still replaces with an exercise the workout does not hold', async () => {
     const { user, squat, rowRow } = await seed('put-new@test.dev');
     mockUserId.mockResolvedValue(user.id);

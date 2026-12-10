@@ -1,8 +1,13 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '@/lib/db';
-import { consumeMcpWriteQuota, MCP_WRITE_RATE_LIMIT } from '@/lib/mcp/limits';
+import {
+  consumeMcpDryRunQuota,
+  consumeMcpWriteQuota,
+  MCP_DRY_RUN_RATE_LIMIT,
+  MCP_WRITE_RATE_LIMIT,
+} from '@/lib/mcp/limits';
 import {
   createGymCoachMcpServer,
   GYMCOACH_MCP_PREVIEW_TOOLS,
@@ -832,6 +837,32 @@ describe('MCP write preview (dryRun)', () => {
     }
     expect(await userState(owner.user.id)).toBe(ownerBefore);
     expect(await userState(intruder.user.id)).toBe(intruderBefore);
+  });
+
+  // Issue #629: a dry run over its own limit is refused before any database
+  // work, and is not audited (the dry-run budget is not the write budget).
+  it('refuses a dry run over its own limit without a transaction or an audit row', async () => {
+    const { user, calls } = await seed('mcp-preview-dry-run-limit@test.dev');
+    const tokenId = 'token-preview-dry-run-limit';
+    const client = await connect(user.id, tokenId, GRANTABLE);
+    for (let i = 0; i < MCP_DRY_RUN_RATE_LIMIT; i++) consumeMcpDryRunQuota(tokenId);
+    const before = await userState(user.id);
+    const transaction = vi.spyOn(db, '$transaction');
+    const auditInsert = vi.spyOn(db.mcpWriteAudit, 'create');
+    try {
+      for (const [tool, args] of calls) {
+        const response = await dryRun(client, tool, args);
+        expect(response.isError, tool).toBe(true);
+        expect(textOf(response), tool).toContain('Too many dry runs');
+      }
+      expect(transaction).not.toHaveBeenCalled();
+      expect(auditInsert).not.toHaveBeenCalled();
+    } finally {
+      transaction.mockRestore();
+      auditInsert.mockRestore();
+    }
+    expect(await userState(user.id)).toBe(before);
+    expect(await db.mcpWriteAudit.count({ where: { userId: user.id } })).toBe(0);
   });
 
   it('spends the dry-run budget, not the write budget', async () => {

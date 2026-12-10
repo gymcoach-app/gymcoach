@@ -103,6 +103,17 @@ async function seed(email: string) {
       equipmentType: 'CARDIO',
     },
   });
+  // Adds the bodyweight to its load: the only kind of exercise whose logged
+  // sets make log_session read the bodyweight.
+  const pullUp = await db.exercise.create({
+    data: {
+      userId: user.id,
+      name: 'Pull-up',
+      muscleGroup: 'BACK_WIDTH',
+      category: 'COMPOUND',
+      usesBodyweight: true,
+    },
+  });
   const program = await db.program.create({
     data: { userId: user.id, name: `Program ${email}`, phase: 'Base' },
   });
@@ -164,7 +175,7 @@ async function seed(email: string) {
       completedAt: new Date(daysAgo(10).getTime() + 30 * 60 * 1000),
     },
   });
-  return { user, gym, squat, rower, program, workout, rack, existing };
+  return { user, gym, squat, rower, pullUp, program, workout, rack, existing };
 }
 
 function sheet(overrides: Record<string, unknown> = {}) {
@@ -805,8 +816,9 @@ describe('MCP log_session', () => {
         },
       ],
       [
+        // Read for an exercise that adds the bodyweight (issue #636).
         'bodyweight',
-        () => sheet(),
+        () => sheet({ exercises: [{ name: 'Pull-up', sets: [{ weight: 0, reps: 8 }] }] }),
         ({ user }) => db.user.update({ where: { id: user.id }, data: { bodyweight: 81 } }),
       ],
       [
@@ -851,6 +863,58 @@ describe('MCP log_session', () => {
       expect(textOf(stale), label).toContain('Preview conflict');
       expect(await trainingState(seeded.user.id), label).toBe(before);
     }
+  });
+
+  // Issue #636: the token covers what the write reads, nothing more. Without
+  // an exercise that adds the bodyweight, a weigh-in is not read; a link of
+  // the named equipment to an exercise outside the call is not read either.
+  it('keeps a preview valid across a weigh-in and a link the write does not read', async () => {
+    const seeded = await seed('log-reads-unread@test.dev');
+    const client = await connect(seeded.user.id);
+    const args = sheet({
+      exercises: [
+        { name: 'Back Squat', sets: [{ weight: 100, reps: 5, gymEquipmentId: seeded.rack.id }] },
+      ],
+    });
+    const preview = (
+      await logSession(client, args, { dryRun: true } as unknown as { confirmed: true })
+    ).structuredContent as unknown as PreviewResult;
+    await db.user.update({ where: { id: seeded.user.id }, data: { bodyweight: 81 } });
+    await db.gymEquipmentExercise.create({
+      data: { equipmentId: seeded.rack.id, exerciseId: seeded.pullUp.id },
+    });
+
+    const confirmed = await logSession(client, args, {
+      confirmed: true,
+      previewToken: preview.previewToken,
+    } as { confirmed: true });
+    expect(confirmed.isError, textOf(confirmed)).toBeFalsy();
+    expect((confirmed.structuredContent as unknown as LogResult).session.setCount).toBe(1);
+  });
+
+  it('refuses a confirmation when the named equipment lost its link to an exercise of the call', async () => {
+    const seeded = await seed('log-reads-link@test.dev');
+    const client = await connect(seeded.user.id);
+    const args = sheet({
+      exercises: [
+        { name: 'Back Squat', sets: [{ weight: 100, reps: 5, gymEquipmentId: seeded.rack.id }] },
+      ],
+    });
+    const preview = (
+      await logSession(client, args, { dryRun: true } as unknown as { confirmed: true })
+    ).structuredContent as unknown as PreviewResult;
+    await db.gymEquipmentExercise.deleteMany({
+      where: { equipmentId: seeded.rack.id, exerciseId: seeded.squat.id },
+    });
+    const before = await trainingState(seeded.user.id);
+
+    const stale = await logSession(client, args, {
+      confirmed: true,
+      previewToken: preview.previewToken,
+    } as { confirmed: true });
+    expect(stale.isError).toBe(true);
+    expect(textOf(stale)).toContain('Preview conflict');
+    expect(await trainingState(seeded.user.id)).toBe(before);
   });
 
   it('keeps a preview valid when only the active gym changed and the call names its gym', async () => {
