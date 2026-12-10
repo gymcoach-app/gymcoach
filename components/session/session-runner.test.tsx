@@ -35,6 +35,10 @@ type EquipmentOption = {
 };
 type TableProps = {
   programExercise: { id: string };
+  onUpdateSet: (
+    set: PendingSet,
+    values: { weight: number; reps: number; rir: number | null },
+  ) => Promise<void>;
   equipmentOptions?: EquipmentOption[];
   loadConstraints?: { weightOptions?: number[] } | null;
   onEquipmentWeightsUpdated?: (equipment: EquipmentOption, updatedExerciseIds: string[]) => void;
@@ -50,6 +54,7 @@ const harness = vi.hoisted(() => ({
   tableUnmounts: 0,
   refresh: vi.fn(),
   vibrate: vi.fn(),
+  toast: { success: vi.fn(), warning: vi.fn(), error: vi.fn(), info: vi.fn() },
 }));
 
 vi.mock('next/navigation', () => ({
@@ -60,6 +65,7 @@ vi.mock('next/link', () => ({
     <a href={href}>{children}</a>
   ),
 }));
+vi.mock('sonner', () => ({ toast: harness.toast }));
 vi.mock('dexie-react-hooks', () => ({ useLiveQuery: () => harness.liveSets }));
 vi.mock('@/lib/indexeddb', () => ({ generateLocalId: () => 'local-1', getDB: vi.fn() }));
 vi.mock('@/lib/sync', () => ({
@@ -802,6 +808,115 @@ describe('SessionRunner repeated exercise blocks (issue #429)', () => {
     expect(queueSet).toHaveBeenCalledWith(
       expect.objectContaining({ sessionId: 's1', userId: 'u1' }),
     );
+  });
+});
+
+// Editing a logged set from the live table (issue #628, #496): the runner
+// writes the edit, flushes, then reports what the queue made of it.
+describe('SessionRunner set edits', () => {
+  const stored: PendingSet = {
+    localId: 'l1',
+    sessionId: 's1',
+    userId: 'u1',
+    exerciseId: 'bench',
+    setNumber: 1,
+    weight: 80,
+    reps: 6,
+    rir: null,
+    notes: null,
+    isWarmup: false,
+    isDropSet: false,
+    createdAt: 1,
+    status: 'synced',
+    serverId: 'srv-1',
+    attempts: 0,
+    lastError: null,
+  } as PendingSet;
+
+  // One IndexedDB row behind get/update; get returns a copy, as Dexie does.
+  async function editWith(afterFlush: Partial<PendingSet>) {
+    const { getDB } = await import('@/lib/indexeddb');
+    const { flushPendingSets, pendingSetUpdateState } = await import('@/lib/sync');
+    const actual = await vi.importActual<typeof import('@/lib/sync')>('@/lib/sync');
+    const current: PendingSet = { ...stored };
+    const update = vi.fn(async (_id: string, patch: Partial<PendingSet>) => {
+      Object.assign(current, patch);
+      return 1;
+    });
+    vi.mocked(getDB).mockReturnValue({
+      pendingSets: { get: vi.fn(async () => ({ ...current })), update },
+    } as unknown as ReturnType<typeof getDB>);
+    vi.mocked(pendingSetUpdateState).mockImplementation(actual.pendingSetUpdateState);
+    harness.liveSets = [stored];
+    await renderRunner(runner([row('bench', 1)]));
+    // Only the flush the edit triggers settles the row, not the mount's.
+    vi.mocked(flushPendingSets).mockImplementation(async () => {
+      Object.assign(current, afterFlush);
+      return { flushed: 1, failed: 0, pending: 0, droppedEquipment: [] };
+    });
+    let outcome: unknown = 'resolved';
+    await act(async () => {
+      await table()
+        .onUpdateSet(stored, { weight: 90, reps: 5, rir: 1 })
+        .catch((error: unknown) => {
+          outcome = error;
+        });
+    });
+    return { current, update, outcome };
+  }
+
+  beforeEach(() => {
+    for (const fn of Object.values(harness.toast)) fn.mockClear();
+  });
+
+  afterEach(async () => {
+    const { getDB } = await import('@/lib/indexeddb');
+    const { flushPendingSets, pendingSetUpdateState } = await import('@/lib/sync');
+    vi.mocked(getDB).mockReset();
+    vi.mocked(flushPendingSets).mockReset();
+    vi.mocked(pendingSetUpdateState).mockReset();
+  });
+
+  it('reports an edit the server refused as an error, not as updated, and keeps what the server kept', async () => {
+    // The queue synced the row to the set the server holds, with the values
+    // the server kept and the refusal in lastError (lib/sync.ts, 'refused').
+    const { current, update, outcome } = await editWith({
+      status: 'synced',
+      weight: 80,
+      reps: 6,
+      rir: null,
+      lastError: 'Session already finished.',
+    });
+
+    expect(harness.toast.error).toHaveBeenCalledWith('Could not update set');
+    expect(harness.toast.success).not.toHaveBeenCalled();
+    expect(harness.toast.warning).not.toHaveBeenCalled();
+    expect(outcome).toEqual(new Error('Session already finished.'));
+    // Only the edit itself was written: the row is not restored over the
+    // values the server kept.
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(current).toMatchObject({ status: 'synced', weight: 80, reps: 6, rir: null });
+  });
+
+  it('reports an edit the server applied as updated', async () => {
+    const { outcome } = await editWith({ status: 'synced', lastError: null });
+
+    expect(harness.toast.success).toHaveBeenCalledWith('Set updated');
+    expect(harness.toast.error).not.toHaveBeenCalled();
+    expect(outcome).toBe('resolved');
+  });
+
+  it('restores the previous values of an edit marked failed', async () => {
+    const { current, update, outcome } = await editWith({
+      status: 'failed',
+      lastError: 'Session already finished.',
+    });
+
+    expect(harness.toast.error).toHaveBeenCalledWith('Could not update set');
+    expect(harness.toast.success).not.toHaveBeenCalled();
+    expect(outcome).toEqual(new Error('Session already finished.'));
+    expect(update).toHaveBeenCalledTimes(2);
+    expect(current).toMatchObject({ status: 'synced', weight: 80, reps: 6, serverId: 'srv-1' });
   });
 });
 

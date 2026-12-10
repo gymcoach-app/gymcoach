@@ -1141,14 +1141,53 @@ describe('per-account offline queue (#490)', () => {
       expect(second).toMatchObject({ flushed: 0, failed: 0, pending: 0 });
     });
 
-    it('keeps the local values when the 409 did not carry the stored set', async () => {
-      // An older server names the set but not its values: the row is still
-      // synced to it rather than left failed for ever.
+    it('reads the stored set back from its session when the 409 did not carry it (#496)', async () => {
+      // An older server names the set but not its values: the row is synced
+      // to it, with the values read back from the session, not the refused
+      // local ones.
+      const rows = queue().filter((row) => row.localId === 'a1');
+      mockGetDB.mockReturnValue(rowsDB(rows));
+      const fetchMock = vi
+        .spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(jsonResponse(409, { error: 'Conflict.', existingId: 'srv/old' }))
+        .mockResolvedValueOnce(jsonResponse(400, { error: 'Session already finished.' }))
+        .mockResolvedValueOnce(
+          jsonResponse(200, {
+            id: rows[0]!.sessionId,
+            sets: [
+              { id: 'srv-other', weight: 100, reps: 1, rir: 0 },
+              { id: 'srv/old', weight: 80, reps: 6, rir: null },
+            ],
+          }),
+        );
+
+      const result = await flushPendingSets('user-a');
+
+      expect(result).toMatchObject({ flushed: 1, failed: 0, pending: 0 });
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      expect(fetchMock.mock.calls[2]?.[0]).toBe(
+        `/api/sessions/${encodeURIComponent(rows[0]!.sessionId)}`,
+      );
+      expect(rows[0]).toMatchObject({
+        status: 'synced',
+        serverId: 'srv/old',
+        weight: 80,
+        reps: 6,
+        rir: null,
+        lastError: 'Session already finished.',
+      });
+    });
+
+    it('keeps the local values, reported as refused, when the stored set cannot be read back', async () => {
+      // Neither the 409 nor the session read gives the stored values: the
+      // row is still synced to the set rather than left failed for ever, and
+      // its lastError reports the edit as not applied.
       const rows = queue().filter((row) => row.localId === 'a1');
       mockGetDB.mockReturnValue(rowsDB(rows));
       vi.spyOn(globalThis, 'fetch')
         .mockResolvedValueOnce(jsonResponse(409, { error: 'Conflict.', existingId: 'srv-old' }))
-        .mockResolvedValueOnce(jsonResponse(400, { error: 'Session already finished.' }));
+        .mockResolvedValueOnce(jsonResponse(400, { error: 'Session already finished.' }))
+        .mockResolvedValueOnce(jsonResponse(404, { error: 'Session not found.' }));
 
       const result = await flushPendingSets('user-a');
 
@@ -1158,7 +1197,24 @@ describe('per-account offline queue (#490)', () => {
         serverId: 'srv-old',
         weight: 82.5,
         reps: 7,
+        lastError: 'Session already finished.',
       });
+      expect(pendingSetUpdateState(rows[0])).toBe('refused');
+    });
+
+    it('keeps the local values when the session read omits the set or its values', async () => {
+      const rows = queue().filter((row) => row.localId === 'a1');
+      mockGetDB.mockReturnValue(rowsDB(rows));
+      vi.spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(jsonResponse(409, { error: 'Conflict.', existingId: 'srv-old' }))
+        .mockResolvedValueOnce(jsonResponse(400, { error: 'Session already finished.' }))
+        .mockResolvedValueOnce(
+          jsonResponse(200, { sets: [{ id: 'srv-old', weight: '80', reps: 6, rir: null }] }),
+        );
+
+      await flushPendingSets('user-a');
+
+      expect(rows[0]).toMatchObject({ status: 'synced', weight: 82.5, reps: 7 });
     });
 
     it('keeps a local edit made while that refused PATCH was out, pending on the set', async () => {

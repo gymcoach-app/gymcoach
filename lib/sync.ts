@@ -231,6 +231,28 @@ function storedStrengthValues(existing: unknown): StoredStrengthValues | null {
   return { weight, reps, rir };
 }
 
+// The stored values of one set, read back from its session (issue #496): the
+// fallback when a 409 named the set without carrying it (a server older than
+// #634, or a body that did not parse). Null when that read fails too.
+async function fetchStoredStrengthValues(
+  sessionId: string,
+  setId: string,
+): Promise<StoredStrengthValues | null> {
+  try {
+    const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}`);
+    if (!res.ok) return null;
+    const session = (await res.json().catch(() => null)) as { sets?: unknown } | null;
+    if (!Array.isArray(session?.sets)) return null;
+    const stored = session.sets.find(
+      (set: unknown) =>
+        typeof set === 'object' && set !== null && (set as { id?: unknown }).id === setId,
+    );
+    return storedStrengthValues(stored);
+  } catch {
+    return null;
+  }
+}
+
 let inFlight: { userId: string; run: Promise<FlushResult> } | null = null;
 
 export async function flushPendingSets(userId: string): Promise<FlushResult> {
@@ -391,6 +413,15 @@ async function doFlush(userId: string): Promise<FlushResult> {
         // here is shown to the user as not applied.
         const data = (await res.json().catch(() => null)) as { error?: string } | null;
         const refusal = data?.error ?? `HTTP ${res.status}`;
+        // A 409 without a readable stored set (issue #496): read the set back
+        // from its session, so the row does not keep the refused values as if
+        // they were saved. If that read fails too, the row keeps its local
+        // values; `lastError` still reports the edit as not applied.
+        const kept =
+          keptBy409 ??
+          (existingServerId != null
+            ? await fetchStoredStrengthValues(item.sessionId, existingServerId)
+            : null);
         // Same check as the PATCH success below: a local edit that landed
         // while the requests were out is kept, pending, for the next flush
         // (which patches the named set), rather than overwritten.
@@ -410,7 +441,7 @@ async function doFlush(userId: string): Promise<FlushResult> {
                   serverId: existingServerId,
                   syncedAt: Date.now(),
                   lastError: refusal,
-                  ...(keptBy409 ?? {}),
+                  ...(kept ?? {}),
                   ...owner,
                   ...RELEASED,
                 }
