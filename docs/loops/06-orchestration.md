@@ -160,7 +160,7 @@ reverted forward, re-shipped as PR #279).
   **A usage limit fails a wave at once** (lesson L80, 2026-12-10): agents that fail
   without a `SubagentStop` keep their dispatch slots until their transcripts have been
   silent for `GYMCOACH_SUBAGENT_IDLE_MINUTES` (60). Count them as held, re-dispatch the
-  stopped tracks on the fallback model as slots free up, and check each failed track's
+  stopped tracks on Opus 5.5, the fallback model, as slots free up, and check each failed track's
   branch and gate before reusing it.
   **A tick that generates load never runs beside a tick that gates** (lesson L69): busy
   loops, stress runs or repeated test runs that reproduce a timeout are a heavy job the
@@ -213,7 +213,9 @@ the tree is the evidence). Only a line with `treeChanged: false` carries a `tree
 worktree that links the main checkout's `node_modules` records the commit's tree plus that
 symlink, a different SHA from `git rev-parse <head>^{tree}`; the merge gate accepts that
 one extra root entry (`local-gate.ts`, unless the diff touches `package.json` or the
-lockfile), so match such a line by the gate's own check, not by string equality. Queue the full
+lockfile), so match such a line by the gate's own check, not by string equality: the
+merge gate dry run `npx tsx automation/publish/merge.ts <n> --sha <head>` names the line it
+accepted and reports "the same tree plus an untracked node_modules symlink". Queue the full
 gates and run them one at a time, pinned (`implement-issue`, step 5). At most three tracks
 gate in one wave (lesson L74): four gating at once on 12 cores produced timeouts in
 component tests none of them touched. A track agent returns only after its gate has exited,

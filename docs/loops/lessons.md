@@ -1365,8 +1365,9 @@ Format per entry: trigger/evidence, the lesson (actionable), and **Status** = `g
 - **Lesson:** a follow-up after a squash merge starts from a fresh branch off `origin/main`.
   When it continues the old branch instead, merge `origin/main` first, delete every
   fragment the merge brings back that `main` no longer has, and check that
-  `gh pr diff <n> --name-only` lists only the follow-up's files before review: a re-added
-  fragment would be folded into `CHANGELOG.md` a second time.
+  `gh pr view <n> --json files -q '.files[].path'` lists only the follow-up's files before
+  review (gh 2.4.0 has no `gh pr diff --name-only`): a re-added fragment would be folded
+  into `CHANGELOG.md` a second time.
 - **Status:** graduated -> `implement-issue` step 3 (the changelog fragment paragraph).
 
 ### L79 - A clean merge of `main` can still change what the PR does: review the callers it brings in
@@ -1416,7 +1417,7 @@ Format per entry: trigger/evidence, the lesson (actionable), and **Status** = `g
   cardio reading of any strength request without cardio fields: a replay of 20 kg x 8
   answered 200, the edit was never applied and the row was marked synced. The fix
   (`9a8f744`) picks one reading from the request (cardio only when `durationSec` is set).
-  On #637 (open) the security review (`needs-changes` on `1504bda`) found that the refusal
+  On #637 the security review (`needs-changes` on `1504bda`) found that the refusal
   throttle checked its window, awaited the audit insert and only then opened the window,
   so parallel refused calls all passed and each wrote a row; the round-1 fix (`13e9deb`)
   claims the window before the await and releases it only if the insert fails, with a

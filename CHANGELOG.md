@@ -802,18 +802,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- MCP write side follow-ups: an equipment image upload and `log_session` now
+  get 10 s to obtain a database connection and 30 s to finish, so they no longer
+  fail under a busy pool; refused and failed calls keep at most 1,000 rows of
+  the audit log (plus the newest of each connection), so a flood of them can no
+  longer push a real change out of it, parallel refused calls leave one row per
+  throttle window, and a refusal whose row could not be written is recorded on
+  the next one; the Settings "Recent calls" list always shows its latest load.
+  `log_session` also has a day budget per account across all its connections
+  (60 sessions), new MCP connections are limited to 20 an hour, and its preview
+  ignores a weigh-in or an equipment link it does not read. Adding an exercise
+  to a workout, in the app or through MCP, now holds a lock on the workout, so
+  two concurrent adds of one exercise keep one row and a confirmed preview that
+  raced one ends in a conflict (#623, #629, #636).
 - MCP `log_session` hardening: each connection may log at most 10 sessions a
   minute and 50 a day on top of the shared write limit; it matches an exercise
   only by its exact name (case and outer spaces ignored), refusing a
   near-duplicate spelling ("Push-ups" for "Push-up") that Plan today and the
-  program generator now accept, instead of guessing it; and its preview now also covers the active
-  gym, the workout's exercise list, the equipment and the bodyweight it reads,
-  so a change to one of them before the confirmation is a conflict. The coach
-  and the chat read session and set notes, which an agent may have written, as
-  context and never as instructions. The **Workout history** permission says
-  that logged sets count toward records, goals and coach advice, History marks
-  a session logged by an AI agent, and a backup now keeps the `importKey` of
-  such a session, so a retried import after a restore finds it (#632).
+  program generator now accept, instead of guessing it; and its preview now
+  also covers the active gym, the workout's exercise list, the equipment and
+  the bodyweight it reads, so a change to one of them before the confirmation
+  is a conflict. The coach and the chat read session and set notes, which an
+  agent may have written, as context and never as instructions. The **Workout
+  history** permission says that logged sets count toward records, goals and
+  coach advice, History marks a session logged by an AI agent, and a backup
+  now keeps the `importKey` of such a session, so a retried import after a
+  restore finds it (#632).
 - A sign-in or sign-up form submitted before the page had finished loading
   (slow phone, slow network) was sent as a page request with the email and the
   password readable (URL-encoded) in the URL: `/login?email=...&password=...`.

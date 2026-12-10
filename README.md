@@ -351,8 +351,9 @@ on your own key - all self-hosted.
   log a past workout, for example one read from a photo of a paper sheet, as
   one new session with its sets (`log_session`, append-only, safe to retry,
   checked by the same rules as logging a past workout in the app, at most 10
-  sessions a minute and 50 a day per connection). History marks a session an
-  agent logged. Every write asks for
+  sessions a minute and 50 a day per connection, 60 a day per account). History
+  marks a session an agent logged, and you can create at most 20 new
+  connections an hour. Every write asks for
   confirmation and is rate limited per connection token. The program, gym
   and session write tools can first run as a dry run (`dryRun: true`) that
   shows the exact change without saving it, and a write confirmed with its

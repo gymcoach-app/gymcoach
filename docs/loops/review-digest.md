@@ -1324,7 +1324,7 @@ the message catalogs (not checked by native speakers), the docs and skill senten
 
 ## 2026-12-10 - #631 to #638: MCP session logging, Plan today and offline sets closed out, backup v18
 
-Merged: **#631**, **#633**, **#634**, **#635**, **#638**. In this PR: changelog fold, README
+Merged: **#631**, **#633**, **#634**, **#635**, **#637**, **#638**. In this PR: changelog fold, README
 (MCP session logging, Plan today, JSON backup), lessons L78 to L81 and the skill sentences
 they change, and the #630 review minors.
 
@@ -1352,7 +1352,12 @@ they change, and the #630 review minors.
    `app/api/backup/route.ts` (`kind`, `draftId`, the first-marker and first-draft-id rules
    for hand-edited files) and #635's `importKey` restore in the same file. A wrong restore
    can make a generated workout prunable or an imported session duplicable.
-5. **#633 - Plan today.** The legacy program adoption heuristic in
+5. **#637 - the audit log under attack.** `gh pr diff 637`: `claimRefusalWindow` and
+   `releaseRefusalWindow` in `lib/mcp/write-audit.ts` (the throttle reserved before the
+   insert after a major stop), the per-connection spare in the failure-row cap, the
+   per-account `log_session` budget and the token creation limit (`lib/mcp/limits.ts`,
+   `app/api/mcp-tokens/route.ts`), and `lib/workout-lock.ts` on both add-exercise routes.
+6. **#633 - Plan today.** The legacy program adoption heuristic in
    `lib/program-generation.ts` (`findLegacyGeneratedSessionsProgram`) and the 20-a-day
    Start cap in `lib/today-workout.ts`: an adopted program's workouts carry no draft id, so
    pruning never deletes them.
