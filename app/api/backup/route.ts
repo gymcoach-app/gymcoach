@@ -7,6 +7,7 @@ import {
   EquipmentType,
   MessageRole,
   MuscleGroup,
+  ProgramKind,
   Sex,
   TrainingGoal,
   WeightUnit,
@@ -87,6 +88,10 @@ import { IMPORT_KEY_PATTERN, MCP_IMPORT_KEY_MAX_CHARS } from '@/lib/mcp/limits';
 // - Session.importKey (v17, issue #632): the key of a session an agent logged
 //   through MCP log_session, so a retried import after a restore returns the
 //   restored session instead of writing a duplicate.
+// - Program.kind and Workout.draftId (v18, issue #611): the marker of the
+//   "Plan today for me" generated sessions program and the draft id of each
+//   workout its Start step saved, so a restore keeps that program found by
+//   its marker and its generated workouts prunable.
 // - Saved Gym profiles plus physical GymEquipment, equipment-to-exercise links,
 //   and uploaded/external equipment images.
 // - CoachSession, ExerciseGoal, BodyweightEntry, ReadinessCheckin,
@@ -99,7 +104,7 @@ import { IMPORT_KEY_PATTERN, MCP_IMPORT_KEY_MAX_CHARS } from '@/lib/mcp/limits';
 // - Program.createdAt / Program.updatedAt and Exercise.createdAt (server-side
 //   bookkeeping with no user-facing meaning; reset to the import time).
 
-const VERSION = 17;
+const VERSION = 18;
 
 // Hard cap on the import body size, enforced while reading the stream (the
 // Content-Length header is attacker-controlled). Generous: a decade of daily
@@ -279,10 +284,16 @@ export async function GET() {
         isActive: p.isActive,
         startDate: p.startDate.toISOString(),
         endDate: p.endDate?.toISOString() ?? null,
+        // New in v18 (issue #611): STANDARD, or GENERATED_SESSIONS for the
+        // program "Plan today for me" saves its sessions in.
+        kind: p.kind,
         workouts: p.workouts.map((w) => ({
           name: w.name,
           dayOfWeek: w.dayOfWeek,
           order: w.order,
+          // New in v18 (issue #611): the draft id of a workout saved by the
+          // Plan today Start step; null on every other workout.
+          draftId: w.draftId,
           exercises: w.exercises.map((pe) => ({
             exerciseName: pe.exercise.name,
             order: pe.order,
@@ -491,12 +502,17 @@ const importSchema = z.object({
         isActive: z.boolean(),
         startDate: dateString,
         endDate: dateString.nullable().optional(),
+        // v18 (issue #611); absent in older backups (read as STANDARD).
+        kind: z.nativeEnum(ProgramKind).optional(),
         workouts: z
           .array(
             z.object({
               name: z.string().trim().min(1).max(200),
               dayOfWeek: z.number().int().min(1).max(7).nullable().optional(),
               order: z.number().int().min(0).max(1000),
+              // v18 (issue #611); absent in older backups (read as none).
+              // The Start step only ever issues a UUID.
+              draftId: z.string().uuid().nullable().optional(),
               exercises: z
                 .array(
                   z.object({
@@ -999,7 +1015,15 @@ export async function POST(req: Request) {
         }
 
         // 5. Recreate programs / workouts / programExercises.
+        // The app keeps one generated sessions program per user (v18, issue
+        // #611) and finds it by its kind: a hand-edited file that marks
+        // several keeps the marker on the first one only. A draft id is only
+        // meaningful in that program, and unique inside it: anywhere else, or
+        // repeated, it is dropped instead of aborting the restore.
+        let generatedProgramRestored = false;
         for (const p of payload.programs) {
+          const isGenerated = p.kind === 'GENERATED_SESSIONS' && !generatedProgramRestored;
+          if (isGenerated) generatedProgramRestored = true;
           const program = await tx.program.create({
             data: {
               userId,
@@ -1009,15 +1033,21 @@ export async function POST(req: Request) {
               isActive: p.isActive,
               startDate: new Date(p.startDate),
               endDate: p.endDate ? new Date(p.endDate) : null,
+              kind: isGenerated ? 'GENERATED_SESSIONS' : 'STANDARD',
             },
           });
+          const restoredDraftIds = new Set<string>();
           for (const w of p.workouts) {
+            const draftId =
+              isGenerated && w.draftId && !restoredDraftIds.has(w.draftId) ? w.draftId : null;
+            if (draftId) restoredDraftIds.add(draftId);
             const workout = await tx.workout.create({
               data: {
                 programId: program.id,
                 name: w.name,
                 dayOfWeek: w.dayOfWeek ?? null,
                 order: w.order,
+                draftId,
               },
             });
             for (const pe of w.exercises) {
