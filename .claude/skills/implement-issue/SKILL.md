@@ -79,6 +79,11 @@ for repo conventions; this skill assumes them.
    `changelog.d/<issue-or-pr>-<slug>.md` with its `section` front matter (format in
    `changelog.d/README.md`). Two PRs that both edit `## [Unreleased]` conflict after the
    first merges, and a hand-resolved conflict voids every review record (lesson L47).
+   A follow-up to a squash-merged PR starts from a fresh branch off `origin/main`; if it
+   continues the old branch, merge `origin/main` first and delete every fragment the merge
+   brings back that `main` no longer has (the write-up already folded it), then check that
+   `gh pr view <n> --json files -q '.files[].path'` lists only the follow-up's files
+   (lesson L78).
 
 4. **Test.** Add or update tests for the change (unit/component colocated as
    `*.test.ts`; integration in `tests/`). A behavior change with no test is not done.

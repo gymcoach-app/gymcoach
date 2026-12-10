@@ -3395,9 +3395,8 @@ fixup rounds: 11 (#452 two, #454 one, #457 one, #455 seven: five hardening, two 
 Token spend, from the new ledger (subagents only, attributed by a PR number in the task
 prompt, API-list-price estimate, a lower bound: orchestrating sessions and unattributed
 subagents not counted, and the ledger only started when #451 merged, partway through
-#452): #452 $10.99 (4 subagents), #454 $15.13 (4), #455 $106.21 (14), #456 $0.41 (1),
-#457 $1.41 (2); #451 itself predates the ledger. Eight subagent lines named no PR
-($27.59).
+#452): #452 $10.99 (4 subagents), #454 $15.13 (4), #455 $106.21 (14), #456 $0.41 (1), #457
+$1.41 (2); #451 itself predates the ledger. Eight subagent lines named no PR ($27.59).
 
 **Lessons.** L45 extended through #455's round 6 (in #455). New: L46 (cap an adversarial
 hardening race; narrow the claim and file the rest), graduated into `ship-pr` step 4.
@@ -4202,7 +4201,7 @@ Start). No revert, no external PR in the window.
 (OK for #558 slice 4). #618, #619, #621 and #626 (#331, SHAREN), paths `lib/mcp/**`,
 `prisma/schema.prisma`, `prisma/migrations/**`, `app/api/mcp-tokens/**` and `messages/**`,
 the same words on all four: "tu peux conrriger ce que t'as vu | scope chosen: Whole #331
-plan + #616 | Ok pour ta proposiiton" (you can fix what you saw; the option he picked from
+plan + #616 | Ok pour ta proposiiton" (you can fix what you saw; the option they picked from
 the loop's question; OK for your proposal), dated 2026-12-08 (lesson L75). #620, #625 and
 #627 implement maintainer issues and need none.
 
@@ -4263,3 +4262,109 @@ scopes and "Recent calls" are on the settings page; no screenshot or clip captur
 Owed, as before plus this batch: the settings page (MCP scopes and recent calls), the session start page
 with the Plan today preview, the program editor with cardio rows, `print-sheet.png`, and the
 recorded session clip (past its staleness cap).
+
+## 2026-12-10 - The #331 plan finished, Plan today and offline sets closed out, backup v18, MCP write follow-ups: six PRs
+
+**Context.** Since the last write-up (#630, merged 10:18 UTC): six loop-authored PRs, all
+merged by the maintainer account between 10:40 and 13:19 UTC. **#631** is step 6 of the
+#331 plan agreed with @SHAREN: `log_session` writes one past session with its sets behind
+the new `sessions:write` scope (append-only, idempotent on an `importKey` with a unique
+`(userId, importKey)` index from the additive migration
+`20261210120000_add_session_import_key`, previewable, audited), and closes #331. **#633**
+closes #624 and continues #611 (gym availability in the Plan today context,
+near-duplicate exercise names reused in Plan today and the program generator, adoption of
+a legacy "Generated sessions" program, 20 Starts a day). **#634** closes #628 (offline set
+replays judged on the stored set, a 409 then "session finished" settled as synced).
+**#635** closes #632, the follow-ups of #631's reviews (a `log_session` budget of 10 a
+minute and 50 a day per connection, session and set notes read as data by the coach and
+chat prompts, the scope label and a "Logged by an AI agent" badge in History, `importKey`
+in backups as format 17, a wider preview snapshot) and repairs a regression #633 brought
+into `log_session` (lesson L79). **#638** closes #611 (backup format 18 carries
+`Program.kind` and `Workout.draftId`). **#637** closes #623 and #636, the follow-ups of
+#621's and #635's reviews (longer transaction limits for the image upload and
+`log_session` only, a 1,000-row cap on refused and failed audit rows that spares each
+connection's newest, a refusal throttle that reserves its window before the insert, a
+per-account `log_session` budget of 60 a day, 20 new MCP connections an hour, a workout
+lock against duplicate exercise adds, a narrower preview snapshot); #629 was closed by a
+maintainer decision on its two remaining items. No revert, no external PR in the window.
+#639 is open and left out.
+
+**Operator authorizations.** One. #631 (#331, an external author's plan), paths
+`lib/mcp/**`, `prisma/schema.prisma`, `prisma/migrations/**`, `app/api/mcp-tokens/**` and
+`messages/**`, the same words as on #618 to #626: "tu peux conrriger ce que t'as vu |
+scope chosen: Whole #331 plan + #616 | Ok pour ta proposiiton", dated 2026-12-08 (lesson
+L75). #633, #635, #637 and #638 implement maintainer issues and need none; #634 touches no
+hard-block path.
+
+**Trust policy at merge.** Rollback tags at the pre-merge `main`, checked on the remote:
+`autonomy-baseline-2026-12-10-631` (`ee6d318`), `-633` (`9a0bf81`), `-635` (`363e406`) and
+`-638` (`6c92374`) and `-637` (`77b75cb`); none for #634. Review records on the merged
+PRs: 12, all by Opus 5.5, two `needs-changes`, each followed by a ready record of the same
+lenses on the fixed head. #631: 2 ready
+(security and threat-model: 3 minor, 1 nit; correctness and tests: 2 minor, 4 nit; all
+filed as #632). #633: 2 ready (security and threat-model on `f6a9b85`; correctness and
+tests on the `update-branch` head `bf688ce`, whose minor was the `log_session` regression,
+fixed in #635). #634: 2 (a stop on `ecd911b`: a stored 0 kg x 1 set matched any strength
+replay, lesson L81; ready on `9a8f744`). #635: 2 ready (residuals filed as #636). #638: 1
+ready with all four lenses. #637: 3 (security and threat-model `needs-changes` on
+`1504bda`, a major: parallel refused calls all passed the refusal throttle, lesson L81;
+ready on the round-1 head `13e9deb`; correctness and tests ready on `1504bda`). The #633
+correctness record says `createdAt`
+`2026-12-10T12:00:00.000Z` for a comment posted at 10:44:47 UTC, a recurrence of L68.
+
+**Green gate.** Ledger `verify` lines from the #630 merge to the #638 merge: 13, all
+`--full`: 7 green, 6 red, none interrupted; two more `--full` lines, both green, come
+before the #637 merge (#639's `756a0ec` and #637's `13e9deb`). Every merged PR has a green
+`--full` line on the tree of its reviewed head: #631 `0748187` (tree `123fd59`), #633
+`f6a9b85` (`eae0bc2`), #634 `9a8f744` (`2f20107`), #635 `d3ec168` (`675cb95`), #638
+`070b52b` (`ccad0f2`), #637 `13e9deb` (`dbdb775`, with the symlink). #633 and #635 merged
+on a merge of `main` after the gated head (`bf688ce`, `958c145`; lesson L76). The red
+runs: #635 `a5edb76` three times (twice at the unit tier on 5 s timeouts in unrelated
+component tests at a load near 22, per its body, while #634's gates overlapped; once at
+the integration tier on the real backup version pins fixed in `d3ec168`), #634 `9a8f744`
+twice at the unit tier (then green on the same tree, 11:35 to 11:48 UTC) and #638
+`070b52b` once at the unit tier (timeouts in untouched tests, green on the same tree at
+12:54 UTC). No red run was pushed on (L61, L74). #637's green lines (`1504bda` at 12:48,
+`13e9deb` at 13:09 UTC) carry `treeSha` `4594b97` and `dbdb775`: each commit's tree plus
+the `node_modules` symlink, which the merge gate accepts (the rule now written in
+`06-orchestration.md`). #637 merged at `e6b8cae`, a merge of `main` after `13e9deb`
+(lesson L76).
+
+**Process.** #633 resumed #627's branch after #627's squash merge; its merge of `main`
+brought back the fragment the #630 write-up had folded, removed by hand (lesson L78). The
+`update-branch` of #633 after #631 merged was clean, yet it widened `log_session`'s name
+matching; a fresh correctness review caught it and #635 fixed it 91 minutes after #633
+merged (lesson L79). The development model hit its usage limit mid-wave; by the
+orchestrator's account the failed agents held dispatch slots until the idle window ran
+out, and every finished agent in the ledger that day ran on Opus 5.5 (lesson L80).
+
+**Still open.**
+- #593: open; #639 (sets table tests) is in review.
+- #496: open after #634.
+
+**One metric.** 6 PRs merged, 0 abandoned, 0 reverted. Token spend: 19 agents with a ledger
+line on 2026-12-10 outside #630's own reviews, through 13:12 UTC (#637's and #639's work up
+to then included): all Opus 5.5, 794 responses, 481,638 output tokens, 91.2 M cache-read and 3.39 M
+cache-write tokens, about $44.81 at the list prices in `automation/usage/prices.ts`. 13 of
+them carry a PR in `prRefs` (the reviewers); the implementers carry none, so the split per
+PR is partial. The orchestrating session has no session line yet, so cost per accepted
+change is not computed.
+
+**Lessons.** L78 to L81 (new): a branch resumed after a squash merge re-adds that PR's
+fragment; a clean merge of `main` can change what the PR does, so the callers a sibling
+brought in get a correctness read; a usage limit fails a wave and the failed agents hold
+dispatch slots for up to an hour; an equivalence check under several readings is as loose
+as the loosest, and a throttle reserves before it awaits. L68 gains a recurrence note.
+Review minors from #630 carried here: L72 now names the test-infra `flock`, L75's trigger
+says the question named the steps and paths, L71 and `06-orchestration.md` state that
+only `treeChanged: false` lines carry a `treeSha` and how the `node_modules` symlink shows
+in it, the README audit sentence says retention is per user, and this log's "the option he
+picked" now reads "they picked". -> `implement-issue` step 3, `ship-pr` step 4,
+`06-orchestration.md`.
+
+**Media.** No re-shoot. The Plan today context changes are not visible on a page; the
+"Workout history" permission is on the settings page and the agent badge shows only on a
+session with an `importKey`, which the demo seed does not create. Owed, as before: the
+settings page (MCP scopes and recent calls), the session start page with the Plan today
+preview, the program editor with cardio rows, `print-sheet.png`, and the recorded session
+clip (past its staleness cap).
