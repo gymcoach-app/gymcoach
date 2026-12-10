@@ -100,7 +100,12 @@ for repo conventions; this skill assumes them.
    `verify.sh --full` starts and migrates the test Postgres on :5434 itself
    (`scripts/test-db.sh`, which retired the manual `prisma migrate deploy` of lessons L4 and
    L23). It needs Docker running, or a Postgres already listening on :5434; otherwise it stops
-   with instructions.
+   with instructions. `migrate deploy` never re-applies a migration it has recorded, so
+   after editing an unmerged migration in place (lesson L72) reset the shared test DB
+   before the next `--full`, under the lock the gates hold so it cannot wipe a running
+   one: `flock "${TMPDIR:-/tmp}/gymcoach-test-infra.lock" docker compose -f
+   docker-compose.test.yml down` (its data is tmpfs; the next run starts and migrates a
+   fresh one). Otherwise the gate tests the old shape and says nothing.
    **The merge gate requires the full tier** (#596): unless the diff is docs-only (every
    path under `docs/`, or Markdown at the repository root or under `.claude/`, `.github/`,
    `automation/`, `changelog.d/`, `evals/`), the last run before the commit you push must
@@ -139,8 +144,10 @@ for repo conventions; this skill assumes them.
    that run. If it must push to an already-open PR earlier, it first converts that PR to
    draft (gh 2.4.0 has no `gh pr ready --undo`: use the GraphQL mutation
    `convertPullRequestToDraft`) and marks it ready only after a green local run on the
-   pinned head. A unit-tier timeout under load is a performance defect to investigate
-   (lesson L42), not load to wave through. When several gates wait on one busy machine, run
+   pinned head. A red made only of timeouts in tests the change does not touch, while
+   other gates run, is treated as load until a run on an idle machine says otherwise
+   (lesson L74): wait, re-run, never push on it. A unit-tier timeout that an idle run
+   repeats is a performance defect to investigate (lesson L42), not load to wave through. When several gates wait on one busy machine, run
    one at a time pinned to a part of the cores, for example on 12 cores
    `GYMCOACH_HEAVY_SLOTS=1 taskset -c 4-11 bash scripts/verify.sh --full` (the slot count
    serializes the gates only if the others set it to 1 too; vitest sizes its pool from `os.availableParallelism()`, which

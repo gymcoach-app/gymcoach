@@ -1280,3 +1280,44 @@ L69 and L70, the `prRefs` correction in the previous autonomy-log entry.
 **Trust the gate (lower risk):** #613 (one component's render path and one test's work
 size; its conclusions on `canary-live` are a decision for you, in its body), the message
 catalogs (not checked by native speakers), the docs and skill sentences here.
+
+## 2026-12-09 - #615 to #627: the #331 MCP plan steps 2 to 5, #558 closed, Plan today preview, offline set dedupe
+
+Merged: **#615**, **#618**, **#619**, **#620**, **#621**, **#622**, **#625**, **#626**,
+**#627**. In this PR: changelog fold, README, lessons L71 to L77 and the skill sentences
+they change.
+
+**Read first:**
+
+1. **#619 - who may write what over MCP.** `gh pr diff 619`: `lib/mcp/scopes.ts` (a scope
+   is grantable only once a tool uses it; `sessions:write` is reserved), `requireWrite`
+   in `lib/mcp/server.ts`, the token API in `app/api/mcp-tokens/route.ts`, and the
+   migration `20261208120000_add_mcp_token_scopes` (it backfills existing write tokens
+   with the three scopes, `profile:write` included, so none loses a tool). Step 6 of #331
+   will open `sessions:write`: this is the boundary it relies on.
+2. **#621 - the audit log and its failure mode.** `gh pr diff 621`: `lib/mcp/write-audit.ts`
+   (an OK row in the same transaction as the write, so a write without its row rolls back;
+   the argument digest and its redaction; the throttle on missing-scope refusals and the
+   pruning, both fixed after two stops) and two migrations. Follow-ups in #623.
+3. **#626 - a dry run that really writes, then rolls back.** `gh pr diff 626`:
+   `lib/mcp/write-preview.ts` (the rollback sentinel, the before and after capture filtered
+   by owner, the preview token hash and the conflict check inside the audited write).
+   A dry run that escaped its rollback would be a real write. Follow-ups in #629.
+4. **#625 - the sets route answers replays.** `gh pr diff 625`: `app/api/sessions/[id]/sets/route.ts`
+   and `lib/set-idempotency.ts` (a keyed replay answered before the "session finished"
+   check, a different payload as `409` with the existing id), the unique index of
+   `20261209120000_add_set_client_key`, and the queue side in `lib/sync.ts`. Follow-ups in
+   #628.
+5. **#627 and #620 - AI output that is saved.** `gh pr diff 627`: the new
+   `app/api/coach/today/start/route.ts` re-checks the draft the client sends back (strict
+   schema, gym ownership, catalog spelling, cardio rule) and saves under an advisory lock,
+   with `Workout.draftId` unique per program. `gh pr diff 620`: the cardio limits of Plan
+   today in `lib/schemas/program-generation-normalize.ts`; the prompt still states wider
+   ranges than the code (#624).
+6. **#615 - LLM prompts and parsing.** `gh pr diff 615`: `lib/schemas/cardio-target.ts`
+   (one set of bounds for every writer), the three system prompts under `lib/prompts/`,
+   and the per-item parsing of the coach's adjustments in `lib/coach-adjustments.ts`.
+
+**Trust the gate (lower risk):** #618 (two read-only MCP tools, owner-scoped; the
+`add_program_exercise` fix reuses the generator's helpers), #622 (test measurement only),
+the message catalogs (not checked by native speakers), the docs and skill sentences here.

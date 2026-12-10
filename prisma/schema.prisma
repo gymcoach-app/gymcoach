@@ -577,8 +577,18 @@ model Set {
   // appears once, and on every row written before the column existed; readers
   // treat NULL as the first occurrence (lib/exercise-blocks.ts).
   block                          Int?
+  // Idempotency key of a set sent by the offline queue (issue #496, additive):
+  // the client's local id of the queued set (lib/sync.ts). A flush that took
+  // over a row from a tab that died mid-request sends it again with the same
+  // key, and POST /api/sessions/[id]/sets answers with the set already
+  // recorded instead of a second one (or a 409 when the payload differs).
+  // Unique per session, and so per user, since a session has one owner. NULL
+  // on every row written before the column and on every set sent without a key
+  // (history editor, imports, MCP, older clients); NULLs never collide.
+  clientKey                      String?
   completedAt                    DateTime      @default(now())
 
+  @@unique([sessionId, clientKey])
   @@index([exerciseId, completedAt])
   // Leading on gymEquipmentId so the FK referential action (ON DELETE SET
   // NULL, executed by Postgres since relationMode is unset) can locate the

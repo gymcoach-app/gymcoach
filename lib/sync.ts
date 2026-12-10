@@ -21,7 +21,10 @@
 //    account stops sending the row and is asked what to do with it (issue
 //    #496), since a row whose session was deleted would be refused for ever.
 // 6. A claim expires (issue #496): a row left `syncing` by a tab that died
-//    mid-send is taken over once its claim is older than CLAIM_TTL_MS.
+//    mid-send is taken over once its claim is older than CLAIM_TTL_MS. The
+//    dead tab's request may still have reached the server, so every POST
+//    carries the row's local id as an idempotency key: the server answers a
+//    replay with the set it already recorded (lib/set-idempotency.ts).
 
 import { getDB, type PendingSet } from '@/lib/indexeddb';
 import { isSignedInAccount } from '@/lib/signed-in-account';
@@ -158,11 +161,26 @@ export async function countUnsyncedSets(userId: string): Promise<number> {
 // Untagged legacy rows this account stopped sending, see `refusedFor`. Only
 // rows at rest: one another account's flush is sending right now may turn out
 // to be theirs.
+// Rows the account chose to keep are left out until the choice expires (see
+// KEEP_SNOOZE_MS).
 function refusedLegacyRowsOf(userId: string) {
+  const now = Date.now();
   return getDB()
     .pendingSets.where('status')
     .anyOf(['pending', 'failed'])
-    .filter((row) => refusedFor(row, userId));
+    .filter((row) => refusedFor(row, userId) && !keptBy(row, userId, now));
+}
+
+// How long "Keep" quiets the warning about the rows it was shown for (issue
+// #496). The rows are still not sent by this account (the server already
+// refused them LEGACY_REFUSAL_CAP times, and nothing on this device can make
+// it change its mind), but the warning no longer sits in the header for good:
+// it comes back a week later, in case the user changed their mind. Rows
+// refused after the choice are not covered and are shown at once.
+export const KEEP_SNOOZE_MS = 7 * 24 * 60 * 60 * 1000;
+
+function keptBy(row: PendingSet, userId: string, now: number): boolean {
+  return (row.keptUntil?.[userId] ?? 0) > now;
 }
 
 // Number of sets waiting for `userId` to decide (issue #496), for the notice
@@ -176,6 +194,22 @@ export async function countRefusedLegacySets(userId: string): Promise<number> {
 export async function discardRefusedLegacySets(userId: string): Promise<number> {
   return refusedLegacyRowsOf(userId).delete();
 }
+
+// The user chose to keep the sets `countRefusedLegacySets` counts: they stay
+// on the device, untouched for every other account, and leave the count for
+// KEEP_SNOOZE_MS. Returns how many.
+export async function keepRefusedLegacySets(userId: string): Promise<number> {
+  const until = Date.now() + KEEP_SNOOZE_MS;
+  return refusedLegacyRowsOf(userId).modify((row) => {
+    row.keptUntil = { ...row.keptUntil, [userId]: until };
+  });
+}
+
+// Every write that ends a claim (the row leaves `syncing`) also clears its
+// claim time (issue #496). A stale one left behind would let a flush still on
+// an older version, which claims without recording a time, have its claim
+// taken over at once by this version, as if it were long expired.
+const RELEASED = { claimedAt: undefined };
 
 let inFlight: { userId: string; run: Promise<FlushResult> } | null = null;
 
@@ -220,18 +254,23 @@ async function doFlush(userId: string): Promise<FlushResult> {
     const owner = legacy ? { userId } : {};
 
     try {
-      const existingServerId = item.serverId;
-      const updatesExistingSet = existingServerId != null;
+      // The server id the row had when it was claimed, to tell whether a
+      // newer local edit replaced it meanwhile (see the PATCH branch below).
+      const claimedServerId = item.serverId;
+      let existingServerId = claimedServerId;
+      let updatesExistingSet = existingServerId != null;
       const sentPatch = { weight: item.weight, reps: item.reps, rir: item.rir };
       let res: Response;
       let sentEquipmentId: string | null = null;
-
-      if (existingServerId != null) {
-        res = await fetch(`/api/sets/${encodeURIComponent(existingServerId)}`, {
+      const patch = (serverId: string) =>
+        fetch(`/api/sets/${encodeURIComponent(serverId)}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(sentPatch),
         });
+
+      if (existingServerId != null) {
+        res = await patch(existingServerId);
       } else {
         const payload = {
           exerciseId: item.exerciseId,
@@ -249,6 +288,10 @@ async function doFlush(userId: string): Promise<FlushResult> {
           isWarmup: item.isWarmup,
           isDropSet: item.isDropSet,
           block: item.block ?? null,
+          // Idempotency key (issue #496): a send this flush took over from a
+          // tab that died mid-request may already be recorded. The server
+          // answers a replay with the set it holds instead of a second one.
+          clientKey: item.localId,
         };
         const post = (gymEquipmentId: string | null) =>
           fetch(`/api/sessions/${item.sessionId}/sets`, {
@@ -265,6 +308,32 @@ async function doFlush(userId: string): Promise<FlushResult> {
         if (res.status === 400 && sentEquipmentId) {
           res = await post(null);
         }
+        // The server already holds a set under this key, recorded by an
+        // earlier send of this row, with other values: the row was edited
+        // since (the only fields a queued row can change are the ones a PATCH
+        // sends). Apply the edit to that set rather than recording another.
+        if (res.status === 409) {
+          const conflict = (await res
+            .clone()
+            .json()
+            .catch(() => null)) as { existingId?: unknown } | null;
+          if (typeof conflict?.existingId === 'string') {
+            existingServerId = conflict.existingId;
+            updatesExistingSet = true;
+            res = await patch(existingServerId);
+          }
+        }
+      }
+
+      // Another tab switched this browser to another account (or logged out)
+      // while the request was out, so it went with that account's cookie and
+      // its refusal says nothing about this account's rows: put the row back
+      // as it was, uncounted, and stop sending (issue #496). Checked here too
+      // because the check before the claim cannot see a switch that lands
+      // during the request.
+      if (!res.ok && !isSignedInAccount(userId)) {
+        await db.pendingSets.update(item.localId, { status: item.status, ...RELEASED });
+        break;
       }
 
       if (legacy && res.status === 404) {
@@ -274,6 +343,7 @@ async function doFlush(userId: string): Promise<FlushResult> {
         await db.pendingSets.update(item.localId, {
           status: item.status,
           refusals: { ...item.refusals, [userId]: (item.refusals?.[userId] ?? 0) + 1 },
+          ...RELEASED,
         });
         continue;
       }
@@ -288,6 +358,10 @@ async function doFlush(userId: string): Promise<FlushResult> {
           status: fatal ? 'failed' : 'pending',
           attempts: (item.attempts ?? 0) + 1,
           lastError: data?.error ?? `HTTP ${res.status}`,
+          // A set the server named on a 409 exists: keep its id, so a retry
+          // patches it rather than posting the set again.
+          ...(existingServerId !== claimedServerId ? { serverId: existingServerId } : {}),
+          ...RELEASED,
         });
         failed += 1;
         continue;
@@ -308,15 +382,22 @@ async function doFlush(userId: string): Promise<FlushResult> {
           const latest = await db.pendingSets.get(item.localId);
           const patchStillCurrent =
             latest != null &&
-            latest.serverId === existingServerId &&
+            latest.serverId === claimedServerId &&
             latest.weight === sentPatch.weight &&
             latest.reps === sentPatch.reps &&
             latest.rir === sentPatch.rir;
           await db.pendingSets.update(
             item.localId,
             patchStillCurrent
-              ? { status: 'synced', serverId: saved.id, syncedAt: Date.now(), lastError: null, ...owner }
-              : { status: 'pending', serverId: saved.id, lastError: null, ...owner },
+              ? {
+                  status: 'synced',
+                  serverId: saved.id,
+                  syncedAt: Date.now(),
+                  lastError: null,
+                  ...owner,
+                  ...RELEASED,
+                }
+              : { status: 'pending', serverId: saved.id, lastError: null, ...owner, ...RELEASED },
           );
         });
       } else {
@@ -326,6 +407,7 @@ async function doFlush(userId: string): Promise<FlushResult> {
           syncedAt: Date.now(),
           lastError: null,
           ...owner,
+          ...RELEASED,
           // Written before the broadcast below, so a listener that drains
           // immediately still finds the record it is being told about.
           ...(equipmentDropped
@@ -347,6 +429,7 @@ async function doFlush(userId: string): Promise<FlushResult> {
         status: 'pending',
         attempts: (item.attempts ?? 0) + 1,
         lastError: err instanceof Error ? err.message : 'network',
+        ...RELEASED,
       });
       failed += 1;
     }
