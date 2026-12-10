@@ -65,6 +65,47 @@ export function diffPaths(git: Git, baseTip: string, approvedSha: string): Chang
   }
 }
 
+export const GATE_REF_ROOT = 'refs/gymcoach-gate/';
+
+// Whether a process with this pid is running. EPERM means it exists under
+// another user: alive.
+export function pidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+// Deletes the refs a killed gate run left under refs/gymcoach-gate/ (#521):
+// they keep a fork's objects reachable in the trusted repository. Each run
+// names its namespace `<pid>-<random>`, so a ref whose pid is still running
+// may belong to a concurrent run and is kept; a name that does not parse is
+// stale; so is one of this very process's pid (call it before this run makes
+// any). Returns the refs it deleted and the ones it could not.
+export function sweepStaleGateRefs(
+  git: Git,
+  alive: (pid: number) => boolean = pidAlive,
+): { deleted: string[]; failed: string[] } {
+  const listed = git(['for-each-ref', '--format=%(refname)', GATE_REF_ROOT]);
+  if (listed.status !== 0) {
+    return {
+      deleted: [],
+      failed: [`git for-each-ref: ${listed.stderr.split('\n')[0] || `exit ${listed.status}`}`],
+    };
+  }
+  const deleted: string[] = [];
+  const failed: string[] = [];
+  for (const ref of listed.stdout.split('\n').filter((r) => r.startsWith(GATE_REF_ROOT))) {
+    const match = /^(\d+)-[0-9a-f]+\//.exec(ref.slice(GATE_REF_ROOT.length));
+    if (match && alive(Number(match[1])) && Number(match[1]) !== process.pid) continue;
+    if (git(['update-ref', '-d', ref]).status === 0) deleted.push(ref);
+    else failed.push(ref);
+  }
+  return { deleted, failed };
+}
+
 // Fetches the PR head and the base branch into a ref namespace private to this
 // run, checks that the approved commit is present (a head that moved off it
 // may leave it unfetched: refuse rather than diff something else), diffs, and
@@ -76,7 +117,7 @@ export function collectChangedPaths(
   approvedSha: string,
   baseTip: string,
 ): ChangedPaths {
-  const ns = `refs/gymcoach-gate/${process.pid}-${randomBytes(4).toString('hex')}`;
+  const ns = `${GATE_REF_ROOT}${process.pid}-${randomBytes(4).toString('hex')}`;
   const refs = [`${ns}/pr-${pr}`, `${ns}/${baseBranch}`];
   try {
     must(git, [
