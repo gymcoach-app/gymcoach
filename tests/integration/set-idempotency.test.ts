@@ -12,6 +12,44 @@ import { getCurrentUserId } from '@/lib/auth';
 vi.mock('@/lib/auth', () => ({ getCurrentUserId: vi.fn() }));
 const mockUserId = vi.mocked(getCurrentUserId);
 
+// A seam for the race of two sends of one key (issue #628). The route reads
+// the equipment snapshot inside its insert transaction, after the replay
+// check and just before the insert. While `insertGate` is set, every request
+// that gets there waits until `expected` of them have, so all of them passed
+// the replay check before any insert runs: the unique index on
+// (sessionId, clientKey), not the check, has to settle the race.
+const insertGate = vi.hoisted(() => ({
+  current: null as null | { expected: number; arrived: number; release: () => void; all: Promise<void> },
+}));
+
+vi.mock('@/lib/set-equipment', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/set-equipment')>();
+  return {
+    ...actual,
+    resolveSetEquipmentSnapshot: async (...args: Parameters<typeof actual.resolveSetEquipmentSnapshot>) => {
+      const gate = insertGate.current;
+      if (gate) {
+        gate.arrived += 1;
+        if (gate.arrived >= gate.expected) gate.release();
+        await gate.all;
+      }
+      return actual.resolveSetEquipmentSnapshot(...args);
+    },
+  };
+});
+
+// Holds the next `expected` requests between their replay check and their
+// insert until all of them got there. Returns how many arrived.
+function holdInsertsUntil(expected: number): () => number {
+  let release = () => {};
+  const all = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const gate = { expected, arrived: 0, release, all };
+  insertGate.current = gate;
+  return () => gate.arrived;
+}
+
 import { POST as postSet } from '@/app/api/sessions/[id]/sets/route';
 
 function actAs(userId: string) {
@@ -60,6 +98,7 @@ function benchSet(exerciseId: string, extra: Record<string, unknown> = {}) {
 
 beforeEach(() => {
   mockUserId.mockReset();
+  insertGate.current = null;
 });
 
 describe('POST /api/sessions/[id]/sets - idempotency key (#496)', () => {
@@ -310,5 +349,103 @@ describe('POST /api/sessions/[id]/sets - idempotency key (#496)', () => {
     expect(rows).toHaveLength(1);
     const conflict = responses.find((res) => res.status === 409)!;
     expect((await conflict.json()).existingId).toBe(rows[0]!.id);
+  });
+
+  describe('two sends that both passed the replay check (#628)', () => {
+    // Forced race: both requests are held between the replay check and the
+    // insert until both got there, so the second insert is refused by the
+    // unique index and answered from the unique-violation path.
+    it('answers the losing insert as a replay of the winning one', async () => {
+      const { user, bench, session } = await seed();
+      actAs(user.id);
+      const arrived = holdInsertsUntil(2);
+
+      const responses = await Promise.all([
+        post(session.id, benchSet(bench.id)),
+        post(session.id, benchSet(bench.id)),
+      ]);
+
+      // Both reached the insert, so neither was answered by the replay check.
+      expect(arrived()).toBe(2);
+      const statuses = responses.map((res) => res.status).sort();
+      expect(statuses).toEqual([200, 201]);
+      const ids = new Set(await Promise.all(responses.map(async (res) => (await res.json()).id)));
+      expect(ids.size).toBe(1);
+      expect(await db.set.count({ where: { sessionId: session.id } })).toBe(1);
+    });
+
+    it('answers a losing insert with another payload as a 409 naming the stored set', async () => {
+      const { user, bench, session } = await seed();
+      actAs(user.id);
+      const arrived = holdInsertsUntil(2);
+
+      const responses = await Promise.all([
+        post(session.id, benchSet(bench.id, { weight: 80 })),
+        post(session.id, benchSet(bench.id, { weight: 90 })),
+      ]);
+
+      expect(arrived()).toBe(2);
+      const statuses = responses.map((res) => res.status).sort();
+      expect(statuses).toEqual([201, 409]);
+      const rows = await db.set.findMany({ where: { sessionId: session.id } });
+      expect(rows).toHaveLength(1);
+      const conflict = await responses.find((res) => res.status === 409)!.json();
+      expect(conflict).toMatchObject({
+        existingId: rows[0]!.id,
+        existing: { id: rows[0]!.id, weight: rows[0]!.weight },
+      });
+    });
+  });
+
+  describe('an exercise whose category changed between the sends (#628)', () => {
+    it('answers a strength set replayed after its exercise became cardio', async () => {
+      const { user, bench, session } = await seed();
+      actAs(user.id);
+
+      const recorded = await (await post(session.id, benchSet(bench.id))).json();
+      await db.exercise.update({ where: { id: bench.id }, data: { category: 'CARDIO' } });
+
+      const replay = await post(session.id, benchSet(bench.id));
+      expect(replay.status).toBe(200);
+      expect((await replay.json()).id).toBe(recorded.id);
+      expect(await db.set.count({ where: { sessionId: session.id } })).toBe(1);
+    });
+
+    it('answers a cardio set replayed after its exercise became a strength one', async () => {
+      const { user, running, session } = await seed();
+      actAs(user.id);
+      const cardio = {
+        exerciseId: running.id,
+        setNumber: 1,
+        weight: 0,
+        reps: 0,
+        rir: null,
+        durationSec: 750,
+        distanceM: 2500,
+        clientKey: 'loc_cardio',
+      };
+
+      const first = await post(session.id, cardio);
+      expect(first.status).toBe(201);
+      const recorded = await first.json();
+      await db.exercise.update({ where: { id: running.id }, data: { category: 'ISOLATION' } });
+
+      const replay = await post(session.id, cardio);
+      expect(replay.status).toBe(200);
+      expect((await replay.json()).id).toBe(recorded.id);
+      expect(await db.set.count({ where: { sessionId: session.id } })).toBe(1);
+    });
+
+    it('still refuses a different set under the same key', async () => {
+      const { user, bench, session } = await seed();
+      actAs(user.id);
+
+      const recorded = await (await post(session.id, benchSet(bench.id))).json();
+      await db.exercise.update({ where: { id: bench.id }, data: { category: 'CARDIO' } });
+
+      const other = await post(session.id, benchSet(bench.id, { weight: 85 }));
+      expect(other.status).toBe(409);
+      expect(await other.json()).toMatchObject({ existingId: recorded.id });
+    });
   });
 });

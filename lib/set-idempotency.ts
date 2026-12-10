@@ -118,3 +118,24 @@ export function isSameKeyedSet(
     return existing[key] === incoming[key];
   });
 }
+
+// Whether `existing`, recorded under a client key, is the set the request
+// `data` with that key would have recorded (issue #628). The comparison reads
+// only the stored set and the request, never the current state of the
+// exercise or the workout: either may have been edited between the first send
+// and its replay. The block is already checked that way (blockFitsRequest).
+// The exercise category is too: the request is normalized both as a strength
+// and as a cardio set, and matching either is the same set, since a match
+// means the stored row holds exactly what this request records under that
+// category. A strength set turned cardio since (or the reverse) is then still
+// recognized, and a different payload still matches neither.
+export function isReplayOf(
+  existing: KeyedSet,
+  data: StoredSetSource & { block?: number | null },
+  serverNumbered: boolean,
+): boolean {
+  const block = data.block ?? null;
+  return [false, true].some((isCardio) =>
+    isSameKeyedSet(existing, { ...storedSetFields(data, isCardio), block }, serverNumbered),
+  );
+}

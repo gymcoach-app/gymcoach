@@ -211,6 +211,22 @@ export async function keepRefusedLegacySets(userId: string): Promise<number> {
 // taken over at once by this version, as if it were long expired.
 const RELEASED = { claimedAt: undefined };
 
+// The strength values of a set as the server stored it, read from the `existing`
+// row of a 409 (issue #628). Null when that answer did not carry them.
+interface StoredStrengthValues {
+  weight: number;
+  reps: number;
+  rir: number | null;
+}
+
+function storedStrengthValues(existing: unknown): StoredStrengthValues | null {
+  if (typeof existing !== 'object' || existing === null) return null;
+  const { weight, reps, rir } = existing as Record<string, unknown>;
+  if (typeof weight !== 'number' || typeof reps !== 'number') return null;
+  if (rir !== null && typeof rir !== 'number') return null;
+  return { weight, reps, rir };
+}
+
 let inFlight: { userId: string; run: Promise<FlushResult> } | null = null;
 
 export async function flushPendingSets(userId: string): Promise<FlushResult> {
@@ -262,6 +278,9 @@ async function doFlush(userId: string): Promise<FlushResult> {
       const sentPatch = { weight: item.weight, reps: item.reps, rir: item.rir };
       let res: Response;
       let sentEquipmentId: string | null = null;
+      // Set once a 409 named the set this row already recorded: the values
+      // the server holds for it, when the answer carried them.
+      let keptBy409: StoredStrengthValues | null | undefined;
       const patch = (serverId: string) =>
         fetch(`/api/sets/${encodeURIComponent(serverId)}`, {
           method: 'PATCH',
@@ -316,10 +335,11 @@ async function doFlush(userId: string): Promise<FlushResult> {
           const conflict = (await res
             .clone()
             .json()
-            .catch(() => null)) as { existingId?: unknown } | null;
+            .catch(() => null)) as { existingId?: unknown; existing?: unknown } | null;
           if (typeof conflict?.existingId === 'string') {
             existingServerId = conflict.existingId;
             updatesExistingSet = true;
+            keptBy409 = storedStrengthValues(conflict.existing);
             res = await patch(existingServerId);
           }
         }
@@ -345,6 +365,32 @@ async function doFlush(userId: string): Promise<FlushResult> {
           refusals: { ...item.refusals, [userId]: (item.refusals?.[userId] ?? 0) + 1 },
           ...RELEASED,
         });
+        continue;
+      }
+
+      if (res.status === 400 && keptBy409 !== undefined) {
+        // The set is recorded (the 409 named it), but the PATCH carrying this
+        // row's newer values was refused for good: in practice the session
+        // was finished meanwhile, and the queue never amends a finished
+        // session (issue #628). Posting again would be answered 409 again and
+        // retrying the PATCH 400 again, so the row would stay failed, counted
+        // as unsaved for ever, and invite the user to log the set a second
+        // time. It is synced instead: the server holds exactly one set for
+        // it. Its local values become the server's when the 409 carried them,
+        // so the row shows what was saved; the refused edit is the one thing
+        // not applied, as for any edit sent after the session was finished,
+        // and the history editor can still make it.
+        const data = (await res.json().catch(() => null)) as { error?: string } | null;
+        await db.pendingSets.update(item.localId, {
+          status: 'synced',
+          serverId: existingServerId,
+          syncedAt: Date.now(),
+          lastError: data?.error ?? `HTTP ${res.status}`,
+          ...(keptBy409 ?? {}),
+          ...owner,
+          ...RELEASED,
+        });
+        flushed += 1;
         continue;
       }
 
