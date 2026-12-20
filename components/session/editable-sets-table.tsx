@@ -138,7 +138,7 @@ function recentEquipmentId(
   return equipmentOptions.some((equipment) => equipment.id === recent) ? recent : '';
 }
 
-const EFFORT_RIR_VALUES = [0, 1, 2, 3, 4, 5];
+const EFFORT_RIR_VALUES = [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5];
 
 interface EffortSelectProps {
   // The stored RIR, whatever the scale on screen.
