@@ -60,7 +60,7 @@ export type EffortTone = 'max' | 'hard' | 'moderate' | 'easy';
 // on the stored RIR: 0 is an all-out set, 3 or more leaves plenty in the tank.
 export function effortTone(rir: number): EffortTone {
   if (rir <= 0) return 'max';
-  if (rir === 1) return 'hard';
-  if (rir === 2) return 'moderate';
+  if (rir <= 1) return 'hard';
+  if (rir <= 2) return 'moderate';
   return 'easy';
 }

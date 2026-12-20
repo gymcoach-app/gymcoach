@@ -47,7 +47,7 @@ import {
   type MachineSettingsInputs,
 } from '@/lib/cardio-machine';
 import { useDistanceUnit } from '@/components/shared/distance-unit-provider';
-import { parseSetShorthand, rpeToRir } from '@/lib/set-shorthand';
+import { parseSetShorthand, rpeToRecordedRir } from '@/lib/set-shorthand';
 import type { SetParseResult } from '@/lib/schemas/set-parse';
 import { effortOptions, effortTone, effortValue, formatEffort, type EffortTone } from '@/lib/effort';
 import { useEffortScale } from '@/components/shared/effort-scale-provider';
@@ -110,7 +110,7 @@ interface FormState extends MachineSettingsInputs {
   notes: string;
 }
 
-const RIR_OPTIONS = [0, 1, 2, 3];
+const RIR_OPTIONS = [0, 0.5, 1, 1.5, 2, 2.5, 3];
 
 // Colour band under each effort chip (issue #390), keyed on the stored RIR so
 // RIR 0 and RPE 10 share the same colour.
@@ -246,7 +246,7 @@ export function SetInput({
       // like the classic weight field.
       weight: fromDisplayWeight(parsed.weight, unit),
       reps: parsed.reps,
-      rir: parsed.rpe !== undefined ? rpeToRir(parsed.rpe) : f.rir,
+      rir: parsed.rpe !== undefined ? rpeToRecordedRir(parsed.rpe) : f.rir,
     }));
   }
 
