@@ -208,7 +208,7 @@ describe('GymCoach MCP server', () => {
       },
     });
     expect(GYMCOACH_MCP_INSTRUCTIONS).toMatch(/log_session with one importKey per workout/);
-    expect(GYMCOACH_MCP_INSTRUCTIONS).toMatch(/never edited or deleted through MCP/);
+    expect(GYMCOACH_MCP_INSTRUCTIONS).toMatch(/edit_historical_strength_set.*separate sessions:edit/);
     // Write audit log (issue #331): a read tool, no confirmation, capped page.
     expect(byName.get('list_mcp_audit')?.annotations).toMatchObject({
       readOnlyHint: true,
@@ -248,6 +248,7 @@ describe('GymCoach MCP server', () => {
           write: ['apply_historical_equipment_backfill', 'undo_historical_equipment_backfill'],
         },
         sessions: { read: ['list_sessions', 'get_session'], write: ['log_session'] },
+        sessionCorrections: { write: ['edit_historical_strength_set'] },
         writeAudit: { read: ['list_mcp_audit'] },
         programs: {
           read: ['list_programs', 'get_program'],
@@ -283,7 +284,7 @@ describe('GymCoach MCP server', () => {
       ...(group.write ?? []).map((name) => ({ name, write: true })),
     ]);
     const groupedNames = grouped.map((entry) => entry.name);
-    expect(groupedNames).toHaveLength(28);
+    expect(groupedNames).toHaveLength(29);
     // No tool sits in two groups, and none is listed without a group.
     expect(new Set(groupedNames).size).toBe(groupedNames.length);
     expect([...allTools].sort()).toEqual([...groupedNames].sort());

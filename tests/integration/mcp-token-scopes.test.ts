@@ -133,6 +133,7 @@ async function seed(email: string) {
       programExerciseIds: [programExercise.id],
     },
     activate_program: { programId },
+    edit_historical_strength_set: { sessionId: session.id, setId: set.id, changes: { reps: 12 } },
     log_session: {
       importKey: 'scope-sheet-1',
       startedAt: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString(),
@@ -161,7 +162,7 @@ async function seed(email: string) {
     allSets: await db.set.count({ where: { session: { userId: user.id } } }),
     sets: await db.set.findMany({
       where: { sessionId: session.id },
-      select: { id: true, gymEquipmentId: true },
+      select: { id: true, gymEquipmentId: true, reps: true },
     }),
     programs: await db.program.findMany({
       where: { userId: user.id },
@@ -186,7 +187,13 @@ async function seed(email: string) {
   return { user, calls, snapshot };
 }
 
-function call(client: Client, calls: Record<string, Record<string, unknown>>, tool: string) {
+async function call(client: Client, calls: Record<string, Record<string, unknown>>, tool: string, granted = false) {
+  if (granted && tool === 'edit_historical_strength_set') {
+    const preview = await client.callTool({ name: tool, arguments: { ...calls[tool], dryRun: true } });
+    expect(preview.isError).toBeFalsy();
+    const { previewToken } = preview.structuredContent as { previewToken: string };
+    return client.callTool({ name: tool, arguments: { ...calls[tool], confirmed: true, previewToken } });
+  }
   return client.callTool({ name: tool, arguments: { confirmed: true, ...calls[tool] } });
 }
 
@@ -260,6 +267,7 @@ describe('MCP token scopes', () => {
       'equipment:write': 'update_gym_free_weights',
       'profile:write': 'update_user_properties',
       'sessions:write': 'log_session',
+      'sessions:edit': 'edit_historical_strength_set',
     };
     const scopes = Object.keys(representative) as Array<keyof typeof representative>;
 
@@ -268,7 +276,7 @@ describe('MCP token scopes', () => {
       const client = await connect(user.id, [granted]);
 
       for (const scope of scopes) {
-        const response = await call(client, calls, representative[scope]);
+        const response = await call(client, calls, representative[scope], scope === granted);
         if (scope === granted) {
           expect(response.isError, `${granted} -> ${representative[scope]}`).toBeFalsy();
         } else {
@@ -322,6 +330,7 @@ describe('MCP token scopes', () => {
     ],
     'profile:write': ['update_user_properties'],
     'sessions:write': ['log_session'],
+    'sessions:edit': ['edit_historical_strength_set'],
   };
 
   it('lets a token holding one scope call every tool of that scope, and no other write tool', async () => {
@@ -350,7 +359,7 @@ describe('MCP token scopes', () => {
           expect(audits).toHaveLength(1);
           calls[tool] = { auditId: audits[0]!.auditId };
         }
-        const response = await call(client, calls, tool);
+        const response = await call(client, calls, tool, true);
         expect(response.isError, `${granted} -> ${tool}: ${textOf(response)}`).toBeFalsy();
       }
 

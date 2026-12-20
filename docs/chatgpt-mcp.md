@@ -49,9 +49,9 @@ The public URL must use HTTPS. A local or LAN URL is not suitable for ChatGPT.
 - Every token, read-only included, can read the owner's workout history
   through `list_sessions` and `get_session`, notes included. A token only ever
   reads its own user's sessions: another user's session ID answers "Session not
-  found", like an ID that does not exist. Writing sessions is append-only: a
-  token with `sessions:write` can add a past session with `log_session`, and no
-  tool edits or deletes a saved session or set. See
+  found", like an ID that does not exist. The `sessions:write` scope only appends sessions with `log_session`.
+  A separate `sessions:edit` permission can correct one past strength set.
+  No MCP tool deletes sessions or sets. See
   [Logging past sessions](#logging-past-sessions).
 - The text a tool returns (notes, and the names of exercises, workouts,
   programs, gyms and equipment) is the user's own content, some of it imported
@@ -80,6 +80,7 @@ Reading never needs a scope. Writing is granted per domain:
 | `equipment:write` | Gym equipment | `update_gym_free_weights`, `upsert_gym_equipment`, `set_gym_equipment_image`, `apply_historical_equipment_backfill`, `undo_historical_equipment_backfill` |
 | `profile:write` | Profile | `update_user_properties` |
 | `sessions:write` | Workout history | `log_session` (append-only: adds a past session, never changes a saved one) |
+| `sessions:edit` | Past strength set corrections | `edit_historical_strength_set` |
 
 - A write tool called without its scope returns a tool error that names the
   missing scope, and changes nothing. `get_mcp_capability_index` reports the
@@ -168,6 +169,25 @@ these write tools accept `dryRun: true`:
 - `get_mcp_capability_index` lists the tools that accept `dryRun` under
   `preview`.
 
+## Correcting one past strength set
+
+Enable **Past strength set corrections** only on a new connection that needs
+it. This grants `sessions:edit`; existing connections, including those with
+`sessions:write`, receive no new access.
+
+Read `get_session` first. Pass the session and set IDs and `changes` containing
+only `weight` (kg), `reps`, and/or `rir` (`null` clears RIR). Omitted fields
+are preserved. The set must be in an owned finished past session and not
+cardio. The tool does not add, move or delete rows. Load or repetition
+changes rederive the affected achievement using the history editor rules.
+
+Call with `dryRun: true`, present the changes and obtain explicit approval.
+On the same connection pass the same arguments with `confirmed: true` and
+the `previewToken`. Stale confirmations are refused, already matching values
+are no-ops, and confirmed calls use the existing write audit. Confirmation
+is the client's assertion of trainee approval, not independent proof of
+consent. No training data is committed by the dry run.
+
 ## Logging past sessions
 
 `log_session` (scope `sessions:write`) saves one workout that already
@@ -175,8 +195,7 @@ happened, for example one the trainee wrote on a paper sheet or in a notebook
 and photographed, with its exercises and sets, in one call.
 
 - **Append-only.** It creates a new finished session and never edits or
-  deletes a saved session or set. No MCP tool takes a session or set ID to
-  change. Corrections are made in the app's history editor.
+  deletes a saved session or set. See the separate correction tool below.
 - **Idempotent.** Each call carries an `importKey` the agent chooses for one
   workout (up to 100 letters, digits and `. _ : / -`, for example
   `sheet-2026-12-08-legs`). If the trainee already has a session with that

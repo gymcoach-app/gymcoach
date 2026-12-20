@@ -25,8 +25,7 @@ import { addPreviewRows, type PreviewSnapshot } from '@/lib/mcp/write-preview';
 // ============================================================
 // log_session writes ONE finished past session with its exercises and sets,
 // behind the sessions:write scope. It is append-only: it creates a new
-// session and never edits or deletes a saved session or set, and no MCP tool
-// takes a session or set id to change. Every rule a lifter meets in the app
+// session and never edits or deletes a saved session or set, and never targets an existing row. Every rule a lifter meets in the app
 // applies, through the same code: the window and ownership rules of POST
 // /api/sessions/past (lib/past-session.ts), the bounds of a set
 // (setInputSchema), the cardio rule (validateSetForCategory) and the way a set

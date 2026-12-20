@@ -11,6 +11,7 @@ const GRANTABLE: McpScope[] = [
   'equipment:write',
   'profile:write',
   'sessions:write',
+  'sessions:edit',
 ];
 
 afterEach(() => {
@@ -94,6 +95,7 @@ describe('McpSection', () => {
       'Gym equipment',
       'Profile',
       'Workout history',
+      'Past strength set corrections',
     ]);
     // Least privilege: nothing is granted until the user turns it on.
     for (const item of switches) expect(item).not.toBeChecked();
