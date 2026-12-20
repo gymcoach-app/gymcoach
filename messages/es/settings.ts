@@ -26,6 +26,15 @@ export const settings = {
   platesPlaceholder: 'p. ej. 25, 20, 15, 10, 5, 2,5, 1,25',
   platesHint: 'Separa los discos con una coma y un espacio.',
   gyms: {
+    separateBarbellInventory: "Inventarios de discos separados",
+    largeBarbell: "Diámetro grande",
+    smallBarbell: "Diámetro pequeño",
+    plateWeight: "Peso del disco (kg)",
+    plateQuantity: "Discos en total",
+    addPlate: "Añadir disco",
+    removePlate: "Quitar disco",
+    invalidBarbellInventory: "Introduce al menos una barra y pesos de disco válidos.",
+    barbellInventoryDescription: "Indica el número total de discos. Déjalo vacío si no lo sabes. La lista compartida se conserva.",
     title: 'Gimnasios y equipo',
     description:
       'Guarda varios gimnasios. Las sugerencias de carga usan el inventario fijado en la sesión de entrenamiento.',

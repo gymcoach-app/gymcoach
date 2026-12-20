@@ -26,6 +26,15 @@ export const settings = {
   platesPlaceholder: 'bv. 25, 20, 15, 10, 5, 2,5, 1,25',
   platesHint: 'Scheid de schijven met een komma en een spatie.',
   gyms: {
+    separateBarbellInventory: "Afzonderlijke schijvenvoorraden",
+    largeBarbell: "Grote diameter",
+    smallBarbell: "Kleine diameter",
+    plateWeight: "Schijfgewicht (kg)",
+    plateQuantity: "Totaal aantal schijven",
+    addPlate: "Schijf toevoegen",
+    removePlate: "Schijf verwijderen",
+    invalidBarbellInventory: "Voer minimaal één stang en geldige schijfgewichten in.",
+    barbellInventoryDescription: "Geef het totale aantal schijven op. Laat leeg als dit onbekend is. De gedeelde lijst blijft bewaard.",
     title: 'Sportscholen en materiaal',
     description:
       'Sla meerdere sportscholen op. Gewichtsvoorstellen gebruiken het materiaal dat bij de trainingssessie is vastgelegd.',

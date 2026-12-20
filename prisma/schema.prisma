@@ -461,6 +461,7 @@ model Gym {
   dumbbellWeights Float[]             @default([])
   plateWeights    Float[]             @default([])
   barWeights      Float[]             @default([])
+  barbellCompatibility Json?
   createdAt       DateTime            @default(now())
   updatedAt       DateTime            @updatedAt
   activeForUsers  User[]              @relation("ActiveGym")

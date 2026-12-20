@@ -6,6 +6,7 @@ import { useLocale, useTranslations } from 'next-intl';
 import type { WeightUnit } from '@/lib/prisma-client';
 import type { GymLoadConstraints } from '@/lib/gym-loads';
 import { computeBestPlateLoad } from '@/lib/plates';
+import { computeCompatiblePlateLoad } from '@/lib/barbell-compatibility';
 import { plateConfigForUnit } from '@/lib/preferences';
 import { roundWeight, toDisplayWeight, unitLabel } from '@/lib/units';
 import { BarbellSideDiagram } from '@/components/session/barbell-side-diagram';
@@ -45,6 +46,7 @@ export function SetValuePicker({
   onChoose,
 }: Props) {
   const t = useTranslations('session.editableSets');
+  const gyms = useTranslations('settings.gyms');
   const calculatorT = useTranslations('session.calculator');
   const locale = useLocale();
   // The input is the single source of what Apply commits: the opening seed, a
@@ -187,7 +189,10 @@ export function SetValuePicker({
     const plates = loadConstraints.plateWeights?.length
       ? loadConstraints.plateWeights.map((weight) => roundWeight(toDisplayWeight(weight, unit), 2))
       : fallback.plates;
-    return computeBestPlateLoad(candidateValue, bars, plates, fallback.barWeight);
+    const split = loadConstraints.barbellCompatibility && computeCompatiblePlateLoad(
+      candidateValue, loadConstraints.barbellCompatibility, (kg) => roundWeight(toDisplayWeight(kg, unit), 2),
+    );
+    return split || { ...computeBestPlateLoad(candidateValue, bars, plates, fallback.barWeight), family: null };
   }, [candidateValue, kind, loadConstraints, unit]);
 
   function applyManual() {
@@ -264,7 +269,7 @@ export function SetValuePicker({
               <span>
                 {calculatorT('achieved', {
                   weight: `${formatDisplayNumber(plateLoad.achievedWeight, locale)} ${label}`,
-                  bar: `${formatDisplayNumber(plateLoad.barWeight, locale)} ${label}`,
+                  bar: `${formatDisplayNumber(plateLoad.barWeight, locale)} ${label}${plateLoad.family ? ' (' + gyms(plateLoad.family === 'large' ? 'largeBarbell' : 'smallBarbell') + ')' : ''}`,
                 })}
               </span>
             </div>

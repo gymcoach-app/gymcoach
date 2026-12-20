@@ -26,6 +26,15 @@ export const settings = {
   platesPlaceholder: 'ex.: 25, 20, 15, 10, 5, 2,5, 1,25',
   platesHint: 'Separe as anilhas com vírgula e espaço.',
   gyms: {
+    separateBarbellInventory: "Inventários de anilhas separados",
+    largeBarbell: "Diâmetro grande",
+    smallBarbell: "Diâmetro pequeno",
+    plateWeight: "Peso da anilha (kg)",
+    plateQuantity: "Total de anilhas",
+    addPlate: "Adicionar anilha",
+    removePlate: "Remover anilha",
+    invalidBarbellInventory: "Introduza pelo menos uma barra e pesos de anilha válidos.",
+    barbellInventoryDescription: "Indique o número total de anilhas. Deixe em branco se não souber. A lista partilhada é mantida.",
     title: 'Academias e equipamentos',
     description:
       'Salve várias academias. As sugestões de carga usam o inventário fixado na sessão de treino.',

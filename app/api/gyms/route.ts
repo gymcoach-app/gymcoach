@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { Prisma } from '@/prisma/generated/client';
 import { db } from '@/lib/db';
 import { handleApiError, parseJsonBody, requireApiUserId } from '@/lib/api';
 import { gymCreateSchema } from '@/lib/schemas/gym';
@@ -35,6 +36,7 @@ export async function POST(req: Request) {
           dumbbellWeights: input.dumbbellWeights,
           plateWeights: input.plateWeights,
           barWeights: input.barWeights,
+          barbellCompatibility: input.barbellCompatibility === null ? Prisma.DbNull : input.barbellCompatibility,
           exerciseConfigs: { createMany: { data: exerciseConfigs } },
         },
         include: { exerciseConfigs: true },

@@ -32,8 +32,12 @@ import {
 import { useExerciseName } from '@/components/shared/use-exercise-name';
 import { formatPlateList, parseWeightList } from '@/lib/plate-list';
 import { matchesSearch } from '@/lib/search-fold';
+import { BARBELL_FAMILIES, barbellCompatibilitySchema, readBarbellCompatibility, type BarbellCompatibility } from '@/lib/schemas/barbell-compatibility';
 
-type GymWithConfigs = Gym & { exerciseConfigs: GymExerciseConfig[] };
+type GymWithConfigs = Omit<Gym, 'barbellCompatibility'> & {
+  exerciseConfigs: GymExerciseConfig[];
+  barbellCompatibility?: Gym['barbellCompatibility'];
+};
 
 interface Props {
   initialGyms: GymWithConfigs[];
@@ -47,6 +51,7 @@ interface Draft {
   dumbbellWeights: number[];
   plateWeights: number[];
   barWeights: number[];
+  barbellCompatibility: BarbellCompatibility | null;
   configs: Map<string, { isAvailable: boolean; weightOptions: number[] }>;
 }
 
@@ -92,6 +97,11 @@ export function GymProfilesSection({ initialGyms, activeGymId: initialActive, ex
 
   async function save() {
     if (!draft.name.trim() || saving) return;
+    const compatibility = barbellCompatibilitySchema.nullable().safeParse(draft.barbellCompatibility);
+    if (!compatibility.success) {
+      toast.error(t('invalidBarbellInventory'));
+      return;
+    }
     setSaving(true);
     try {
       const body = {
@@ -99,6 +109,7 @@ export function GymProfilesSection({ initialGyms, activeGymId: initialActive, ex
         dumbbellWeights: draft.dumbbellWeights,
         plateWeights: draft.plateWeights,
         barWeights: draft.barWeights,
+        barbellCompatibility: compatibility.data,
         exerciseConfigs: [...draft.configs.entries()].flatMap(([exerciseId, config]) =>
           !config.isAvailable || config.weightOptions.length > 0 ? [{ exerciseId, ...config }] : [],
         ),
@@ -227,6 +238,39 @@ export function GymProfilesSection({ initialGyms, activeGymId: initialActive, ex
         </div>
 
         <div className="space-y-3 border-t pt-4">
+          <div className="flex items-center justify-between gap-3">
+            <Label htmlFor="gym-barbell-compatibility">{t('separateBarbellInventory')}</Label>
+            <Switch
+              id="gym-barbell-compatibility"
+              checked={draft.barbellCompatibility !== null}
+              onCheckedChange={(checked) => setDraft((current) => ({
+                ...current,
+                barbellCompatibility: checked ? {
+                  large: { barsKg: [], plates: [] }, small: { barsKg: [], plates: [] },
+                } : null,
+              }))}
+            />
+          </div>
+          {draft.barbellCompatibility && (
+            <>
+              <p className="text-xs text-muted-foreground">{t('barbellInventoryDescription')}</p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {BARBELL_FAMILIES.map((family) => (
+                  <BarbellInventoryFields
+                    key={family}
+                    family={family}
+                    value={draft.barbellCompatibility![family]}
+                    onChange={(value) => setDraft((current) => current.barbellCompatibility ? ({
+                      ...current, barbellCompatibility: { ...current.barbellCompatibility, [family]: value },
+                    }) : current)}
+                  />
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+
+        <div className="space-y-3 border-t pt-4">
           <div>
             <h3 className="text-sm font-semibold">{t('exerciseAvailability')}</h3>
             <p className="text-xs text-muted-foreground">{t('exerciseAvailabilityDescription')}</p>
@@ -325,6 +369,54 @@ export function GymProfilesSection({ initialGyms, activeGymId: initialActive, ex
   );
 }
 
+function BarbellInventoryFields({
+  family, value, onChange,
+}: {
+  family: (typeof BARBELL_FAMILIES)[number];
+  value: BarbellCompatibility[typeof family];
+  onChange: (value: BarbellCompatibility[typeof family]) => void;
+}) {
+  const t = useTranslations('settings.gyms');
+  const name = t(family === 'large' ? 'largeBarbell' : 'smallBarbell');
+  const changePlate = (index: number, patch: Partial<BarbellCompatibility[typeof family]['plates'][number]>) =>
+    onChange({ ...value, plates: value.plates.map((plate, i) => i === index ? { ...plate, ...patch } : plate) });
+  return (
+    <fieldset className="space-y-2 rounded-md border p-3">
+      <legend className="px-1 text-sm font-medium">{name}</legend>
+      <WeightListField
+        id={'gym-bars-' + family}
+        label={t('bars')}
+        values={value.barsKg}
+        placeholder={family === 'large' ? [20] : [10]}
+        onChange={(barsKg) => onChange({ ...value, barsKg })}
+      />
+      {value.plates.map((plate, i) => (
+        <div key={i} className="grid grid-cols-[1fr_1fr_auto] items-end gap-2">
+          <Label className="space-y-1">
+            {t('plateWeight')}
+            <Input type="number" min={0.1} max={500} step={0.01} key={plate.kg} defaultValue={plate.kg || ''}
+              onBlur={(event) => changePlate(i, { kg: event.target.valueAsNumber || 0 })} />
+          </Label>
+          <Label className="space-y-1">
+            {t('plateQuantity')}
+            <Input type="number" min={0} max={100} step={1} value={plate.quantity ?? ''}
+              onChange={(event) => changePlate(i, { quantity: event.target.value === '' ? null : event.target.valueAsNumber })} />
+          </Label>
+          <Button type="button" variant="ghost" size="icon" aria-label={t('removePlate')}
+            onClick={() => onChange({ ...value, plates: value.plates.filter((_, n) => n !== i) })}>
+            <Trash2 className="size-4" />
+          </Button>
+        </div>
+      ))}
+      <Button type="button" variant="outline" size="sm" disabled={value.plates.length >= 30}
+        onClick={() => onChange({ ...value, plates: [...value.plates, { kg: 0, quantity: null }] })}>
+        <Plus className="size-4" />
+        {t('addPlate')}
+      </Button>
+    </fieldset>
+  );
+}
+
 function WeightListField({
   id,
   label,
@@ -366,6 +458,7 @@ function draftFromGym(gym?: GymWithConfigs): Draft {
     dumbbellWeights: gym?.dumbbellWeights ?? [],
     plateWeights: gym?.plateWeights ?? [],
     barWeights: gym?.barWeights ?? [],
+    barbellCompatibility: readBarbellCompatibility(gym?.barbellCompatibility),
     configs: new Map(
       gym?.exerciseConfigs.map((config) => [
         config.exerciseId,

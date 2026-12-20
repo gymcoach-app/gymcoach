@@ -26,6 +26,15 @@ export const settings = {
   platesPlaceholder: 'ex. 25, 20, 15, 10, 5, 2,5, 1,25',
   platesHint: 'Séparez les disques par une virgule suivie d’un espace.',
   gyms: {
+    separateBarbellInventory: "Inventaires de disques séparés",
+    largeBarbell: "Grand diamètre",
+    smallBarbell: "Petit diamètre",
+    plateWeight: "Poids du disque (kg)",
+    plateQuantity: "Nombre total de disques",
+    addPlate: "Ajouter un disque",
+    removePlate: "Retirer le disque",
+    invalidBarbellInventory: "Indiquez au moins une barre et des poids de disques valides.",
+    barbellInventoryDescription: "Indiquez le nombre total de disques. Laissez vide si vous ne le connaissez pas. La liste commune est conservée.",
     title: 'Salles et matériel',
     description:
       'Enregistrez plusieurs salles. Les suggestions de charge utilisent l’inventaire figé sur la séance.',
