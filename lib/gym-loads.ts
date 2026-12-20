@@ -1,4 +1,6 @@
 import type { EquipmentType } from '@/lib/prisma-client';
+import { compatibleBarbellWeights } from '@/lib/barbell-compatibility';
+import type { BarbellCompatibility } from '@/lib/schemas/barbell-compatibility';
 
 export interface GymLoadConstraints {
   equipmentType: EquipmentType;
@@ -6,6 +8,7 @@ export interface GymLoadConstraints {
   dumbbellWeights?: number[];
   plateWeights?: number[];
   barWeights?: number[];
+  barbellCompatibility?: BarbellCompatibility | null;
   weightOptions?: number[];
 }
 
@@ -54,6 +57,9 @@ export function gymWeightOptions(
     case 'DUMBBELL':
       return uniquePositive(constraints.dumbbellWeights ?? []);
     case 'BARBELL':
+      if (constraints.barbellCompatibility) {
+        return compatibleBarbellWeights(constraints.barbellCompatibility, Math.max(200, referenceWeight + 100));
+      }
       return constructibleBarbellWeights(
         constraints.barWeights ?? [],
         constraints.plateWeights ?? [],

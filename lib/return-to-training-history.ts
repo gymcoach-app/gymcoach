@@ -6,6 +6,7 @@ import type {
   ProgramExercise,
 } from '@/lib/prisma-client';
 import { db } from '@/lib/db';
+import { readBarbellCompatibility } from '@/lib/schemas/barbell-compatibility';
 import {
   blockIndexByRow,
   blockSetWhere,
@@ -36,6 +37,7 @@ type ProgramExerciseForReturn = Pick<
 };
 
 type GymForReturn = Pick<Gym, 'dumbbellWeights' | 'plateWeights' | 'barWeights'> & {
+  barbellCompatibility?: Gym['barbellCompatibility'];
   exerciseConfigs: Pick<GymExerciseConfig, 'exerciseId' | 'isAvailable' | 'weightOptions'>[];
 };
 
@@ -275,6 +277,7 @@ function loadConstraintsFor(
     dumbbellWeights: gym.dumbbellWeights,
     plateWeights: gym.plateWeights,
     barWeights: gym.barWeights,
+    barbellCompatibility: readBarbellCompatibility(gym.barbellCompatibility),
     weightOptions: config?.weightOptions ?? [],
   };
 }

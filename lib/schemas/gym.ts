@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { barbellCompatibilitySchema } from '@/lib/schemas/barbell-compatibility';
 
 // Shared by the gym API and the backup restore path: any weight array that
 // reaches the database is rounded to 2 decimals, deduped and sorted ascending,
@@ -21,6 +22,7 @@ export const gymCreateSchema = z.object({
   dumbbellWeights: gymWeightListSchema.default([]),
   plateWeights: gymWeightListSchema.default([]),
   barWeights: gymWeightListSchema.default([]),
+  barbellCompatibility: barbellCompatibilitySchema.nullable().optional(),
   exerciseConfigs: z.array(gymExerciseConfigSchema).max(2000).default([]),
   makeActive: z.boolean().default(false),
 });
