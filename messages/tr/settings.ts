@@ -276,6 +276,10 @@ export const settings = {
         description:
           'Güncel vücut ağırlığın gibi profil özelliklerini güncelleme.',
       },
+      sessionsEdit: {
+        name: 'Geçmiş kuvvet setlerini düzeltme',
+        description: 'Önizleme ve onaydan sonra ağırlığı, tekrar sayısını veya RIR değerini düzeltir. Set eklemez veya silmez.',
+      },
       sessionsWrite: {
         name: 'Antrenman geçmişi',
         description:

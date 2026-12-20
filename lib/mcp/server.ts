@@ -69,6 +69,7 @@ import {
   MCP_SESSION_LIST_MAX_LIMIT,
   MCP_SESSION_MAX_SETS,
 } from '@/lib/mcp/limits';
+import { captureHistoricalStrengthSet, editHistoricalStrengthSet, editHistoricalStrengthSetInput } from '@/lib/mcp/historical-strength-set-edit';
 import { getOwnedSession, listOwnedSessions } from '@/lib/mcp/session-reads';
 import {
   captureSessionLog,
@@ -107,7 +108,7 @@ For MCP tool discovery, inspect the complete tool list once before guessing name
 
 Before changing gym inventory, read the saved gym first, explain the proposed additions or corrections, and require explicit confirmation. Do not guess machine identity, exercise links or selectable weights from ambiguous information.
 
-Write tools (programs, gym inventory, equipment history, profile properties, session logging) change saved data. Explain the proposed change before calling a write tool. Update bodyweight only through update_user_properties: it appends a history entry and syncs the current value the rest of the app reads. Newly created programs are inactive so the trainee can review them. Activate a program only when the trainee explicitly asks. To add a session (for example a cardio day) to the program the trainee already follows, call add_workout on that program rather than creating a new program. Never delete, remove or undo saved data (a program exercise, an equipment image, a historical equipment backfill) without explicit confirmation. To log a past workout (for example from a photo of a paper sheet), call log_session with one importKey per workout: a retry with the same key returns the saved session instead of a duplicate. Use only exercises of the trainee catalog, and never invent a set the trainee did not write down. Saved sessions and sets are never edited or deleted through MCP. Program tools, log_session and the gym free-weight and equipment tools accept dryRun: true: call it first, show the trainee the exact changes it returns (nothing is saved), and once they agree repeat the call with the same arguments, confirmed: true and the returned previewToken. A preview conflict means the data changed since the preview: preview again instead of retrying blindly. Every write tool call, refused and failed ones included, is recorded in an audit log the trainee can see in Settings; list_mcp_audit reads it.`;
+Write tools (programs, gym inventory, equipment history, profile properties, session logging) change saved data. Explain the proposed change before calling a write tool. Update bodyweight only through update_user_properties: it appends a history entry and syncs the current value the rest of the app reads. Newly created programs are inactive so the trainee can review them. Activate a program only when the trainee explicitly asks. To add a session (for example a cardio day) to the program the trainee already follows, call add_workout on that program rather than creating a new program. Never delete, remove or undo saved data (a program exercise, an equipment image, a historical equipment backfill) without explicit confirmation. To log a past workout (for example from a photo of a paper sheet), call log_session with one importKey per workout: a retry with the same key returns the saved session instead of a duplicate. Use only exercises of the trainee catalog, and never invent a set the trainee did not write down. For one past strength set, edit_historical_strength_set corrects only weight, repetitions or RIR with a separate sessions:edit permission. Read get_session first, preview the exact change and obtain approval before confirming with its previewToken. Never add, move or delete a set using this tool. Program tools, log_session and the gym free-weight and equipment tools accept dryRun: true: call it first, show the trainee the exact changes it returns (nothing is saved), and once they agree repeat the call with the same arguments, confirmed: true and the returned previewToken. A preview conflict means the data changed since the preview: preview again instead of retrying blindly. Every write tool call, refused and failed ones included, is recorded in an audit log the trainee can see in Settings; list_mcp_audit reads it.`;
 
 interface ServerOptions {
   principal: McpPrincipal;
@@ -174,8 +175,9 @@ const MCP_CAPABILITY_GROUPS = {
   sessions: {
     read: ['list_sessions', 'get_session'],
     write: ['log_session'],
-    note: 'Workout history. Writes are append-only: log_session adds one finished past session with its sets; no tool edits or deletes a saved session or set.',
+    note: 'Workout history. Writes are append-only: log_session adds one finished past session with its sets; this scope does not edit or delete a saved session or set.',
   },
+  sessionCorrections: { write: ['edit_historical_strength_set'], note: 'One past strength set correction per approved preview.' },
   writeAudit: {
     read: ['list_mcp_audit'],
     note: 'Every write tool call of the trainee connections (ok, refused or error), newest first.',
@@ -224,6 +226,7 @@ const MCP_WRITE_GROUP_SCOPES: Record<WriteGroupName, McpScope> = {
   equipmentHistory: 'equipment:write',
   programs: 'programs:write',
   sessions: 'sessions:write',
+  sessionCorrections: 'sessions:edit',
 };
 
 // Scope to the exact tool names it enables. A scope no tool uses (none today;
@@ -333,6 +336,7 @@ export const GYMCOACH_MCP_PREVIEW_TOOLS = [
   'reorder_workout_exercises',
   'activate_program',
   'log_session',
+  'edit_historical_strength_set',
 ] as const satisfies readonly McpWriteToolName[];
 type McpPreviewToolName = (typeof GYMCOACH_MCP_PREVIEW_TOOLS)[number];
 
@@ -403,8 +407,13 @@ async function previewableWrite<Args extends PreviewControlArgs, T>(
 ) {
   const { confirmed, dryRun, previewToken, ...input } = args;
   const write = plan(input);
+  const requiresPreview = tool === 'edit_historical_strength_set';
   const token = (before: PreviewSnapshot) =>
-    computeMcpPreviewToken({ tool, userId: principal.userId, args: input, before });
+    computeMcpPreviewToken({
+      tool, userId: principal.userId,
+      args: requiresPreview ? { input, tokenId: principal.tokenId } : input,
+      before,
+    });
 
   if (dryRun === true) {
     try {
@@ -415,6 +424,7 @@ async function previewableWrite<Args extends PreviewControlArgs, T>(
     }
     const preview = await runMcpDryRun(write, token, {
       long: GYMCOACH_MCP_LONG_WRITE_TOOLS.has(tool),
+      isolationLevel: requiresPreview ? Prisma.TransactionIsolationLevel.Serializable : undefined,
     });
     return result({
       dryRun: true,
@@ -438,7 +448,10 @@ async function previewableWrite<Args extends PreviewControlArgs, T>(
           `${tool} changes saved data: send confirmed: true once the trainee agreed to the change, or dryRun: true to preview it first.`,
         );
       }
-      if (previewToken === undefined) return write.respond(await write.run(tx));
+      if (previewToken === undefined) {
+        if (requiresPreview) throw new Error('edit_historical_strength_set requires the previewToken from an approved dry run.');
+        return write.respond(await write.run(tx));
+      }
       await assertPreviewStillValid(tx, write, tool, previewToken, token);
       try {
         return write.respond(await write.run(tx));
@@ -447,7 +460,9 @@ async function previewableWrite<Args extends PreviewControlArgs, T>(
         throw err;
       }
     },
-    previewToken === undefined ? undefined : Prisma.TransactionIsolationLevel.RepeatableRead,
+    requiresPreview
+      ? Prisma.TransactionIsolationLevel.Serializable
+      : previewToken === undefined ? undefined : Prisma.TransactionIsolationLevel.RepeatableRead,
   );
 }
 
@@ -1005,6 +1020,23 @@ export function createGymCoachMcpServer({ principal, baseUrl }: ServerOptions): 
     },
     guardToolHandler(async ({ sessionId }) =>
       result(await getOwnedSession(principal.userId, sessionId)),
+    ),
+  );
+
+  server.registerTool(
+    'edit_historical_strength_set',
+    {
+      title: 'Correct a past strength set',
+      description: 'Corrects weight, repetitions or RIR of one owned past strength set. Omitted fields never change. Call with dryRun: true first, show the trainee the changes and obtain explicit approval before repeating the arguments with confirmed: true and its previewToken. Never creates or deletes a set.',
+      inputSchema: { ...previewControls, ...editHistoricalStrengthSetInput.shape },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+    },
+    guardToolHandler(async (args) =>
+      previewableWrite(principal, 'edit_historical_strength_set', args, (input) => ({
+        capture: (tx) => captureHistoricalStrengthSet(tx, principal.userId, input),
+        run: (tx) => editHistoricalStrengthSet(tx, principal.userId, input),
+        respond: (edited) => result({ ok: true, ...edited }),
+      })),
     ),
   );
 

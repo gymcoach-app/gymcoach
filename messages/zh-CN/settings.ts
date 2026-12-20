@@ -242,6 +242,10 @@ export const settings = {
         description:
           '更新个人资料属性，例如当前体重。',
       },
+      sessionsEdit: {
+        name: '修正历史力量训练组',
+        description: '预览并确认后，修正重量、次数或 RIR。不添加或删除训练组。',
+      },
       sessionsWrite: {
         name: '训练记录',
         description:

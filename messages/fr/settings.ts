@@ -274,6 +274,10 @@ export const settings = {
         description:
           'Mettre à jour des propriétés du profil, comme votre poids corporel actuel.',
       },
+      sessionsEdit: {
+        name: 'Correction de séries de musculation passées',
+        description: 'Corriger le poids, les répétitions ou le RIR après aperçu et confirmation. Aucun ajout ni suppression.',
+      },
       sessionsWrite: {
         name: 'Historique des séances',
         description:
