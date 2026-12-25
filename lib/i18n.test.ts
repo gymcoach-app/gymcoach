@@ -14,6 +14,7 @@ import dutchMessages from '@/messages/nl';
 import polishMessages from '@/messages/pl';
 import turkishMessages from '@/messages/tr';
 import chineseMessages from '@/messages/zh-CN';
+import japaneseMessages from '@/messages/ja';
 
 function messageKeys(value: unknown, prefix = ''): string[] {
   if (typeof value === 'string') return [prefix];
@@ -46,7 +47,7 @@ function messageContract(elements: MessageFormatElement[]) {
         branches.add(`${node.value}:${node.pluralType}:offset=${node.offset}`);
       }
       for (const [selector, option] of Object.entries(node.options)) {
-        // Chinese does not need English plural categories, but exact numeric
+        // Some languages do not use English plural categories, but exact numeric
         // branches and every select option carry application-specific meaning.
         if (node.type === TYPE.select || selector.startsWith('=') || selector === 'other') {
           branches.add(`${node.type}:${node.value}:${selector}`);
@@ -119,7 +120,7 @@ describe('i18n configuration', () => {
           throw error;
         },
       });
-      for (const key of ['chinese', 'dutch', 'polish', 'turkish'] as const) {
+      for (const key of ['chinese', 'dutch', 'polish', 'turkish', 'japanese'] as const) {
         expect(t(`common.language.${key}`)).toBe(messages.common.language[key]);
       }
     },
@@ -135,7 +136,20 @@ describe('i18n configuration', () => {
     expect(t('coach.client.tooManyDebriefs')).toBe('请求训练总结过于频繁，请稍后重试。');
   });
   it('recognizes only supported locales', () => {
-    expect(locales).toEqual(['en', 'fr', 'ru', 'de', 'es', 'pt', 'it', 'nl', 'pl', 'tr', 'zh-CN']);
+    expect(locales).toEqual([
+      'en',
+      'fr',
+      'ru',
+      'de',
+      'es',
+      'pt',
+      'it',
+      'nl',
+      'pl',
+      'tr',
+      'zh-CN',
+      'ja',
+    ]);
     expect(isLocale('en')).toBe(true);
     expect(isLocale('fr')).toBe(true);
     expect(isLocale('ru')).toBe(true);
@@ -147,6 +161,8 @@ describe('i18n configuration', () => {
     expect(isLocale('pl')).toBe(true);
     expect(isLocale('tr')).toBe(true);
     expect(isLocale('zh-CN')).toBe(true);
+    expect(isLocale('ja')).toBe(true);
+    expect(localeLabels.ja).toBe('日本語');
     expect(isLocale(undefined)).toBe(false);
   });
 
@@ -205,23 +221,26 @@ describe('i18n configuration', () => {
   });
 });
 
-describe('Simplified Chinese message integration', () => {
-  const chineseEntries = Object.fromEntries(messageEntries(chineseMessages));
+describe.each([
+  ['zh-CN', chineseMessages],
+  ['ja', japaneseMessages],
+] as const)('%s message integration', (targetLocale, catalog) => {
+  const translatedEntries = Object.fromEntries(messageEntries(catalog));
 
   it.each(messageEntries(englishMessages))(
     'preserves the ICU contract and renders %s',
     (key, english) => {
-      const chinese = chineseEntries[key];
-      expect(chinese).toBeTypeOf('string');
-      if (chinese === undefined) throw new Error(`Missing Chinese message: ${key}`);
+      const translated = translatedEntries[key];
+      expect(translated).toBeTypeOf('string');
+      if (translated === undefined) throw new Error(`Missing ${targetLocale} message: ${key}`);
       const englishContract = messageContract(parse(english));
-      const chineseContract = messageContract(parse(chinese));
-      expect(chineseContract.argumentsUsed).toEqual(englishContract.argumentsUsed);
-      expect(chineseContract.branches).toEqual(expect.arrayContaining(englishContract.branches));
+      const translatedContract = messageContract(parse(translated));
+      expect(translatedContract.argumentsUsed).toEqual(englishContract.argumentsUsed);
+      expect(translatedContract.branches).toEqual(expect.arrayContaining(englishContract.branches));
 
       for (const [locale, message] of [
         ['en', english],
-        ['zh-CN', chinese],
+        [targetLocale, translated],
       ] as const) {
         const t = createTranslator({
           locale,
@@ -237,7 +256,9 @@ describe('Simplified Chinese message integration', () => {
       }
     },
   );
+});
 
+describe('Simplified Chinese message integration', () => {
   it('renders Chinese zero, exact-value and nested select branches without leaking sentinels', () => {
     const t = createTranslator({ locale: 'zh-CN', messages: chineseMessages });
     expect(t('common.counts.sets', { count: 0 })).toBe('暂无组数');

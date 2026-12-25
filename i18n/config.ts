@@ -10,6 +10,7 @@ export const locales = [
   'pl',
   'tr',
   'zh-CN',
+  'ja',
 ] as const;
 
 export type Locale = (typeof locales)[number];
@@ -34,4 +35,5 @@ export const localeLabels: Record<Locale, string> = {
   pl: 'Polski',
   tr: 'Türkçe',
   'zh-CN': '简体中文',
+  ja: '日本語',
 };

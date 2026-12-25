@@ -21,6 +21,7 @@ import dutchMessages from '@/messages/nl';
 import polishMessages from '@/messages/pl';
 import turkishMessages from '@/messages/tr';
 import chineseMessages from '@/messages/zh-CN';
+import japaneseMessages from '@/messages/ja';
 
 // How far back to look when judging stalled lifts and all-time records for the
 // home insight. Matches the progress page's recent window so the home nudge and
@@ -77,6 +78,7 @@ const messageCatalogs = {
   pl: polishMessages,
   tr: turkishMessages,
   'zh-CN': chineseMessages,
+  ja: japaneseMessages,
 } satisfies Record<Locale, typeof englishMessages>;
 
 export function createHomeInsightTranslator(locale: string): HomeInsightTranslator {

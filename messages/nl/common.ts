@@ -82,6 +82,7 @@ export const common = {
     error: 'Kon de taal niet wijzigen.',
 
     chinese: 'Vereenvoudigd Chinees',
+    japanese: 'Japans',
   },
   units: {
     bpm: '{value} bpm',

@@ -82,6 +82,7 @@ export const common = {
     error: 'Dil değiştirilemedi.',
 
     chinese: 'Basitleştirilmiş Çince',
+    japanese: 'Japonca',
   },
   units: {
     bpm: '{value} bpm',

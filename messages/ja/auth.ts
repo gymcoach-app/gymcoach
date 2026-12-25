@@ -1,0 +1,30 @@
+export const auth = {
+  login: {
+    title: 'ログイン',
+    description: 'トレーニング記録を開きます。',
+    submit: 'ログイン',
+    submitting: 'ログイン中…',
+    demoTitle: 'デモアカウント',
+    demoSubmit: 'デモでログイン',
+    noAccount: 'アカウントをお持ちでない方',
+    createAccount: '新規登録',
+    error: 'ログインできませんでした。',
+  },
+  signup: {
+    title: 'アカウントを作成',
+    description: 'トレーニングの記録を始めましょう。',
+    submit: 'アカウントを作成',
+    submitting: 'アカウントを作成中…',
+    hasAccount: 'アカウントをお持ちの方',
+    signIn: 'ログイン',
+    error: '登録できませんでした。',
+  },
+  logout: 'ログアウト',
+  logoutFailed: 'ログアウトできませんでした。ログインしたままですので、再度お試しください。',
+  validation: {
+    invalidEmail: 'メールアドレスが正しくありません。',
+    nameRequired: '名前を入力してください。',
+    passwordRequired: 'パスワードを入力してください。',
+    passwordMin: 'パスワードは8文字以上で入力してください。',
+  },
+};
