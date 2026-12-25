@@ -40,6 +40,11 @@ subscription.
 </tr>
 </table>
 
+## Japanese localization
+
+Choose Japanese in the language menu on the sign-in screen or in Settings.
+See the [Japanese localization guide](docs/japanese-localization.md) for coverage and maintenance.
+
 ## Why GymCoach
 
 Looking for a self-hosted alternative to Strong, Hevy or Fitbod? GymCoach is a

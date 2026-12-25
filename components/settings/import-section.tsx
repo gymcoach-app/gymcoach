@@ -442,7 +442,12 @@ export function ImportSection({ distanceUnit = 'km' }: { distanceUnit?: Distance
         </p>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
-        <div className={cn('flex items-end gap-2', locale === 'zh-CN' && 'flex-wrap')}>
+        <div
+          className={cn(
+            'flex items-end gap-2',
+            (locale === 'zh-CN' || locale === 'ja') && 'flex-wrap',
+          )}
+        >
           <div className="space-y-1">
             <Label htmlFor="import-format">{t('source')}</Label>
             <Select value={format} onValueChange={(v) => switchFormat(v as ImportFormat)}>

@@ -77,6 +77,7 @@ export const common = {
     portuguese: '葡萄牙语',
     italian: '意大利语',
     chinese: '简体中文',
+    japanese: '日语',
     error: '无法切换语言。',
 
     dutch: '荷兰语',

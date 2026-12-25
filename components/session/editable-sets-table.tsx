@@ -643,7 +643,7 @@ export function EditableSetsTable({
           >
             <span>#</span>
             <span>{unit}</span>
-            <span>{locale === 'zh-CN' ? inputT('reps') : 'REPS'}</span>
+            <span>{locale === 'zh-CN' || locale === 'ja' ? inputT('reps') : 'REPS'}</span>
             <span data-testid="effort-header">{effortScale}</span>
             {metrics.map((metric) => (
               <span key={metric} data-testid={`set-metric-header-${metric}`}>
