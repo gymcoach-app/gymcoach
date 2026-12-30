@@ -27,6 +27,7 @@ const localeMessageKeys = {
   pl: 'polish',
   tr: 'turkish',
   'zh-CN': 'chinese',
+  ja: 'japanese',
 } as const satisfies Record<Locale, string>;
 
 export function LanguageSelector({ showLabel = false }: { showLabel?: boolean }) {

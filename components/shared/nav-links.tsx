@@ -30,7 +30,7 @@ export function NavLinks() {
             href={link.href}
             className={cn(
               'rounded-md px-3 py-2 text-sm font-medium transition-colors',
-              locale === 'zh-CN' && 'shrink-0 whitespace-nowrap',
+              (locale === 'zh-CN' || locale === 'ja') && 'shrink-0 whitespace-nowrap',
               active
                 ? 'bg-secondary text-secondary-foreground'
                 : 'text-muted-foreground hover:text-foreground',

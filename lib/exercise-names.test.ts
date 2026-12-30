@@ -51,17 +51,17 @@ describe('exercise name localization', () => {
 
   it('preserves English and unsupported locale exercise names', () => {
     expect(getExerciseDisplayName('Barbell Bench Press', 'en')).toBe('Barbell Bench Press');
-    expect(getExerciseDisplayName('Bench Press', 'ja')).toBe('Bench Press');
+    expect(getExerciseDisplayName('Bench Press', 'ko')).toBe('Bench Press');
   });
 
-  it('covers every built-in catalog exercise in Simplified Chinese', () => {
+  it.each(['zh-CN', 'ja'])('covers every built-in catalog exercise in %s', (locale) => {
     const missing = EXERCISE_CATALOG.map((exercise) => exercise.name).filter(
-      (name) => getExerciseDisplayName(name, 'zh-CN') === name,
+      (name) => getExerciseDisplayName(name, locale) === name,
     );
     expect(missing).toEqual([]);
   });
 
-  it('covers every exercise used by built-in program templates in Simplified Chinese', () => {
+  it.each(['zh-CN', 'ja'])('covers every built-in template exercise in %s', (locale) => {
     const names = new Set(
       programTemplates.flatMap((template) =>
         template.program.workouts.flatMap((workout) =>
@@ -69,19 +69,26 @@ describe('exercise name localization', () => {
         ),
       ),
     );
-    const missing = [...names].filter((name) => getExerciseDisplayName(name, 'zh-CN') === name);
+    const missing = [...names].filter((name) => getExerciseDisplayName(name, locale) === name);
     expect(missing).toEqual([]);
   });
 
-  it('has no conflicting normalized Chinese exercise names', () => {
+  it.each(['zh-CN', 'ja'] as const)('has no conflicting normalized names in %s', (locale) => {
     const translations = new Map<string, string>();
-    for (const [name, translation] of Object.entries(exerciseNameDictionaries['zh-CN'] ?? {})) {
+    for (const [name, translation] of Object.entries(exerciseNameDictionaries[locale] ?? {})) {
       const normalized = name.trim().toLocaleLowerCase('en-US');
       if (translations.has(normalized)) {
         expect(translation).toBe(translations.get(normalized));
       }
       translations.set(normalized, translation);
     }
+  });
+
+  it('localizes recognized exercise names in Japanese and preserves custom names', () => {
+    expect(getExerciseDisplayName('Barbell Bench Press', 'ja')).toBe('バーベル・ベンチプレス');
+    expect(getExerciseDisplayName('Bench Press · My equipment', 'ja')).toBe(
+      'Bench Press · My equipment',
+    );
   });
 
   it('translates a recognized exercise into Russian', () => {

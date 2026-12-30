@@ -65,15 +65,22 @@ describe('getTrainingDisplayName', () => {
     expect(getTrainingDisplayName(localized, 'zh-CN')).toBe(localized);
   });
 
-  it('covers all built-in workout names and training phases in Simplified Chinese', () => {
+  it.each(['zh-CN', 'ja'])('covers built-in workout names and phases in %s', (locale) => {
     const names = new Set(
       programTemplates.flatMap((template) => [
         template.program.phase,
         ...template.program.workouts.map((workout) => workout.name),
       ]),
     );
-    const missing = [...names].filter((name) => getTrainingDisplayName(name, 'zh-CN') === name);
+    const missing = [...names].filter((name) => getTrainingDisplayName(name, locale) === name);
     expect(missing).toEqual([]);
+  });
+
+  it('localizes generated segments in Japanese and preserves arbitrary text', () => {
+    expect(getTrainingDisplayName('Upper · Day 2 · Week 3 · 4 weeks', 'ja')).toBe(
+      '上半身 · 2日目 · 第3週 · 4週間',
+    );
+    expect(getTrainingDisplayName('My Day 2 workout', 'ja')).toBe('My Day 2 workout');
   });
 
   it('keeps the existing custom-name matching behavior in other locales', () => {
@@ -85,7 +92,7 @@ describe('getTrainingDisplayName', () => {
   it('keeps stored names unchanged in English and unsupported locales', () => {
     const name = 'Day 2 · Day 1';
     expect(getTrainingDisplayName(name, 'en')).toBe(name);
-    expect(getTrainingDisplayName(name, 'ja')).toBe(name);
+    expect(getTrainingDisplayName(name, 'ko')).toBe(name);
   });
 
   it('localizes imported day, week and plan names for display', () => {

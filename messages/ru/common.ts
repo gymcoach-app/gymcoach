@@ -85,6 +85,7 @@ export const common = {
     polish: 'Польский',
     turkish: 'Турецкий',
     chinese: 'Упрощённый китайский',
+    japanese: 'Японский',
     error: 'Не удалось сменить язык.',
   },
   units: {

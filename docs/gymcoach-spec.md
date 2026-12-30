@@ -702,6 +702,11 @@ Request: { "weekStart": "2026-04-27" }
 Response: { "id": "...", "response": "## Recap...", "createdAt": "..." }
 ```
 
+### POST /api/locale
+
+Saves the display language in the browser. See the
+[Japanese localization guide](japanese-localization.md) for the request, response, and cookie behavior.
+
 ---
 
 ## 8. Important technical constraints

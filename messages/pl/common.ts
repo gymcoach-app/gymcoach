@@ -86,6 +86,7 @@ export const common = {
     error: 'Nie udało się zmienić języka.',
 
     chinese: 'Chiński uproszczony',
+    japanese: 'Japoński',
   },
   units: {
     bpm: '{value} ud./min',
