@@ -178,7 +178,7 @@ export const settings = {
         'Bring your cardio workouts from Apple Health: {hint}. Preview here, then confirm.',
       chooseFile: 'Choose export.zip',
       privacy:
-        'The export is read on this device, however large it is: only workout summaries (type, date, duration, distance, heart rate) are sent to your GymCoach server. Strength workouts are skipped, and workouts already in your history are not imported twice.',
+        'The export is read on this device, however large it is: only workout summaries (type, date, duration, distance, heart rate) and bodyweight entries are sent to your GymCoach server. Strength workouts are skipped, and workouts already in your history are not imported twice.',
       reading: 'Reading the export: {read} of {total} MB',
       sending: 'Sending batch {done} of {total}',
       waiting: 'Import limit reached, continuing in {seconds} s',

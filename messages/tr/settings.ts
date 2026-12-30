@@ -182,7 +182,7 @@ export const settings = {
         'Kardiyo antrenmanlarınızı Apple Sağlık’tan getirin: {hint}. Önizlemeyi burada kontrol edin, sonra onaylayın.',
       chooseFile: 'export.zip seç',
       privacy:
-        'Dışa aktarım, boyutu ne olursa olsun bu cihazda okunur: GymCoach sunucunuza yalnızca antrenman özetleri (tür, tarih, süre, mesafe, nabız) gönderilir. Kuvvet antrenmanları atlanır ve geçmişinizde zaten bulunan antrenmanlar ikinci kez içe aktarılmaz.',
+        'Dışa aktarım, boyutu ne olursa olsun bu cihazda okunur: GymCoach sunucunuza yalnızca antrenman özetleri (tür, tarih, süre, mesafe, nabız) ve vücut ağırlığı kayıtları gönderilir. Kuvvet antrenmanları atlanır ve geçmişinizde zaten bulunan antrenmanlar ikinci kez içe aktarılmaz.',
       reading: 'Dışa aktarım okunuyor: {read} / {total} MB',
       sending: 'Paket gönderiliyor: {done} / {total}',
       waiting: 'İçe aktarma sınırına ulaşıldı, {seconds} sn sonra devam edilecek',

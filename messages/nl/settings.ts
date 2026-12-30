@@ -184,7 +184,7 @@ export const settings = {
         'Haal je cardiotrainingen uit Apple Gezondheid: {hint}. Bekijk hier het voorbeeld en bevestig daarna.',
       chooseFile: 'Kies export.zip',
       privacy:
-        'De export wordt op dit apparaat gelezen, hoe groot hij ook is: alleen samenvattingen van trainingen (soort, datum, duur, afstand, hartslag) gaan naar je GymCoach-server. Krachttrainingen worden overgeslagen en trainingen die al in je geschiedenis staan, worden niet dubbel geïmporteerd.',
+        'De export wordt op dit apparaat gelezen, hoe groot hij ook is: alleen samenvattingen van trainingen (soort, datum, duur, afstand, hartslag) en metingen van je lichaamsgewicht gaan naar je GymCoach-server. Krachttrainingen worden overgeslagen en trainingen die al in je geschiedenis staan, worden niet dubbel geïmporteerd.',
       reading: 'Export lezen: {read} van {total} MB',
       sending: 'Deel {done} van {total} verzenden',
       waiting: 'Importlimiet bereikt, verder over {seconds} s',
