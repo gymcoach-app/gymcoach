@@ -185,7 +185,7 @@ export const settings = {
         'Przenieś treningi cardio z Apple Zdrowie: {hint}. Sprawdź tutaj podgląd, a potem potwierdź.',
       chooseFile: 'Wybierz export.zip',
       privacy:
-        'Eksport jest odczytywany na tym urządzeniu, bez względu na rozmiar: na Twój serwer GymCoach trafiają tylko podsumowania treningów (rodzaj, data, czas, dystans, tętno). Treningi siłowe są pomijane, a treningi, które już są w Twojej historii, nie są importowane drugi raz.',
+        'Eksport jest odczytywany na tym urządzeniu, bez względu na rozmiar: na Twój serwer GymCoach trafiają tylko podsumowania treningów (rodzaj, data, czas, dystans, tętno) i pomiary masy ciała. Treningi siłowe są pomijane, a treningi, które już są w Twojej historii, nie są importowane drugi raz.',
       reading: 'Odczytywanie eksportu: {read} z {total} MB',
       sending: 'Wysyłanie partii {done} z {total}',
       waiting: 'Osiągnięto limit importu, ciąg dalszy za {seconds} s',

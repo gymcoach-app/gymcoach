@@ -183,7 +183,7 @@ export const settings = {
         'Hol deine Kardio-Einheiten aus Apple Health: {hint}. Prüfe hier die Vorschau und bestätige dann.',
       chooseFile: 'export.zip auswählen',
       privacy:
-        'Der Export wird auf diesem Gerät gelesen, egal wie groß er ist: Nur Zusammenfassungen der Einheiten (Art, Datum, Dauer, Distanz, Herzfrequenz) werden an deinen GymCoach-Server gesendet. Krafteinheiten werden übersprungen, und Einheiten, die schon in deinem Verlauf stehen, werden nicht doppelt importiert.',
+        'Der Export wird auf diesem Gerät gelesen, egal wie groß er ist: Nur Zusammenfassungen der Einheiten (Art, Datum, Dauer, Distanz, Herzfrequenz) und Körpergewichtseinträge werden an deinen GymCoach-Server gesendet. Krafteinheiten werden übersprungen, und Einheiten, die schon in deinem Verlauf stehen, werden nicht doppelt importiert.',
       reading: 'Export wird gelesen: {read} von {total} MB',
       sending: 'Paket {done} von {total} wird gesendet',
       waiting: 'Importlimit erreicht, weiter in {seconds} s',

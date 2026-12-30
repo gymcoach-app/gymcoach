@@ -252,7 +252,8 @@ on your own key - all self-hosted.
   as a stream, so a large archive is never loaded into memory whole (an Apple
   Health export that inflates past 2 GB, or an archive of more than 50 000 zip
   entries, is refused with a message), and only workout summaries, activity
-  files and, when you choose, body mass entries reach the server. Cardio
+  files and body mass entries reach the server (body mass is saved only when
+  you choose). Cardio
   workouts become sessions, Apple Health body mass records can fill the
   bodyweight log, and one preview comes before anything is written,
   with duplicates left out so a newer export only adds what is new.

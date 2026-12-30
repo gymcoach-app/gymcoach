@@ -171,7 +171,7 @@ export const settings = {
       description: '从 Apple 健康导入有氧训练：{hint}。先在此预览，再确认导入。',
       chooseFile: '选择 export.zip',
       privacy:
-        '无论导出文件有多大，都只在本设备上读取：发送到你的 GymCoach 服务器的只有训练摘要（类型、日期、时长、距离、心率）。力量训练会被跳过，训练历史中已有的训练不会重复导入。',
+        '无论导出文件有多大，都只在本设备上读取：发送到你的 GymCoach 服务器的只有训练摘要（类型、日期、时长、距离、心率）和体重记录。力量训练会被跳过，训练历史中已有的训练不会重复导入。',
       reading: '正在读取导出文件：{read} / {total} MB',
       sending: '正在发送第 {done} 批，共 {total} 批',
       waiting: '已达到导入频率上限，{seconds} 秒后继续',

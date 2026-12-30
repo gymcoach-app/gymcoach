@@ -187,7 +187,9 @@ What to expect:
 
 - **The file stays on your device.** The browser reads it as a stream and only
   sends workout summaries (type, start, duration, distance, average and peak
-  heart rate) to your GymCoach server, a few hundred at a time. Routes, ECGs
+  heart rate) and body weight entries to your GymCoach server, a few hundred at
+  a time. Both are sent for the preview; nothing is saved until you confirm, and
+  body weight only if its switch is on. Routes, ECGs
   and every other health record in the export are never read or sent.
 - **Cardio only.** Running, walking, hiking, cycling, swimming, rowing,
   elliptical, stair climbing and jump rope land on an exercise of that name;
