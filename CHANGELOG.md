@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Japanese display language for the workout interface, with translated names for
+  recognized exercises and training presets (#650).
 - MCP session logging: a connection with the new **Workout history** permission
   (`sessions:write`) can save a past workout, for example one read from a photo
   of a paper sheet, with its exercises and sets in one `log_session` call. It is
@@ -422,6 +424,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The MCP write audit prune spares the newest failure row only for the user's
+  own unrevoked tokens, at most 20 of them, and finds those rows with one
+  indexed lookup per live token instead of loading every failure row id, so
+  short-lived tokens can no longer grow the spared rows and push OK rows out
+  (#640).
+- An offline set whose edit was refused after its session was finished, against
+  a server whose conflict answer did not carry the stored set, now shows the
+  values the server kept (read back from the session) instead of the refused
+  ones (#496).
 - An offline set replayed after its exercise changed category is recognized as
   the set already saved instead of being refused as a conflict, and a queued set
   whose session was finished before it synced no longer stays marked as failed

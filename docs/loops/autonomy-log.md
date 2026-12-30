@@ -4368,3 +4368,45 @@ session with an `importKey`, which the demo seed does not create. Owed, as befor
 settings page (MCP scopes and recent calls), the session start page with the Plan today
 preview, the program editor with cardio rows, `print-sheet.png`, and the recorded session
 clip (past its staleness cap).
+
+## 2026-12-10 to 2026-12-30 - Residuals closed, a pause, then the Japanese interface from a new contributor: seven PRs
+
+**Context.** Since the last write-up (#641): four loop-authored PRs on 2026-12-10, then no
+session until 2026-12-30. **#642** makes `record.ts` refuse a review record dated more than
+5 minutes ahead of the clock (the recurrence of L68). **#643** closes #640 (the audit prune
+spares only live tokens' newest failure, in SQL). **#644** closes #496 (a refused offline
+edit reads the stored set back). **#645** closes #506 (each canary guard defence has a test
+only it kills). On 2026-12-30: **#650** by @SCUMOFSOCIETY, a first contribution, adds the
+Japanese interface; **#651** polishes its wording the same day; **#652** corrects the Apple
+Health privacy text in every language. #639 (test cost, #593) was closed without merge: two
+rounds of measurement showed no gain above the machine's noise.
+
+**External work.** #650 (unvetted tier) touches `messages/**` and `i18n/**` (group A) and
+no group B path. Nothing from it ran on the host before the merge; CI was approved by the
+loop after a screen of the diff, and all five jobs passed on `aba7d08`. Records: security
+and threat-model (4 nits), correctness and tests (4 minors), translation-quality (added
+after the gate asked for it, lesson L82). Rollback tag `autonomy-baseline-2026-12-30-650`
+(`b88d460`), then a squash merge. The minors went to #651, not to a round on the
+contributor's branch (L51). @SHAREN's drafts #647 (correct one past set through MCP), #648
+(half-step RIR) and #649 (separate plate inventories) got an early read each: the cause of
+their red CI jobs, one behavior gap on #649 (barbell exercises hidden for a gym with only
+the split inventory), the backup version #648 needs, and a suggested merge order.
+
+**Trust policy at merge.** Tag `autonomy-baseline-2026-12-10-643` (`e27cdb9`) before #643
+(group A); none for #642, #644 and #645, which touch no group A path. One ready record on
+each of the four, no `needs-changes`.
+
+**What a review of a translation found.** The reviewer of #651 compared a privacy sentence
+with the code instead of only with English: the Apple Health import said that only workout
+summaries reach the server, but its preview also posts body weight entries, before the
+switch that decides whether they are saved. They go only to the user's own server and the
+preview stores nothing. #652 makes the text, the README and the FAQ say so.
+
+**Still open.** #646 (merge gate: trust tier from every commit author, group B refused
+mechanically for external PRs) is reviewed and waits for the operator, because it changes
+what the operator can delegate. #521 item 3 is a policy edit reserved to the operator.
+
+**One metric.** 7 PRs merged, 1 closed without merge, 0 reverted; first answer to an
+external PR after 5 to 10 days, all of it while no session was running (lesson L83).
+
+**Media.** No re-shoot: no captured page changed. Still owed: the list of the previous entry.

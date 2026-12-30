@@ -1366,3 +1366,22 @@ they change, and the #630 review minors.
 `lib/today-workout-context.ts` and the demo draft, the History badge, the eleven message
 catalogs (not checked by native speakers), the version-pin moves in the backup tests, the
 docs and skill sentences here.
+
+## 2026-12-30 - #642 to #645, #650 to #652: residuals, and the Japanese interface
+
+Merged: **#642**, **#643**, **#644**, **#645**, **#650** (external), **#651**, **#652**. In
+this PR: changelog fold, lessons L82 and L83 and the sentences they change.
+
+**Read first:**
+
+1. **#643 - what the audit log forgets.** `gh pr diff 643`: the raw SQL in
+   `pruneMcpWriteAudit` (`lib/mcp/write-audit.ts`), scoped by `userId` on both tables. A
+   wrong scope would delete or keep another user's rows.
+2. **#642 - who can post a review record.** `gh pr diff 642`: a short check in
+   `automation/review/record.ts`, on the path that decides merges.
+3. **#644 - a refused offline edit.** `gh pr diff 644`: `fetchStoredStrengthValues` in
+   `lib/sync.ts` decides which values the user sees after the server said no.
+4. **#652 - a privacy sentence.** `gh pr diff 652`: short, and it is a promise to users.
+
+**Trust the gate (lower risk):** #645 (tests only) and #650/#651 (display strings; no native
+speaker other than the contributor has checked them).
