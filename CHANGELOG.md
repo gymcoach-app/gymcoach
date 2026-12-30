@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Japanese display language for the workout interface, with translated names for
+  recognized exercises and training presets (#650).
 - MCP session logging: a connection with the new **Workout history** permission
   (`sessions:write`) can save a past workout, for example one read from a photo
   of a paper sheet, with its exercises and sets in one `log_session` call. It is
@@ -138,7 +140,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it a second time (#589, closes #389).
 - Apple Health import: Settings, Import training history accepts the Health
   app's `export.zip` (or `export.xml`). The file is streamed in the browser,
-  however large, and only workout summaries reach the server; cardio workouts
+  however large, and only workout summaries and body mass records reach the
+  server; cardio workouts
   become sessions with duration, distance and average and peak heart rate,
   strength workouts are skipped with a count, workouts already in the history
   are not imported twice, and body mass records can be added to the bodyweight
@@ -422,6 +425,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The Apple Health import now says, in every language, that body weight entries
+  are sent to your GymCoach server along with the workout summaries. They are sent
+  for the preview and saved only if you leave their switch on (#652).
+- The MCP write audit prune spares the newest failure row only for the user's
+  own unrevoked tokens, at most 20 of them, and finds those rows with one
+  indexed lookup per live token instead of loading every failure row id, so
+  short-lived tokens can no longer grow the spared rows and push OK rows out
+  (#640).
+- An offline set whose edit was refused after its session was finished, against
+  a server whose conflict answer did not carry the stored set, now shows the
+  values the server kept (read back from the session) instead of the refused
+  ones (#496).
 - An offline set replayed after its exercise changed category is recognized as
   the set already saved instead of being refused as a conflict, and a queued set
   whose session was finished before it synced no longer stays marked as failed

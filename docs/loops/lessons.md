@@ -1428,3 +1428,28 @@ Format per entry: trigger/evidence, the lesson (actionable), and **Status** = `g
   blocks the next caller is written before the first `await`; a test fires the calls in
   parallel (`Promise.all`), not one after another.
 - **Status:** graduated -> `ship-pr` step 4 (review questions, after L64's sentence).
+
+### L82 - Ask `lenses.ts` for the lens list before sending the reviewers
+- **Trigger:** 2026-12-30, #650 (Japanese interface, unvetted author). Two reviewers went
+  out with the security, threat-model, correctness and tests lenses, the second one also
+  asked to judge the translation. The first merge call was refused with
+  `review-lens-missing`: the gate wants a `translation-quality` record for an external
+  change to a translated catalog. The review had been done, but its record did not name the
+  lens, so a third record was posted before the merge.
+- **Lesson:** the lens rules live in code (`automation/review/lenses.ts`) and grow; do not
+  recite them from memory. `npx tsx automation/review/lenses.ts <pr>` lists every lens the
+  gate will require, so run it before dispatching and name exactly those lenses in the
+  prompts and the records. (A dry run of `merge.ts` does not help that early: without a
+  ready record it stops at `no-review`.)
+- **Status:** graduated -> `ship-pr` step 4 (before the review wave).
+
+### L83 - A stopped loop is silent to contributors: external PRs come first when it resumes
+- **Trigger:** 2026-12-30. The loop was stopped on 2026-12-10 and resumed 20 days later. A
+  first-time contributor had waited five days for #650, whose CI had not even started
+  (GitHub holds a first contribution's run until a maintainer approves it), and
+  @SHAREN had waited ten days on three drafts (#647 to #649).
+- **Lesson:** the first step of a run is the external queue, before the loop's own backlog.
+  Greet the author, screen the diff as data, approve the held CI run when no workflow or
+  build file is touched, review, and answer drafts too, with what blocks and what can wait.
+- **Status:** graduated -> `06-orchestration.md` (step 0 of the loop prompt). The silence
+  while no session runs is an accepted risk: Phase 2 (a scheduled run) would remove it.

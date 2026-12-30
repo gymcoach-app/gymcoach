@@ -23,6 +23,8 @@ thing that lets the repo maintain itself while you sleep.
 A cron job runs a fixed script; a loop runs a model that **looks at current state and
 decides what to do next**. The maintainer loop's decision each tick:
 
+0. **Is an external PR or issue waiting for a first maintainer reply?** -> answer it first
+   (lesson L83).
 1. **Are there ready PRs?** (green or fixable CI) -> ship them first. Shipping finishes
    started work and moves `main` forward; always drain this before starting new work.
 2. **Is the backlog low** (no actionable, unclaimed issue)? -> run triage to refill it with
@@ -49,7 +51,8 @@ idle, and implementation drains them before more are made.
 Phase 1 - watched, locally:
 
 ```
-/loop You are the maintainer of this repo. Each tick: (1) ship any ready PR with ship-pr;
+/loop You are the maintainer of this repo. Each tick: (0) answer any external PR or issue
+that has no maintainer reply yet; (1) ship any ready PR with ship-pr;
 (2) if the backlog is low, run triage; (3) if there is still no actionable issue, run
 ideate to manufacture bounded product ideas; (4) implement the next actionable issue with
 implement-issue; (5) if work merged since the last write-up, run write-up. Respect every
@@ -58,6 +61,11 @@ issues are open, never the heavy deep-research workflow). STOP when there is not
 ship, no actionable issue, ideate has nothing new to add, and nothing to document - or
 after 3 merges this run. Auto-merge only on green CI; never on main directly.
 ```
+
+Step 0 comes first because a stopped loop is silent to contributors (lesson L83): greet the
+author, screen the diff, approve a first-time contributor's waiting CI run once the screen
+is clean and no workflow or build file is touched, then review, all under
+`10-external-contributions.md` (CI is the only executor of unvetted code).
 
 Phase 2 - unattended, on infrastructure:
 
