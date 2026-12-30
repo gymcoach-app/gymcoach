@@ -1375,10 +1375,13 @@ this PR: changelog fold, lessons L82 and L83 and the sentences they change.
 **Read first:**
 
 1. **#643 - what the audit log forgets.** `gh pr diff 643`: the raw SQL in
-   `pruneMcpWriteAudit` (`lib/mcp/write-audit.ts`), scoped by `userId` on both tables. A
-   wrong scope would delete or keep another user's rows.
-2. **#642 - who can post a review record.** `gh pr diff 642`: a short check in
-   `automation/review/record.ts`, on the path that decides merges.
+   `newestFailurePerLiveToken` (`lib/mcp/write-audit.ts`), called by `pruneMcpWriteAudit`
+   and scoped by `userId` on both tables. It picks the failure rows to spare: a mistake
+   there loses the user's own newest failures or spares too many. The deletes are scoped
+   by `userId` separately.
+2. **#642 - when a review record is refused for its date.** `gh pr diff 642`: a short check
+   in `automation/review/record.ts`, on the posting path only; the merge gate reads records
+   already posted as before.
 3. **#644 - a refused offline edit.** `gh pr diff 644`: `fetchStoredStrengthValues` in
    `lib/sync.ts` decides which values the user sees after the server said no.
 4. **#652 - a privacy sentence.** `gh pr diff 652`: short, and it is a promise to users.

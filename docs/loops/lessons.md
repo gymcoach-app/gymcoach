@@ -1429,7 +1429,7 @@ Format per entry: trigger/evidence, the lesson (actionable), and **Status** = `g
   parallel (`Promise.all`), not one after another.
 - **Status:** graduated -> `ship-pr` step 4 (review questions, after L64's sentence).
 
-### L82 - Ask the merge gate for its lens list before sending the reviewers
+### L82 - Ask `lenses.ts` for the lens list before sending the reviewers
 - **Trigger:** 2026-12-30, #650 (Japanese interface, unvetted author). Two reviewers went
   out with the security, threat-model, correctness and tests lenses, the second one also
   asked to judge the translation. The first merge call was refused with
@@ -1437,8 +1437,10 @@ Format per entry: trigger/evidence, the lesson (actionable), and **Status** = `g
   change to a translated catalog. The review had been done, but its record did not name the
   lens, so a third record was posted before the merge.
 - **Lesson:** the lens rules live in code (`automation/review/lenses.ts`) and grow; do not
-  recite them from memory. A dry run of the gate on the head lists every missing lens, so
-  run it before dispatching and name exactly those lenses in the prompts and the records.
+  recite them from memory. `npx tsx automation/review/lenses.ts <pr>` lists every lens the
+  gate will require, so run it before dispatching and name exactly those lenses in the
+  prompts and the records. (A dry run of `merge.ts` does not help that early: without a
+  ready record it stops at `no-review`.)
 - **Status:** graduated -> `ship-pr` step 4 (before the review wave).
 
 ### L83 - A stopped loop is silent to contributors: external PRs come first when it resumes

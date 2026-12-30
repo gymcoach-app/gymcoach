@@ -4384,8 +4384,8 @@ rounds of measurement showed no gain above the machine's noise.
 **External work.** #650 (unvetted tier) touches `messages/**` and `i18n/**` (group A) and
 no group B path. Nothing from it ran on the host before the merge; CI was approved by the
 loop after a screen of the diff, and all five jobs passed on `aba7d08`. Records: security
-and threat-model (4 nits), correctness and tests (4 minors), translation-quality (added
-after the gate asked for it, lesson L82). Rollback tag `autonomy-baseline-2026-12-30-650`
+and threat-model (4 nits), correctness and tests (4 minors, 3 nits), translation-quality
+(the same 4 minors, 2 nits; added after the gate asked for it, lesson L82). Rollback tag `autonomy-baseline-2026-12-30-650`
 (`b88d460`), then a squash merge. The minors went to #651, not to a round on the
 contributor's branch (L51). @SHAREN's drafts #647 (correct one past set through MCP), #648
 (half-step RIR) and #649 (separate plate inventories) got an early read each: the cause of

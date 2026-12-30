@@ -23,6 +23,8 @@ thing that lets the repo maintain itself while you sleep.
 A cron job runs a fixed script; a loop runs a model that **looks at current state and
 decides what to do next**. The maintainer loop's decision each tick:
 
+0. **Is an external PR or issue waiting for a first maintainer reply?** -> answer it first
+   (lesson L83).
 1. **Are there ready PRs?** (green or fixable CI) -> ship them first. Shipping finishes
    started work and moves `main` forward; always drain this before starting new work.
 2. **Is the backlog low** (no actionable, unclaimed issue)? -> run triage to refill it with
@@ -62,7 +64,8 @@ after 3 merges this run. Auto-merge only on green CI; never on main directly.
 
 Step 0 comes first because a stopped loop is silent to contributors (lesson L83): greet the
 author, screen the diff, approve a first-time contributor's waiting CI run once the screen
-is clean and no workflow or build file is touched, then review.
+is clean and no workflow or build file is touched, then review, all under
+`10-external-contributions.md` (CI is the only executor of unvetted code).
 
 Phase 2 - unattended, on infrastructure:
 
