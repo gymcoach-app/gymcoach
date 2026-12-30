@@ -40,11 +40,6 @@ subscription.
 </tr>
 </table>
 
-## Japanese localization
-
-Choose Japanese in the language menu on the sign-in screen or in Settings.
-See the [Japanese localization guide](docs/japanese-localization.md) for coverage and maintenance.
-
 ## Why GymCoach
 
 Looking for a self-hosted alternative to Strong, Hevy or Fitbod? GymCoach is a
@@ -193,7 +188,8 @@ on your own key - all self-hosted.
   machine's selectable weights can be corrected from the live session itself,
   without touching the item's name, type or exercise links.
 - **Quality-of-life** - kilograms or pounds per user, an interface in English,
-  French, Russian, German, Spanish, Portuguese, Italian, Dutch, Polish, Turkish or Simplified Chinese (extensible message catalogs), multi-user with strict
+  French, Russian, German, Spanish, Portuguese, Italian, Dutch, Polish, Turkish, Simplified Chinese or
+  [Japanese](docs/japanese-localization.md) (extensible message catalogs), multi-user with strict
   per-user data isolation, and an installable PWA with offline logging. On a
   shared device, logging out or logging in clears the cached pages and API
   responses of the previous user, and a successful logout also deletes their
@@ -620,7 +616,7 @@ than CI reaching in to a small VPS.
 - [x] Free-text (AI-parsed) set logging (opt-in "Parse with AI" fills the set
       form from plain language; you confirm before it logs)
 - [x] Progress photos (local-only upload with side-by-side compare)
-- [x] Interface localization (English, French, Russian, German, Spanish, Portuguese, Italian, Dutch, Polish, Turkish and Simplified Chinese, extensible message
+- [x] Interface localization (English, French, Russian, German, Spanish, Portuguese, Italian, Dutch, Polish, Turkish, Simplified Chinese and Japanese, extensible message
       catalogs)
 - [x] Muscle heat map (body silhouettes tinted by weekly volume vs MEV/MRV)
 - [x] Physical gym equipment inventory, with the equipment used recorded on
@@ -730,6 +726,9 @@ Notable changes are tracked in the [CHANGELOG](CHANGELOG.md).
 - [@XiaoMingMingBai](https://github.com/XiaoMingMingBai) - the Simplified
   Chinese interface (#545), with Chinese exercise and program names and
   mobile layout fixes.
+- [@SCUMOFSOCIETY](https://github.com/SCUMOFSOCIETY) - the Japanese interface
+  (#650), with Japanese exercise and program names, message-format tests and a
+  maintenance guide.
 - [@anhaoXie](https://github.com/anhaoXie) - wrote the self-hosting guide and
   the FAQ (#505): reverse proxies, HTTPS on a home network, backups, restores
   and upgrades. Reviewing it also surfaced two app fixes (#507, #508).
