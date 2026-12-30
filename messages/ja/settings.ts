@@ -3,7 +3,7 @@ export const settings = {
   account: 'アカウント',
   appearance: '外観',
   session: 'セッション',
-  deviceOnly: 'これらの設定はこの端末に保存されます。',
+  deviceOnly: 'これらの設定はこの端末にのみ保存されます。',
   vibration: '振動',
   vibrationDescription: 'セットの記録時とタイマー終了時に振動します。',
   timerSound: 'タイマー終了音',
@@ -171,7 +171,7 @@ export const settings = {
         'Appleヘルスケアの有酸素運動を取り込みます。{hint}。内容を確認してから確定してください。',
       chooseFile: 'export.zipを選ぶ',
       privacy:
-        '書き出したファイルは端末内で読み取ります。GymCoachのサーバーには運動の概要（種別、日時、所要時間、距離、心拍数）を送信します。筋力トレーニングと履歴と重複する運動は取り込みません。',
+        '書き出したファイルは端末内で読み取ります。GymCoachのサーバーに送信するのは運動の概要（種別、日時、所要時間、距離、心拍数）のみです。筋力トレーニングと、すでに履歴にある運動は取り込みません。',
       reading: 'データを読み込み中：{read}/{total} MB',
       sending: '送信中：{done}/{total}件',
       waiting: '取り込み頻度の上限に達しました。{seconds}秒後に続行します。',
@@ -197,7 +197,7 @@ export const settings = {
         'Stravaのアクティビティを取り込みます。{hint}。内容を確認してから確定してください。',
       chooseFile: 'Stravaのアーカイブを選ぶ',
       privacy:
-        'アーカイブは端末で展開し、運動ファイル（FIT、GPX、TCX）をGymCoachのサーバーに送信します。写真などは読み取りません。取り込みは毎分10回のため、履歴が多いと時間がかかります。完了までこのタブを開いたままにしてください。履歴と重複する運動は除外します。',
+        'アーカイブは端末で展開し、運動ファイル（FIT、GPX、TCX）のみをGymCoachのサーバーに送信します。写真などは読み取りません。取り込みは毎分10回のため、履歴が多いと時間がかかります。完了までこのタブを開いたままにしてください。履歴と重複する運動は除外します。',
       checking: 'アーカイブを確認中：{read}/{total} MB、{count, plural, other {#件}}確認済み',
       importing: '取り込み中：{read}/{total} MB、{count, plural, other {#件}}送信済み',
       waiting: '取り込み頻度の上限に達しました。{seconds}秒後に続行します。',

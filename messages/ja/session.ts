@@ -111,7 +111,7 @@ export const session = {
     startWeight: '開始重量の目安：{weight}。',
     bodyweightStart: '追加重量を付けず、自重で開始します。',
     chooseLoad: '最初のセットは動きを確認できる軽い重量を選んでください。',
-    ceiling: '今回の記録にもとづく上限は{weight}です。',
+    ceiling: '今日は過去の記録にもとづく上限（{weight}）を超えないでください。',
     calibrate:
       '最初のセット後に実感した{scale}を記録してください。それをもとに次のセットを提案します。',
   },
@@ -125,7 +125,7 @@ export const session = {
     details: '筋肉痛やメモを追加（任意）',
     soreness: '筋群ごとの筋肉痛',
     sorenessDescription:
-      '痛みのある筋群を1（軽い）〜5（強い）で評価してください。同じ値を押すと選択を解除します。',
+      '筋肉痛のある筋群のみ、1（痛みなし）〜5（非常に強い）で評価してください。同じ値をもう一度押すと選択を解除します。',
     note: 'メモ',
     notePlaceholder: 'コーチに伝えたいこと（任意）',
     rateBoth: 'コンディションと睡眠の両方を評価してください。',
@@ -223,7 +223,7 @@ export const session = {
     set: 'セット{number}',
     warmup: '（ウォームアップ）',
     drop: '（ドロップセット）',
-    bodyweight: '体重',
+    bodyweight: '自重',
     note: 'メモ',
     delete: 'セットを削除',
     current: 'セット{number} · 実施中',
@@ -306,7 +306,7 @@ export const session = {
     replaceError: '種目を入れ替えられませんでした。',
     added: '種目を追加しました。',
     addError: '種目を追加できませんでした。',
-    freestyleScope: '変更は今回のセッションに適用されます。',
+    freestyleScope: '変更されるのは今回のセッションだけです。保存済みのプログラムは変わりません。',
     freestyleReplaceConfirm: '今回のセッションの種目を入れ替えますか？',
     freestyleReplaceLoggedWarning:
       '記録済みのセットは元の種目の履歴に残り、この画面からは消えます。種目を入れ替えますか？',

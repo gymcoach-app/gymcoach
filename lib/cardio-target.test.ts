@@ -191,7 +191,7 @@ describe('coachCardioTarget', () => {
 
 // --- Issue #576: localized text and the logger's distance unit ---------------
 
-const LOCALES = ['en', 'de', 'es', 'fr', 'it', 'nl', 'pl', 'pt', 'ru', 'tr', 'zh-CN'] as const;
+const LOCALES = ['en', 'de', 'es', 'fr', 'it', 'nl', 'pl', 'pt', 'ru', 'tr', 'zh-CN', 'ja'] as const;
 
 // Intl separates a number from its unit with a plain or a no-break space,
 // depending on the locale; the tests compare with plain spaces.
@@ -207,7 +207,7 @@ describe('localized cardio target (issue #576)', () => {
     expect(formatTargetDistance(2500)).toBe('2.5 km');
   });
 
-  it('names the minute in the language of each of the 11 locales', () => {
+  it('names the minute in the language of each of the 12 locales', () => {
     const minutes = Object.fromEntries(
       LOCALES.map((locale) => [locale, plain(formatTargetDuration(1200, locale))]),
     );
@@ -223,6 +223,7 @@ describe('localized cardio target (issue #576)', () => {
       ru: '20 мин',
       tr: '20 dk.',
       'zh-CN': '20分钟',
+      ja: '20 分',
     });
   });
 
@@ -242,6 +243,7 @@ describe('localized cardio target (issue #576)', () => {
       ru: '2,5 км',
       tr: '2,5 km',
       'zh-CN': '2.5公里',
+      ja: '2.5 km',
     });
   });
 
