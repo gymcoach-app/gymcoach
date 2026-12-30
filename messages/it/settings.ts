@@ -183,7 +183,7 @@ export const settings = {
         'Porta qui i tuoi allenamenti cardio da Apple Salute: {hint}. Controlla l’anteprima, poi conferma.',
       chooseFile: 'Scegli export.zip',
       privacy:
-        'L’esportazione viene letta su questo dispositivo, qualunque sia la sua dimensione: al tuo server GymCoach vengono inviati solo i riepiloghi degli allenamenti (tipo, data, durata, distanza, frequenza cardiaca). Gli allenamenti di forza vengono saltati e quelli già presenti nel tuo storico non vengono importati due volte.',
+        'L’esportazione viene letta su questo dispositivo, qualunque sia la sua dimensione: al tuo server GymCoach vengono inviati solo i riepiloghi degli allenamenti (tipo, data, durata, distanza, frequenza cardiaca) e le misurazioni del peso corporeo. Gli allenamenti di forza vengono saltati e quelli già presenti nel tuo storico non vengono importati due volte.',
       reading: 'Lettura dell’esportazione: {read} di {total} MB',
       sending: 'Invio del blocco {done} di {total}',
       waiting: 'Limite di importazione raggiunto, si riprende tra {seconds} s',

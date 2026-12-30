@@ -181,7 +181,7 @@ export const settings = {
         'Importez vos séances cardio depuis Apple Santé : {hint}. Vérifiez l’aperçu ici, puis confirmez.',
       chooseFile: 'Choisir export.zip',
       privacy:
-        'L’export est lu sur cet appareil, quelle que soit sa taille : seuls les résumés des séances (type, date, durée, distance, fréquence cardiaque) sont envoyés à votre serveur GymCoach. Les séances de musculation sont ignorées, et les séances déjà présentes dans votre historique ne sont pas importées deux fois.',
+        'L’export est lu sur cet appareil, quelle que soit sa taille : seuls les résumés des séances (type, date, durée, distance, fréquence cardiaque) et les mesures de poids sont envoyés à votre serveur GymCoach. Les séances de musculation sont ignorées, et les séances déjà présentes dans votre historique ne sont pas importées deux fois.',
       reading: 'Lecture de l’export : {read} sur {total} Mo',
       sending: 'Envoi du lot {done} sur {total}',
       waiting: 'Limite d’import atteinte, reprise dans {seconds} s',
