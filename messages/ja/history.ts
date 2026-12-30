@@ -48,7 +48,7 @@ export const history = {
     warmup: 'ウォームアップ',
     dropSet: 'ドロップセット',
     working: '本セット',
-    bodyweight: '体重',
+    bodyweight: '自重',
     external: '追加重量',
     setNote: 'セット{number}：',
     heartRateChart: '心拍数の推移',
