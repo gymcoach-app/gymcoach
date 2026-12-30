@@ -4393,8 +4393,9 @@ their red CI jobs, one behavior gap on #649 (barbell exercises hidden for a gym 
 the split inventory), the backup version #648 needs, and a suggested merge order.
 
 **Trust policy at merge.** Tag `autonomy-baseline-2026-12-10-643` (`e27cdb9`) before #643
-(group A); none for #642, #644 and #645, which touch no group A path. One ready record on
-each of the four, no `needs-changes`.
+(group A), and `-2026-12-30-651` and `-652` before those two (`messages/**`); none for
+#642, #644 and #645, which touch no group A path. One ready record on each of the six, no
+`needs-changes`.
 
 **What a review of a translation found.** The reviewer of #651 compared a privacy sentence
 with the code instead of only with English: the Apple Health import said that only workout
