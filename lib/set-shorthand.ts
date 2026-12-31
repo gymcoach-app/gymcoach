@@ -60,9 +60,12 @@ export function parseSetShorthand(input: string): ParsedSetShorthand | null {
   return { weight, reps, rpe };
 }
 
-// The app tracks effort as RIR (reps in reserve), not RPE. Map a shorthand
-// RPE to the RIR stored on the set: RIR = 10 - RPE, rounded to the nearest
-// integer and clamped to the API's accepted 0-5 range.
+// Program targets remain whole numbers. Keep the existing target conversion.
 export function rpeToRir(rpe: number): number {
   return Math.min(5, Math.max(0, Math.round(10 - rpe)));
+}
+
+// Recorded sets support half steps; an RPE of 9.5 is stored as 0.5, not 1.
+export function rpeToRecordedRir(rpe: number): number {
+  return Math.min(5, Math.max(0, Math.round((10 - rpe) * 2) / 2));
 }

@@ -19,7 +19,7 @@ For a STRENGTH exercise, return:
   "kind": "strength",
   "weight": number,   // the load the user stated, IN THEIR WEIGHT UNIT (kg or lb), >= 0. Use 0 for a stated bodyweight-only set.
   "reps": number,     // whole reps, >= 1
-  "rir": number       // OPTIONAL. Reps in reserve, 0-5. Include ONLY if the text implies effort left in the tank ("2 in reserve", "could do 2 more"). If the text gives an RPE (rate of perceived exertion, 1-10), convert: rir = round(10 - rpe), clamped to 0-5. Omit the field entirely if effort is not stated.
+  "rir": number       // OPTIONAL. Reps in reserve, 0-5 in steps of 0.5. Include ONLY if the text implies effort left in the tank ("2 in reserve", "could do 2 more"). If the text gives an RPE (rate of perceived exertion, 1-10), convert: rir = round((10 - rpe) * 2) / 2, clamped to 0-5. Omit the field entirely if effort is not stated.
 }
 
 For a CARDIO exercise, return:

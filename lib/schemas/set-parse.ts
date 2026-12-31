@@ -35,7 +35,7 @@ const strengthParseSchema = z.object({
   weight: z.number().min(0).max(PARSE_WEIGHT_MAX),
   reps: z.number().int().min(1).max(100),
   // Reps in reserve, optional. Absent when the text gives no effort cue.
-  rir: z.number().int().min(0).max(5).optional(),
+  rir: z.number().min(0).max(5).multipleOf(0.5).optional(),
 });
 
 const cardioParseSchema = z.object({
