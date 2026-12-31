@@ -69,6 +69,7 @@ import { SessionExerciseStrip } from '@/components/session/session-exercise-stri
 import { useExerciseName } from '@/components/shared/use-exercise-name';
 import { useTrainingName } from '@/components/shared/use-training-name';
 import type { GymLoadConstraints } from '@/lib/gym-loads';
+import { readBarbellCompatibility } from '@/lib/schemas/barbell-compatibility';
 import { blockIndexByRow, occurrenceCounts, rowBlockKey, setBlockKey } from '@/lib/exercise-blocks';
 import type { ReturnRecommendation } from '@/lib/return-to-training';
 import { browserTimeZone, lastDoneDaysByExercise, msUntilNextLocalMidnight } from '@/lib/last-done';
@@ -584,6 +585,7 @@ export function SessionRunner({
       dumbbellWeights: session.gym.dumbbellWeights,
       plateWeights: session.gym.plateWeights,
       barWeights: session.gym.barWeights,
+      barbellCompatibility: readBarbellCompatibility(session.gym.barbellCompatibility),
       weightOptions: liveWeightOptions?.[pe.exerciseId] ?? config?.weightOptions ?? [],
     };
   }

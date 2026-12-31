@@ -1,4 +1,5 @@
 import { Buffer } from 'node:buffer';
+import { barbellCompatibilitySchema } from '@/lib/schemas/barbell-compatibility';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { Prisma } from '@/prisma/generated/client';
@@ -104,7 +105,9 @@ import { IMPORT_KEY_PATTERN, MCP_IMPORT_KEY_MAX_CHARS } from '@/lib/mcp/limits';
 // - Program.createdAt / Program.updatedAt and Exercise.createdAt (server-side
 //   bookkeeping with no user-facing meaning; reset to the import time).
 
-const VERSION = 18;
+// v19 carries optional split barbell inventories. Keep v18 exports for gyms
+// without the new shape so there is no unnecessary downgrade restriction.
+const VERSION = 19;
 
 // Hard cap on the import body size, enforced while reading the stream (the
 // Content-Length header is attacker-controlled). Generous: a decade of daily
@@ -221,7 +224,7 @@ export async function GET() {
     if (!user) throw new ApiError(404, 'User not found.');
 
     const dump = {
-      version: VERSION,
+      version: gyms.some((gym) => gym.barbellCompatibility !== null) ? VERSION : 18,
       exportedAt: new Date().toISOString(),
       user: { email: user.email, createdAt: user.createdAt },
       // Profile fields restored onto the importing account (new in v2).
@@ -258,6 +261,7 @@ export async function GET() {
         dumbbellWeights: gym.dumbbellWeights,
         plateWeights: gym.plateWeights,
         barWeights: gym.barWeights,
+        ...(gym.barbellCompatibility === null ? {} : { barbellCompatibility: gym.barbellCompatibility }),
         equipment: gym.equipment.map((item) => ({
           name: item.name,
           equipmentType: item.equipmentType,
@@ -726,6 +730,7 @@ const importSchema = z.object({
         dumbbellWeights: gymWeightListSchema,
         plateWeights: gymWeightListSchema,
         barWeights: gymWeightListSchema,
+        barbellCompatibility: barbellCompatibilitySchema.optional(),
         equipment: z
           .array(
             z.object({
@@ -963,6 +968,7 @@ export async function POST(req: Request) {
               dumbbellWeights: gym.dumbbellWeights,
               plateWeights: gym.plateWeights,
               barWeights: gym.barWeights,
+              barbellCompatibility: gym.barbellCompatibility,
               exerciseConfigs: { createMany: { data: configs } },
             },
           });

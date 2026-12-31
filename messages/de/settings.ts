@@ -26,6 +26,15 @@ export const settings = {
   platesPlaceholder: 'z.B. 25, 20, 15, 10, 5, 2,5, 1,25',
   platesHint: 'Trenne die Scheiben durch Komma und Leerzeichen.',
   gyms: {
+    separateBarbellInventory: "Getrennte Hantelscheibenbestände",
+    largeBarbell: "Große Aufnahme",
+    smallBarbell: "Kleine Aufnahme",
+    plateWeight: "Scheibengewicht (kg)",
+    plateQuantity: "Anzahl Scheiben",
+    addPlate: "Scheibe hinzufügen",
+    removePlate: "Scheibe entfernen",
+    invalidBarbellInventory: "Gib mindestens eine Stange und gültige Scheibengewichte an.",
+    barbellInventoryDescription: "Gib die Gesamtzahl der Scheiben an. Bei unbekannter Anzahl lass das Feld leer. Die gemeinsame Liste bleibt erhalten.",
     title: 'Gyms und Ausrüstung',
     description:
       'Speichere mehrere Gyms. Gewichtsvorschläge nutzen das Inventar, das beim Workout eingefroren ist.',

@@ -23,6 +23,15 @@ export const settings = {
   platesPlaceholder: 'e.g. 25, 20, 15, 10, 5, 2.5, 1.25',
   platesHint: 'Separate plates with a comma and a space.',
   gyms: {
+    separateBarbellInventory: "Separate plate inventories",
+    largeBarbell: "Large collar",
+    smallBarbell: "Small collar",
+    plateWeight: "Plate weight (kg)",
+    plateQuantity: "Total plates",
+    addPlate: "Add plate",
+    removePlate: "Remove plate",
+    invalidBarbellInventory: "Enter at least one bar and valid plate weights.",
+    barbellInventoryDescription: "Enter physical plate counts. Leave a count blank if unknown. The shared list is kept unchanged.",
     title: 'Gyms and equipment',
     description:
       'Save several gyms. Load suggestions use the inventory frozen on the workout session.',

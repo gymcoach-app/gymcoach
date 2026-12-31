@@ -26,6 +26,15 @@ export const settings = {
   platesPlaceholder: 'np. 25, 20, 15, 10, 5, 2,5, 1,25',
   platesHint: 'Oddziel talerze przecinkiem i spacją.',
   gyms: {
+    separateBarbellInventory: "Oddzielne zestawy talerzy",
+    largeBarbell: "Duża średnica",
+    smallBarbell: "Mała średnica",
+    plateWeight: "Masa talerza (kg)",
+    plateQuantity: "Łączna liczba talerzy",
+    addPlate: "Dodaj talerz",
+    removePlate: "Usuń talerz",
+    invalidBarbellInventory: "Wpisz co najmniej jeden gryf i prawidłowe masy talerzy.",
+    barbellInventoryDescription: "Podaj łączną liczbę talerzy. Zostaw puste pole, jeśli jej nie znasz. Wspólna lista jest zachowana.",
     title: 'Siłownie i sprzęt',
     description:
       'Zapisz kilka siłowni. Propozycje ciężarów korzystają ze sprzętu zapisanego przy sesji treningowej.',

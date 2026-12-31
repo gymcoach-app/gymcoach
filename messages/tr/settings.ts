@@ -26,6 +26,15 @@ export const settings = {
   platesPlaceholder: 'örn. 25, 20, 15, 10, 5, 2,5, 1,25',
   platesHint: 'Plakaları virgül ve boşlukla ayır.',
   gyms: {
+    separateBarbellInventory: "Ayrı plaka envanterleri",
+    largeBarbell: "Büyük çap",
+    smallBarbell: "Küçük çap",
+    plateWeight: "Plaka ağırlığı (kg)",
+    plateQuantity: "Toplam plaka",
+    addPlate: "Plaka ekle",
+    removePlate: "Plakayı kaldır",
+    invalidBarbellInventory: "En az bir bar ve geçerli plaka ağırlıkları girin.",
+    barbellInventoryDescription: "Toplam plaka sayısını girin. Bilmiyorsanız boş bırakın. Ortak liste korunur.",
     title: 'Salonlar ve ekipman',
     description:
       'Birden fazla salon kaydet. Ağırlık önerileri, antrenman seansına kaydedilen ekipmanı kullanır.',

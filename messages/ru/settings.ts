@@ -26,6 +26,15 @@ export const settings = {
   platesPlaceholder: 'например: 25, 20, 15, 10, 5, 2,5, 1,25',
   platesHint: 'Разделяйте блины запятой и пробелом.',
   gyms: {
+    separateBarbellInventory: "Раздельные наборы блинов",
+    largeBarbell: "Большой диаметр",
+    smallBarbell: "Малый диаметр",
+    plateWeight: "Вес блина (кг)",
+    plateQuantity: "Всего блинов",
+    addPlate: "Добавить блин",
+    removePlate: "Удалить блин",
+    invalidBarbellInventory: "Укажите хотя бы один гриф и допустимый вес блинов.",
+    barbellInventoryDescription: "Укажите общее число блинов. Если оно неизвестно, оставьте поле пустым. Общий список сохраняется.",
     title: 'Залы и оборудование',
     description:
       'Сохраняйте несколько залов. Рекомендации используют инвентарь зала, выбранного при старте тренировки.',

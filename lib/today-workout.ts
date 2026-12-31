@@ -89,6 +89,7 @@ async function loadTodayExercises(userId: string, gymId: string | null) {
             dumbbellWeights: true,
             plateWeights: true,
             barWeights: true,
+            barbellCompatibility: true,
             equipment: {
               orderBy: { name: 'asc' },
               select: {

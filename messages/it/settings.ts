@@ -26,6 +26,15 @@ export const settings = {
   platesPlaceholder: 'Es. 25, 20, 15, 10, 5, 2,5, 1,25',
   platesHint: 'Separa i dischi con una virgola e uno spazio.',
   gyms: {
+    separateBarbellInventory: "Inventari dei dischi separati",
+    largeBarbell: "Diametro grande",
+    smallBarbell: "Diametro piccolo",
+    plateWeight: "Peso del disco (kg)",
+    plateQuantity: "Numero totale di dischi",
+    addPlate: "Aggiungi disco",
+    removePlate: "Rimuovi disco",
+    invalidBarbellInventory: "Inserisci almeno un bilanciere e pesi validi per i dischi.",
+    barbellInventoryDescription: "Indica il numero totale di dischi. Lascia vuoto se non lo conosci. La lista comune viene conservata.",
     title: 'Palestre e attrezzatura',
     description:
       'Salva più palestre. I suggerimenti di carico usano l’inventario fissato nella sessione di allenamento.',

@@ -15,6 +15,8 @@ import {
 import { Button } from '@/components/ui/button';
 import { BarbellSideDiagram } from '@/components/session/barbell-side-diagram';
 import { computeBestPlateLoad } from '@/lib/plates';
+import { computeCompatiblePlateLoad } from '@/lib/barbell-compatibility';
+import type { BarbellCompatibility } from '@/lib/schemas/barbell-compatibility';
 import { plateConfigForUnit } from '@/lib/preferences';
 import { roundWeight, toDisplayWeight, unitLabel } from '@/lib/units';
 
@@ -24,13 +26,15 @@ interface Props {
   unit: WeightUnit;
   barWeightsKg?: number[];
   plateWeightsKg?: number[];
+  barbellCompatibility?: BarbellCompatibility | null;
 }
 
 // In-workout plate-loading calculator (issue #39). Reads the user's per-unit
 // bar weight + plate inventory from preferences and shows the plates to load
 // per side for the current target weight. Display-only; never mutates the set.
-export function PlateCalculator({ weightKg, unit, barWeightsKg, plateWeightsKg }: Props) {
+export function PlateCalculator({ weightKg, unit, barWeightsKg, plateWeightsKg, barbellCompatibility }: Props) {
   const t = useTranslations('session.calculator');
+  const gyms = useTranslations('settings.gyms');
   const [open, setOpen] = useState(false);
 
   // Compute lazily when the dialog opens so localStorage is only read on the
@@ -45,9 +49,13 @@ export function PlateCalculator({ weightKg, unit, barWeightsKg, plateWeightsKg }
       ? plateWeightsKg.map((weight) => roundWeight(toDisplayWeight(weight, unit), 2))
       : fallback.plates;
     const target = roundWeight(toDisplayWeight(weightKg, unit), 2);
-    const result = computeBestPlateLoad(target, bars, plates, fallback.barWeight);
-    return { target, ...result };
-  }, [barWeightsKg, open, plateWeightsKg, weightKg, unit]);
+    const split = barbellCompatibility && computeCompatiblePlateLoad(
+      target, barbellCompatibility, (kg) => roundWeight(toDisplayWeight(kg, unit), 2),
+    );
+    return split
+      ? { target, ...split }
+      : { target, ...computeBestPlateLoad(target, bars, plates, fallback.barWeight), family: null };
+  }, [barbellCompatibility, barWeightsKg, open, plateWeightsKg, weightKg, unit]);
 
   const label = unitLabel(unit);
 
@@ -71,7 +79,7 @@ export function PlateCalculator({ weightKg, unit, barWeightsKg, plateWeightsKg }
           <DialogDescription>
             {t('plateDescription', {
               target: result ? `${result.target} ${label}` : t('currentWeight'),
-              bar: result ? `${result.barWeight} ${label}` : '',
+              bar: result ? `${result.barWeight} ${label}${result.family ? ' (' + gyms(result.family === 'large' ? 'largeBarbell' : 'smallBarbell') + ')' : ''}` : '',
             })}
           </DialogDescription>
         </DialogHeader>

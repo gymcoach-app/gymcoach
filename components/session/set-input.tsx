@@ -655,13 +655,19 @@ export function SetInput({
                   <WarmupCalculator
                     weightKg={form.weight}
                     unit={unit}
-                    barWeightsKg={loadConstraints?.barWeights}
+                    barWeightsKg={loadConstraints?.barbellCompatibility
+                      ? [
+                          ...loadConstraints.barbellCompatibility.large.barsKg,
+                          ...loadConstraints.barbellCompatibility.small.barsKg,
+                        ]
+                      : loadConstraints?.barWeights}
                   />
                   <PlateCalculator
                     weightKg={form.weight}
                     unit={unit}
                     barWeightsKg={loadConstraints?.barWeights}
                     plateWeightsKg={loadConstraints?.plateWeights}
+                    barbellCompatibility={loadConstraints?.barbellCompatibility}
                   />
                 </div>
               </div>
