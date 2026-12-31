@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import {
   BASE_BRANCH,
   CI_APP_ID,
+  LOOP_COMMIT_EMAILS,
   MAINTAINERS,
   REPO,
   REQUIRED_CHECKS,
@@ -25,7 +26,13 @@ import { trustTier } from '@/automation/review/lenses';
 import { parseVetted } from '@/automation/baseline/collect';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { collectChangedPaths } from '@/automation/publish/changed-paths';
+import { collectChangedPaths, sweepStaleGateRefs } from '@/automation/publish/changed-paths';
+import {
+  COMPARE_PAGE_SIZE,
+  type CommitAuthorEvidence,
+  type RawCompare,
+  commitAuthorEvidence,
+} from '@/automation/publish/commit-authors';
 import { collectLocalGate } from '@/automation/publish/local-gate-collect';
 import { describeRun } from '@/automation/publish/local-gate';
 import {
@@ -47,7 +54,10 @@ import { parseAuthorizationComments } from '@/automation/review/authorization';
 // refuses unless a green verify.sh run (full tier; default tier for a
 // docs-only diff) checked the content of the approved head or of a head the
 // review records carry from (#596, local-gate.ts); it prints the ledger line
-// it accepted. No flag waives that check. For a maintainer-authored PR it also
+// it accepted. No flag waives that check. It lowers the author's tier to the
+// least trusted author of any commit in the approved range for lens routing,
+// and refuses an external PR (by author or commit) touching a group B path
+// (#521). It first deletes the refs/gymcoach-gate/ refs a killed run left. For a maintainer-authored PR it also
 // follows the issues the PR body links (and their `Adopted from #n` markers)
 // and refuses one that implements an external author's request on a
 // hard-block path, unless an operator authorization is recorded on the PR
@@ -366,6 +376,25 @@ export function needsLocalGateHops(approvedSha: string, parents: () => string[])
   return FULL_SHA.test(approvedSha) && parents().length === 2;
 }
 
+// One page of the commits `head` adds over its merge base with `base`.
+export function fetchComparePage(base: string, head: string, page: number): RawCompare {
+  return gh<RawCompare>([
+    `repos/${REPO}/compare/${base}...${head}?per_page=${COMPARE_PAGE_SIZE}&page=${page}`,
+  ]);
+}
+
+// Pure: the commits that lowered the tier, or why the range was unreadable.
+export function commitAuthorLines(evidence: CommitAuthorEvidence): string[] {
+  if (evidence.error !== null) return [`Commit authors: unreadable (${evidence.error}).`];
+  if (evidence.external.length === 0) {
+    return [`Commit authors: ${evidence.commitCount} commit(s), every author a maintainer.`];
+  }
+  return [
+    `Commit authors: ${evidence.external.length} of ${evidence.commitCount} commit(s) by non-maintainers:`,
+    ...evidence.external.map((c) => `  ${c.sha.slice(0, 12)} by ${c.author} (tier ${c.tier})`),
+  ];
+}
+
 // One issue (or PR) a PR body links, for the external-request check.
 export function fetchRequestItem(n: number): RequestItem {
   return toRequestItem(gh<RawIssue>([`repos/${REPO}/issues/${n}`]));
@@ -454,8 +483,9 @@ export function externalRequestLines(decision: GateDecision): string[] {
   ];
 }
 
-function print(decision: GateDecision, reviews: ParsedReviews) {
+function print(decision: GateDecision, reviews: ParsedReviews, commits: CommitAuthorEvidence) {
   console.log(JSON.stringify(decision, null, 2));
+  for (const line of commitAuthorLines(commits)) console.log(line);
   for (const line of carryOverLines(decision)) console.log(line);
   for (const line of localGateLines(decision)) console.log(line);
   for (const line of externalRequestLines(decision)) console.log(line);
@@ -478,6 +508,13 @@ export function mergeRequestArgs(args: Args, sha: string): string[] {
 
 async function run(argv: string[]): Promise<number> {
   const args = parseArgs(argv);
+  // A killed run can leave its fetch refs behind, keeping a fork's objects
+  // reachable in this repository: delete them before this run makes its own.
+  const swept = sweepStaleGateRefs(runGit(process.cwd()));
+  if (swept.deleted.length > 0) {
+    console.error(`Deleted ${swept.deleted.length} stale gate ref(s) under refs/gymcoach-gate/.`);
+  }
+  for (const f of swept.failed) console.error(`Could not delete stale gate ref ${f}.`);
   const live = await fetchSettledPull(args.pr);
   const comments = fetchIssueComments(args.pr);
   const reviews = parseReviewComments(comments, args.pr, MAINTAINERS);
@@ -522,7 +559,18 @@ async function run(argv: string[]): Promise<number> {
   // run made before it): the hops are then verified for it alone, and the
   // review evidence above is untouched.
   // Never for an external author, whose PR needs no local run.
-  const authorTier = trustTier(live.author, MAINTAINERS, readVettedLogins());
+  const vetted = readVettedLogins();
+  const authorTier = trustTier(live.author, MAINTAINERS, vetted);
+  // Every commit author of the approved range (#521): one that is not a
+  // maintainer lowers the tier for lens routing and the group B rule.
+  const commitAuthors = commitAuthorEvidence(
+    fetchComparePage,
+    baseTipSha,
+    args.sha,
+    MAINTAINERS,
+    vetted,
+    LOOP_COMMIT_EMAILS,
+  );
   const localGateBaseUpdates =
     authorTier === 'maintainer' && !reviewCarry && needsLocalGateHops(args.sha, approvedParents)
       ? collectBaseUpdates(runGit(process.cwd()), args.pr, BASE_BRANCH, args.sha, baseTipSha, [])
@@ -553,12 +601,13 @@ async function run(argv: string[]): Promise<number> {
     baseUpdates,
     changedFiles,
     authorTier,
+    commitAuthors,
     localGate,
     localGateBaseUpdates,
     externalRequest,
     authorizations,
   });
-  print(decision, reviews);
+  print(decision, reviews, commitAuthors);
   if (!decision.mergeable) return 1;
   if (!args.merge) {
     console.log('Dry run: pass --merge to merge.');

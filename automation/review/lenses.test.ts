@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  type ExternalCommit,
+  effectiveTier,
+  externalGroupB,
   isGroupA,
   isGroupB,
   isHardBlock,
+  leastTrusted,
   lensCoverage,
   normaliseLens,
   requiredLenses,
@@ -140,6 +144,8 @@ describe('review lens routing', () => {
     expect(rules(['docs/faq.md', 'lib/stats.ts'])).toEqual(['base']);
     // A non-markdown file under docs/ is still docs.
     expect(rules(['docs/media/shot.png'])).toEqual(['base', 'docs-accuracy']);
+    // An empty diff is not a docs-only PR (every() is true on no files).
+    expect(rules([])).toEqual(['base']);
   });
 
   it('translation rule: required for an external author, advisory for a maintainer', () => {
@@ -190,5 +196,87 @@ describe('review lens routing', () => {
     expect(trustTier({ login: 'JulienAu', id: 1 }, maintainers)).toBe('unvetted');
     expect(trustTier(null, maintainers)).toBe('unvetted');
     expect(trustTier({ login: 'Retsumdk', id: 2 }, maintainers, ['Retsumdk'])).toBe('vetted');
+  });
+
+  describe('commit authors (#521)', () => {
+    const SHA = 'f'.repeat(40);
+    const stranger: ExternalCommit = { sha: SHA, author: 'stranger', tier: 'unvetted' };
+    const friend: ExternalCommit = { sha: SHA, author: 'Retsumdk', tier: 'vetted' };
+    const routed = (files: string[], externalCommits: ExternalCommit[]) =>
+      requiredLenses({ files, tier: 'maintainer', externalCommits }).map((r) =>
+        r.advisory ? `${r.rule}?` : r.rule,
+      );
+
+    it('takes the least trusted tier', () => {
+      expect(leastTrusted('maintainer')).toBe('maintainer');
+      expect(leastTrusted('maintainer', 'vetted')).toBe('vetted');
+      expect(leastTrusted('vetted', 'maintainer', 'unvetted')).toBe('unvetted');
+      expect(effectiveTier('maintainer', [])).toBe('maintainer');
+      expect(effectiveTier('maintainer', [friend])).toBe('vetted');
+      expect(effectiveTier('vetted', [friend, stranger])).toBe('unvetted');
+    });
+
+    it('routes a maintainer PR carrying an external commit as an external PR', () => {
+      expect(routed(['lib/mcp/tools.ts', 'messages/es/a.ts'], [stranger])).toEqual([
+        'base',
+        'group-a-security',
+        'group-a-threat-model',
+        'external-security',
+        'translation-quality',
+      ]);
+      const reqs = requiredLenses({
+        files: ['lib/mcp/tools.ts'],
+        tier: 'maintainer',
+        externalCommits: [stranger],
+      });
+      expect(reqs.find((r) => r.rule === 'external-security')!.reason).toContain(
+        `${SHA.slice(0, 12)} by stranger, tier unvetted`,
+      );
+      expect(reqs.find((r) => r.rule === 'group-a-security')!.reason).toContain(
+        'carries commits by non-maintainers',
+      );
+    });
+
+    it('leaves a maintainer PR with maintainer commits as it was', () => {
+      for (const files of [['lib/mcp/tools.ts'], ['messages/es/a.ts'], ['docs/a.md'], []]) {
+        expect(requiredLenses({ files, tier: 'maintainer', externalCommits: [] })).toEqual(
+          requiredLenses({ files, tier: 'maintainer' }),
+        );
+      }
+    });
+
+    it('keeps the author reason unchanged for an external author', () => {
+      const [, ext] = requiredLenses({ files: ['lib/a.ts'], tier: 'vetted' });
+      expect(ext!.reason).toBe('the author is not a maintainer (tier vetted)');
+    });
+  });
+
+  describe('group B refusal (#521)', () => {
+    const commit: ExternalCommit = { sha: 'e'.repeat(40), author: 'f1dot4', tier: 'unvetted' };
+
+    it('refuses group B for any external author, vetted included', () => {
+      for (const tier of ['vetted', 'unvetted'] as const) {
+        const hit = externalGroupB({ files: ['lib/a.ts', 'package.json'], tier });
+        expect(hit?.paths).toEqual(['package.json']);
+        expect(hit?.reason).toContain('human-merge only');
+      }
+    });
+
+    it('refuses group B on a maintainer PR that carries an external commit', () => {
+      const hit = externalGroupB({
+        files: ['automation/publish/gate.ts'],
+        tier: 'maintainer',
+        externalCommits: [commit],
+      });
+      expect(hit?.paths).toEqual(['automation/publish/gate.ts']);
+      expect(hit?.reason).toContain('by f1dot4');
+    });
+
+    it('never applies to maintainer work or to a PR without group B paths', () => {
+      expect(
+        externalGroupB({ files: ['automation/publish/gate.ts'], tier: 'maintainer' }),
+      ).toBeNull();
+      expect(externalGroupB({ files: ['lib/mcp/a.ts', 'docs/a.md'], tier: 'unvetted' })).toBeNull();
+    });
   });
 });

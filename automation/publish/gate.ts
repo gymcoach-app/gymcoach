@@ -30,7 +30,14 @@
 // routing, automation/review/lenses.ts): a pure function of the changed paths
 // and the author's trust tier. The union of lenses over the passing records
 // must meet every required group. The paths come from git at the approved SHA,
-// never from the PR's live head; a git error refuses.
+// never from the PR's live head; a git error refuses. The tier is lowered to
+// the least trusted author of any commit in the approved range (#521,
+// commit-authors.ts), so a maintainer PR carrying external commits is routed
+// as an external one; an unreadable range refuses.
+//
+// An external PR (by its author or by any commit it carries) that touches a
+// group B path is refused outright: group B is human-merge only for external
+// work (docs/loops/10-external-contributions.md), whatever the reviews say.
 //
 // A maintainer-authored PR also needs a green local gate run (#596, lessons
 // L55 and L61): a `verify` line of the local run ledger, of the full tier (the
@@ -51,6 +58,7 @@ import { STOPPING_SEVERITIES, type StructuredReview } from '@/automation/review/
 import type { ChangedPaths } from '@/automation/publish/changed-paths';
 import {
   type TrustTier,
+  externalGroupB,
   lensCoverage,
   normaliseLens,
   requiredLenses,
@@ -68,6 +76,7 @@ import {
   evaluateExternalRequest,
 } from '@/automation/publish/external-request';
 import type { ParsedAuthorizations } from '@/automation/review/authorization';
+import type { CommitAuthorEvidence } from '@/automation/publish/commit-authors';
 
 export const FULL_SHA = /^[0-9a-f]{40}$/;
 
@@ -135,7 +144,14 @@ export interface GateInput {
   // that kept it from being read. An error refuses: lens routing never guesses.
   changedFiles: ChangedPaths;
   // The PR author's tier (lenses.ts trustTier); an unknown author is unvetted.
+  // The local gate and the external-request rule read this tier alone.
   authorTier: TrustTier;
+  // The commits of the approved range whose author is not a maintainer, or the
+  // error that kept the range from being read (commit-authors.ts, #521). They
+  // lower the tier for lens routing and the group B rule only: never the local
+  // gate, which a maintainer PR still needs. merge.ts always passes it; absent
+  // means no commit is known beyond the PR author's (unit fixtures).
+  commitAuthors?: CommitAuthorEvidence;
   // The local run ledger's `verify` lines that git matched to the approved
   // head and to the heads review records may carry from, or why the ledger
   // could not be read (local-gate-collect.ts).
@@ -224,6 +240,8 @@ export type RefusalCode =
   | 'review-comment-invalid'
   | 'changed-files-unreadable'
   | 'review-lens-missing'
+  | 'commit-authors-unreadable'
+  | 'external-group-b'
   | LocalGateRefusalCode
   | ExternalRequestRefusalCode;
 
@@ -399,6 +417,23 @@ export function evaluateMergeGate(input: GateInput): GateDecision {
     }
   }
 
+  // Commit authors and group B (#521): refused whatever the reviews say.
+  const commits = input.commitAuthors ?? { external: [], commitCount: null, error: null };
+  if (commits.error !== null) {
+    refuse(
+      'commit-authors-unreadable',
+      `could not read the commit authors of ${approvedSha.slice(0, 12)} (${commits.error}), so the trust tier is unknown`,
+    );
+  }
+  if (input.changedFiles.paths !== null && commits.external !== null) {
+    const groupB = externalGroupB({
+      files: input.changedFiles.paths,
+      tier: input.authorTier,
+      externalCommits: commits.external,
+    });
+    if (groupB) refuse('external-group-b', groupB.reason);
+  }
+
   const reviews = evaluateReviews(input, refuse);
   const advisories = reviews ? evaluateLenses(input, reviews, refuse) : [];
   for (const bad of input.invalidReviews) {
@@ -472,6 +507,8 @@ function evaluateLenses(
     files: input.changedFiles.paths,
     tier: input.authorTier,
     externalRequest: implementsExternalRequest(input.externalRequest),
+    // On an unreadable range (refused above) the strictest tier applies.
+    externalCommits: input.commitAuthors?.external ?? (input.commitAuthors ? UNKNOWN_COMMITS : []),
   });
   const lenses = [...new Set(reviews.flatMap((r) => r.lenses.map(normaliseLens)))];
   const { missing, advisoryMissing } = lensCoverage(requirements, lenses);
@@ -483,6 +520,11 @@ function evaluateLenses(
   }
   return advisoryMissing.map((r) => `${r.rule}: one of [${r.anyOf.join(', ')}] (${r.reason})`);
 }
+
+// Stands for an unreadable commit range in lens routing: an unknown author.
+const UNKNOWN_COMMITS = [
+  { sha: 'unknown', author: 'an unknown author', tier: 'unvetted' as const },
+];
 
 // Whether the PR links an external request for lens routing. An unresolved
 // link counts (it refuses on a hard-block path anyway), and so does a GitHub

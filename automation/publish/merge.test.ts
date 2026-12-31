@@ -4,6 +4,7 @@ import { REPO } from './checks';
 import { LEDGER_PATH, matchedRun } from './local-gate.fixtures';
 import {
   carryOverLines,
+  commitAuthorLines,
   changedPaths,
   collectPages,
   fetchSettledPull,
@@ -461,5 +462,27 @@ describe('lens routing inputs', () => {
     expect(POLICY_PATH).toMatch(/^\/.*\/docs\/loops\/10-external-contributions\.md$/);
     expect(readVettedLogins()).toContain('Retsumdk');
     expect(readVettedLogins('does/not/exist.md')).toEqual([]);
+  });
+});
+
+describe('commitAuthorLines (#521)', () => {
+  it('names the commits that lowered the tier, or why the range was unreadable', () => {
+    expect(commitAuthorLines({ external: [], commitCount: 2, error: null })).toEqual([
+      'Commit authors: 2 commit(s), every author a maintainer.',
+    ]);
+    const sha = 'f'.repeat(40);
+    expect(
+      commitAuthorLines({
+        external: [{ sha, author: 'stranger', tier: 'unvetted' }],
+        commitCount: 3,
+        error: null,
+      }),
+    ).toEqual([
+      'Commit authors: 1 of 3 commit(s) by non-maintainers:',
+      `  ${sha.slice(0, 12)} by stranger (tier unvetted)`,
+    ]);
+    expect(commitAuthorLines({ external: null, commitCount: null, error: 'HTTP 502' })).toEqual([
+      'Commit authors: unreadable (HTTP 502).',
+    ]);
   });
 });

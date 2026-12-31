@@ -1341,4 +1341,104 @@ describe('merge gate', () => {
       });
     });
   });
+
+  describe('commit authors and group B (#521)', () => {
+    const stranger = { sha: 'f'.repeat(40), author: 'stranger', tier: 'unvetted' as const };
+    const own = { external: [], commitCount: 3, error: null };
+    const carrying = { external: [stranger], commitCount: 3, error: null };
+    const lensed = (...ls: string[][]) => ls.map((l, i) => evidence({ lenses: l }, 900 + i));
+
+    it('merges a maintainer PR with maintainer commits exactly as without the evidence', () => {
+      for (const files of [['lib/a.ts'], ['lib/mcp/server.ts'], ['automation/publish/gate.ts']]) {
+        const over = { changedFiles: paths(...files) };
+        expect(evaluateMergeGate(input({ ...over, commitAuthors: own }))).toEqual(
+          evaluateMergeGate(input(over)),
+        );
+      }
+    });
+
+    it('requires the group A lenses when a maintainer PR carries an external commit', () => {
+      const over: Partial<GateInput> = {
+        changedFiles: paths('lib/mcp/server.ts'),
+        commitAuthors: carrying,
+      };
+      const decision = evaluateMergeGate(input({ ...over, reviews: lensed(['correctness']) }));
+      expect(decision.mergeable).toBe(false);
+      if (!decision.mergeable) {
+        expect(decision.refusals.map((r) => r.detail.split(' needs')[0])).toEqual([
+          'rule group-a-security',
+          'rule group-a-threat-model',
+          'rule external-security',
+        ]);
+        expect(decision.refusals[2]!.detail).toContain('by stranger');
+      }
+      expect(
+        evaluateMergeGate(
+          input({ ...over, reviews: lensed(['correctness'], ['security', 'threat-model']) }),
+        ).mergeable,
+      ).toBe(true);
+    });
+
+    it('still requires the local gate of a maintainer PR that carries external commits', () => {
+      const none = { heads: [], runs: [], changedDuringRun: 0, treeAbsent: 0, error: null };
+      expect(
+        codes({
+          commitAuthors: carrying,
+          reviews: lensed(['correctness', 'security']),
+          localGate: { ledger: { status: 'disabled' as const }, ...none },
+        }),
+      ).toEqual(['local-gate-ledger-disabled']);
+    });
+
+    it.each(['vetted', 'unvetted'] as const)(
+      'refuses a %s PR touching a group B path whatever the reviews',
+      (authorTier) => {
+        const result = codes({
+          authorTier,
+          changedFiles: paths('lib/a.ts', '.github/workflows/ci.yml'),
+          reviews: lensed(['correctness', 'security', 'threat-model']),
+        });
+        expect(result).toEqual(['external-group-b']);
+      },
+    );
+
+    it('refuses group B on a maintainer PR that carries an external commit', () => {
+      const decision = evaluateMergeGate(
+        input({
+          changedFiles: paths('automation/publish/gate.ts'),
+          commitAuthors: carrying,
+          reviews: lensed(['correctness', 'security']),
+        }),
+      );
+      expect(decision.mergeable).toBe(false);
+      if (!decision.mergeable) {
+        expect(decision.refusals.map((r) => r.code)).toEqual(['external-group-b']);
+        expect(decision.refusals[0]!.detail).toContain('automation/publish/gate.ts');
+        expect(decision.refusals[0]!.detail).toContain('by stranger');
+      }
+      // The same PR without the external commit merges.
+      expect(
+        evaluateMergeGate(
+          input({ changedFiles: paths('automation/publish/gate.ts'), commitAuthors: own }),
+        ).mergeable,
+      ).toBe(true);
+    });
+
+    it('refuses when the commit authors could not be read', () => {
+      const unreadable = { external: null, commitCount: null, error: 'HTTP 502' };
+      // Lens routing then takes the strictest tier as well (external-security).
+      expect(codes({ commitAuthors: unreadable })).toEqual([
+        'commit-authors-unreadable',
+        'review-lens-missing',
+      ]);
+      expect(
+        codes({ commitAuthors: unreadable, changedFiles: paths('lib/mcp/server.ts') }),
+      ).toEqual([
+        'commit-authors-unreadable',
+        'review-lens-missing',
+        'review-lens-missing',
+        'review-lens-missing',
+      ]);
+    });
+  });
 });
