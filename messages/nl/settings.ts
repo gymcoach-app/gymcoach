@@ -279,6 +279,10 @@ export const settings = {
         description:
           'Profielgegevens bijwerken, zoals je huidige lichaamsgewicht.',
       },
+      sessionsEdit: {
+        name: 'Correcties van eerdere krachtsets',
+        description: 'Corrigeer gewicht, herhalingen of RIR na voorbeeld en bevestiging. Voegt geen sets toe en verwijdert er geen.',
+      },
       sessionsWrite: {
         name: 'Trainingsgeschiedenis',
         description:

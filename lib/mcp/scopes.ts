@@ -21,6 +21,7 @@ export const MCP_SCOPES = [
   'equipment:write',
   'profile:write',
   'sessions:write',
+  'sessions:edit',
 ] as const;
 
 export type McpScope = (typeof MCP_SCOPES)[number];

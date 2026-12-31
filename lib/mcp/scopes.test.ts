@@ -16,6 +16,7 @@ describe('MCP token scopes', () => {
       'equipment:write',
       'profile:write',
       'sessions:write',
+      'sessions:edit',
     ]);
     expect(MCP_LEGACY_WRITE_SCOPES).toEqual(['programs:write', 'equipment:write', 'profile:write']);
     expect(MCP_LEGACY_WRITE_SCOPES).not.toContain('sessions:write');
@@ -89,6 +90,7 @@ describe('MCP token scopes', () => {
     const backfilled = update![1]!.split(',').map((value) => value.trim().replace(/^'|'$/g, ''));
     expect(backfilled).toEqual([...MCP_LEGACY_WRITE_SCOPES]);
     expect(sql).not.toContain('sessions:write');
+    expect(sql).not.toContain('sessions:edit');
     expect(sql.match(/UPDATE /g)).toHaveLength(1);
     // No row can hold NULL, old or written by the previous version.
     expect(sql).toMatch(/ADD COLUMN\s+"scopes" TEXT\[\] NOT NULL DEFAULT ARRAY\[\]::TEXT\[\];/);

@@ -278,6 +278,10 @@ export const settings = {
         description:
           'Aktualizacja właściwości profilu, np. aktualnej masy ciała.',
       },
+      sessionsEdit: {
+        name: 'Korekty wcześniejszych serii siłowych',
+        description: 'Popraw ciężar, powtórzenia lub RIR po podglądzie i potwierdzeniu. Nie dodaje ani nie usuwa serii.',
+      },
       sessionsWrite: {
         name: 'Historia treningów',
         description:

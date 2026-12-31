@@ -278,6 +278,10 @@ export const settings = {
         description:
           'Actualizar propiedades del perfil, como tu peso corporal actual.',
       },
+      sessionsEdit: {
+        name: 'Correcciones de series de fuerza anteriores',
+        description: 'Corrige peso, repeticiones o RIR tras revisar y confirmar. No añade ni elimina series.',
+      },
       sessionsWrite: {
         name: 'Historial de entrenamientos',
         description:

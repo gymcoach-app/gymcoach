@@ -280,6 +280,10 @@ export const settings = {
         description:
           'Profileigenschaften wie dein aktuelles Körpergewicht aktualisieren.',
       },
+      sessionsEdit: {
+        name: 'Korrekturen früherer Kraftsätze',
+        description: 'Gewicht, Wiederholungen oder RIR nach Vorschau und Bestätigung korrigieren. Fügt keine Sätze hinzu und löscht keine.',
+      },
       sessionsWrite: {
         name: 'Trainingsverlauf',
         description:

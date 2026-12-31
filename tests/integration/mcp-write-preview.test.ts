@@ -29,6 +29,7 @@ const GRANTABLE: McpScope[] = [
   'equipment:write',
   'profile:write',
   'sessions:write',
+  'sessions:edit',
 ];
 
 const openServers: Array<ReturnType<typeof createGymCoachMcpServer>> = [];
@@ -123,6 +124,13 @@ async function seed(email: string) {
   });
   const [first, second] = workout.exercises;
 
+  const session = await db.session.create({
+    data: { userId: user.id, startedAt: new Date('2025-01-01T10:00:00Z'), finishedAt: new Date('2025-01-01T11:00:00Z') },
+  });
+  const historicalSet = await db.set.create({
+    data: { sessionId: session.id, exerciseId: cableRow.id, setNumber: 1, weight: 20, reps: 10 },
+  });
+
   // One call per covered tool, in an order where each still has what it
   // needs once the earlier ones are confirmed (the removal last).
   const calls: Array<[string, Record<string, unknown>]> = [
@@ -157,6 +165,7 @@ async function seed(email: string) {
     ['add_program_exercise', { workoutId: workout.id, exercise: { ...squat, name: 'Leg Press' } }],
     ['activate_program', { programId }],
     ['remove_program_exercise', { programExerciseId: second!.id }],
+    ['edit_historical_strength_set', { sessionId: session.id, setId: historicalSet.id, changes: { reps: 9 } }],
     [
       'log_session',
       {
@@ -403,7 +412,7 @@ describe('MCP write preview (dryRun)', () => {
       targetSets: 5,
     });
     expect(await db.program.count({ where: { userId: user.id, name: 'New program' } })).toBe(1);
-    expect(await db.session.count({ where: { userId: user.id } })).toBe(1);
+    expect(await db.session.count({ where: { userId: user.id } })).toBe(2);
     const audit = await db.mcpWriteAudit.findMany({ where: { userId: user.id } });
     // One OK row per confirmed call; the dry runs left none.
     expect(audit).toHaveLength(calls.length);

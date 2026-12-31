@@ -403,13 +403,11 @@ describe('MCP log_session', () => {
     expect(await db.session.findUniqueOrThrow({ where: { id: existing.id } })).toEqual(
       sessionBefore,
     );
-    // No tool of the server takes a set id to change.
-    const tools = await client.listTools();
-    for (const tool of tools.tools) {
-      if (tool.annotations?.readOnlyHint) continue;
-      expect(Object.keys(tool.inputSchema.properties ?? {}), tool.name).not.toContain('setId');
-      expect(Object.keys(tool.inputSchema.properties ?? {}), tool.name).not.toContain('sessionId');
-    }
+    const { tools } = await client.listTools();
+    const append = tools.find(({ name }) => name === 'log_session');
+    expect(append).toBeDefined();
+    expect(Object.keys(append!.inputSchema.properties ?? {})).not.toContain('setId');
+    expect(Object.keys(append!.inputSchema.properties ?? {})).not.toContain('sessionId');
   });
 
   it('refuses a token without sessions:write, for a write and a dry run, and audits it', async () => {

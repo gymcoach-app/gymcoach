@@ -268,6 +268,10 @@ export const settings = {
         description:
           'Update profile properties such as your current bodyweight.',
       },
+      sessionsEdit: {
+        name: 'Past strength set corrections',
+        description: 'Correct weight, repetitions or RIR after preview and approval. Does not add or delete sets.',
+      },
       sessionsWrite: {
         name: 'Workout history',
         description:

@@ -72,6 +72,7 @@ describe('GymCoach MCP scope map', () => {
       // Append-only session logging (issue #331, step 6): no tool on this
       // scope edits or deletes a saved session or set.
       'sessions:write': ['log_session'],
+      'sessions:edit': ['edit_historical_strength_set'],
     });
   });
 
@@ -81,6 +82,7 @@ describe('GymCoach MCP scope map', () => {
       'equipment:write',
       'profile:write',
       'sessions:write',
+      'sessions:edit',
     ]);
     // Derived, not listed: a scope becomes grantable with its first tool.
     expect(GYMCOACH_MCP_GRANTABLE_SCOPES).toEqual(
@@ -126,7 +128,7 @@ describe('get_mcp_capability_index scopes', () => {
     expect(index.writeAccess).toBe(false);
     expect(index.writeAccessNote).toMatch(/read-only/);
     expect(index.scopes.granted).toEqual([]);
-    expect(index.scopes.tools.map((entry) => entry.granted)).toEqual([false, false, false, false]);
+    expect(index.scopes.tools.map((entry) => entry.granted)).toEqual([false, false, false, false, false]);
   });
 
   it('reports a partial token: granted scopes, their tools, and what is refused', async () => {
@@ -143,7 +145,7 @@ describe('get_mcp_capability_index scopes', () => {
     expect(index.writeAccessNote).toMatch(/only the write tools of its granted scopes/);
     expect(index.writeAccessNote).toContain('equipment:write');
     expect(index.writeAccessNote).toMatch(
-      /programs:write, profile:write, sessions:write are refused/,
+      /programs:write, profile:write, sessions:write, sessions:edit are refused/,
     );
     expect(index.writeAccessNote).not.toMatch(/read-only/);
     expect(index.writeAccessNote).toMatch(/confirmed: true/);
@@ -158,7 +160,7 @@ describe('get_mcp_capability_index scopes', () => {
       tools: ['log_session'],
     });
     // The session write is the one tool such a token cannot call.
-    expect(index.writeAccessNote).toMatch(/sessions:write are refused/);
+    expect(index.writeAccessNote).toMatch(/sessions:write, sessions:edit are refused/);
   });
 
   it('reports a token holding only sessions:write as able to log sessions and nothing else', async () => {
@@ -167,7 +169,7 @@ describe('get_mcp_capability_index scopes', () => {
     expect(index.writeAccess).toBe(true);
     expect(index.writeAccessNote).toContain('granted scopes (sessions:write)');
     expect(index.writeAccessNote).toMatch(
-      /programs:write, equipment:write, profile:write are refused/,
+      /programs:write, equipment:write, profile:write, sessions:edit are refused/,
     );
   });
 

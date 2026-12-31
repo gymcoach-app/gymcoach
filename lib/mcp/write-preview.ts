@@ -236,7 +236,7 @@ class DryRunRollback extends Error {
 export async function runMcpDryRun<T>(
   write: PreviewableWrite<T>,
   token: (before: PreviewSnapshot) => string,
-  options: { long?: boolean } = {},
+  options: { long?: boolean; isolationLevel?: Prisma.TransactionIsolationLevel } = {},
 ): Promise<WritePreview> {
   try {
     await db.$transaction(
@@ -246,7 +246,7 @@ export async function runMcpDryRun<T>(
         const after = await write.capture(tx, written);
         throw new DryRunRollback(before, after);
       },
-      mcpWriteTransactionOptions({ long: options.long }),
+      mcpWriteTransactionOptions(options),
     );
   } catch (err) {
     if (!(err instanceof DryRunRollback)) throw err;
